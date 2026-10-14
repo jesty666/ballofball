@@ -1,0 +1,222 @@
+using System;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace Ball.Runtime
+{
+    public sealed class SettingsPanel : MonoBehaviour
+    {
+        private Font font;
+        private RectTransform content;
+        private Action closed;
+        private Func<string,Sprite> art;
+        private Button graphicsTab,controlsTab,cameraTab,audioTab,otherTab;
+        public void Close() { closed(); Destroy(gameObject); }
+        private static readonly Color Ink=new Color(.43f,.51f,.34f);
+        private static readonly Color Wash=new Color(.96f,.99f,.87f);
+        private static readonly Color Green=new Color(.48f,.78f,.36f);
+        public static Sprite Paper { get; private set; }
+        public static void PaperBackground(Image image)
+        {
+            if(Paper==null)
+            {
+                var texture=new Texture2D(256,256,TextureFormat.RGBA32,false);
+                var pixels=new Color[256*256];
+                for(int y=0;y<256;y++) for(int x=0;x<256;x++)
+                {
+                    float fiber=((x*73+y*37+x*y*13)%101)/100f;
+                    float shade=.945f+fiber*.025f;
+                    pixels[y*256+x]=new Color(shade,shade+.003f,shade,1);
+                }
+                texture.SetPixels(pixels); texture.Apply(false,true);
+                Paper=Sprite.Create(texture,new Rect(0,0,256,256),new Vector2(.5f,.5f));
+            }
+            image.sprite=Paper; image.type=Image.Type.Simple; image.color=Color.white;
+        }
+        public static Sprite InkStroke { get; private set; }
+        public static void Stroke(Image image)
+        {
+            if(InkStroke==null)
+            {
+                var texture=new Texture2D(256,32,TextureFormat.RGBA32,false);
+                var pixels=new Color[256*32];
+                for(int y=0;y<32;y++) for(int x=0;x<256;x++)
+                {
+                    float center=16+Mathf.Sin(x*.041f)*2;
+                    float edge=Mathf.Clamp01((1-Mathf.Abs(y-center)/12)*3);
+                    float taper=Mathf.Clamp01(Mathf.Min(x,255-x)/18f);
+                    float grain=((x*37+y*19)%23)/23f;
+                    pixels[y*256+x]=new Color(1,1,1,edge*taper*(.65f+grain*.35f));
+                }
+                texture.SetPixels(pixels); texture.Apply();
+                InkStroke=Sprite.Create(texture,new Rect(0,0,256,32),new Vector2(.5f,.5f));
+            }
+            image.sprite=InkStroke; image.type=Image.Type.Simple;
+        }
+        public static Sprite Rounded { get; private set; }
+        public static void Round(Image image)
+        {
+            if(Rounded==null)
+            {
+                var texture=new Texture2D(32,32,TextureFormat.RGBA32,false);
+                var pixels=new Color[1024];
+                for(int py=0;py<32;py++) for(int px=0;px<32;px++)
+                {
+                    float dx=Mathf.Max(Mathf.Abs(px-15.5f)-7.5f,0),dy=Mathf.Max(Mathf.Abs(py-15.5f)-7.5f,0);
+                    pixels[py*32+px]=new Color(1,1,1,Mathf.Clamp01(8-Mathf.Sqrt(dx*dx+dy*dy)));
+                }
+                texture.SetPixels(pixels); texture.Apply();
+                Rounded=Sprite.Create(texture,new Rect(0,0,32,32),new Vector2(.5f,.5f),100,0,SpriteMeshType.FullRect,new Vector4(9,9,9,9));
+            }
+            image.sprite=Rounded; image.type=Image.Type.Sliced;
+        }
+        public void Initialize(Font textFont,Func<string,Sprite> art,Action onClose)
+        {
+            font=textFont; closed=onClose; this.art=art;
+            var background=Panel(transform,Vector2.zero,new Vector2(1120,630),Wash);
+            background.SetAsFirstSibling();
+            TextAt(transform,"游戏设置",new Vector2(-360,263),new Vector2(310,58),34);
+            var underline=Panel(transform,new Vector2(-411,235),new Vector2(205,4),Ink);
+            underline.GetComponent<Image>().raycastTarget=false;
+            var close=Command(transform,"",new Vector2(514,265),new Vector2(54,54),Close);
+            close.GetComponent<Image>().sprite=art("settings_close"); close.GetComponent<Image>().type=Image.Type.Simple;
+            close.GetComponent<Image>().color=Ink;
+            var tabStrip=Panel(transform,new Vector2(0,187),new Vector2(1080,62),new Color(.80f,.86f,.69f));
+            tabStrip.GetComponent<Image>().raycastTarget=false;
+            graphicsTab=Command(tabStrip,"画质",new Vector2(-450,0),new Vector2(178,56),ShowGraphics);
+            controlsTab=Command(tabStrip,"控制",new Vector2(-270,0),new Vector2(178,56),ShowControls);
+            cameraTab=Command(tabStrip,"镜头",new Vector2(-90,0),new Vector2(178,56),ShowCamera);
+            audioTab=Command(tabStrip,"音效",new Vector2(90,0),new Vector2(178,56),ShowAudio);
+            otherTab=Command(tabStrip,"其他",new Vector2(270,0),new Vector2(178,56),ShowOther);
+            content=Panel(transform,new Vector2(0,-67),new Vector2(1080,432),Color.clear);
+            content.GetComponent<Image>().raycastTarget=false;
+            ShowGraphics();
+        }
+        private RectTransform Panel(Transform parent,Vector2 position,Vector2 dimensions,Color color)
+        {
+            var go=new GameObject("Panel",typeof(RectTransform),typeof(Image)); go.transform.SetParent(parent,false);
+            var rect=(RectTransform)go.transform; rect.sizeDelta=dimensions; rect.anchoredPosition=position;
+            var image=go.GetComponent<Image>(); image.color=color; Round(image); return rect;
+        }
+        private Text TextAt(Transform parent,string caption,Vector2 position,Vector2 dimensions,int fontSize=22)
+        {
+            var go=new GameObject("Text",typeof(RectTransform),typeof(Text)); go.transform.SetParent(parent,false);
+            var rect=(RectTransform)go.transform; rect.sizeDelta=dimensions; rect.anchoredPosition=position;
+            var text=go.GetComponent<Text>(); text.font=font; text.fontSize=fontSize; text.text=caption; text.color=Ink;
+            text.alignment=TextAnchor.MiddleLeft; text.raycastTarget=false; return text;
+        }
+        private Button Command(Transform parent,string caption,Vector2 position,Vector2 dimensions,Action action)
+        {
+            var rect=Panel(parent,position,dimensions,Wash);
+            var button=rect.gameObject.AddComponent<Button>(); button.targetGraphic=rect.GetComponent<Image>();
+            var label=TextAt(rect,caption,Vector2.zero,dimensions-new Vector2(12,4),22); label.alignment=TextAnchor.MiddleCenter;
+            ColorBlock colors=button.colors; colors.highlightedColor=new Color(.91f,.96f,.84f); colors.pressedColor=new Color(.80f,.90f,.69f); button.colors=colors;
+            button.onClick.AddListener(()=>action()); return button;
+        }
+        private void ClearContent()
+        { for(int i=content.childCount-1;i>=0;i--) { var child=content.GetChild(i).gameObject; child.SetActive(false); Destroy(child); } }
+        private void Options(string title,float row,string[] names,int chosen,Action<int> select)
+        {
+            Row(title,row);
+            var buttons=new Button[names.Length];
+            float spacing=names.Length==4?154:190;
+            for(int i=0;i<names.Length;i++)
+            {
+                int index=i;
+                buttons[i]=Command(content,names[i],new Vector2(-194+(spacing-10)*.5f+i*spacing,row),new Vector2(spacing-10,72),()=>
+                {
+                    select(index);
+                    for(int j=0;j<buttons.Length;j++) MarkOption(buttons[j],j==index);
+                });
+                buttons[i].GetComponent<Image>().color=Color.clear;
+                var label=buttons[i].GetComponentInChildren<Text>();
+                var labelRect=(RectTransform)label.transform;
+                labelRect.anchoredPosition=new Vector2(19,0); labelRect.sizeDelta=new Vector2(spacing-58,68);
+                label.alignment=TextAnchor.MiddleLeft; label.fontSize=names[i].Contains("\n")?20:22;
+                var box=Panel(buttons[i].transform,new Vector2(-(spacing-10)*.5f+20,0),new Vector2(36,36),new Color(.61f,.70f,.49f));
+                box.name="Selection"; box.GetComponent<Image>().raycastTarget=false;
+                var tick=new GameObject("Check",typeof(RectTransform)); tick.transform.SetParent(box,false);
+                var shortStroke=Panel(tick.transform,new Vector2(-7,-2),new Vector2(15,5),Color.white);
+                shortStroke.localRotation=Quaternion.Euler(0,0,-45);
+                var longStroke=Panel(tick.transform,new Vector2(4,2),new Vector2(27,5),Color.white);
+                longStroke.localRotation=Quaternion.Euler(0,0,45);
+                shortStroke.GetComponent<Image>().raycastTarget=longStroke.GetComponent<Image>().raycastTarget=false;
+                MarkOption(buttons[i],i==chosen);
+            }
+        }
+        private void Row(string title,float row)
+        {
+            var border=Panel(content,new Vector2(0,row),new Vector2(1074,99),Color.white);
+            border.GetComponent<Image>().raycastTarget=false;
+            border.GetComponent<Image>().sprite=art("settings_row_bg"); border.GetComponent<Image>().type=Image.Type.Sliced;
+            TextAt(content,title,new Vector2(-357,row),new Vector2(252,62),24);
+        }
+        private void MarkOption(Button button,bool selected)
+        {
+            var image=button.GetComponent<Image>();
+            image.color=Color.clear;
+            var selection=button.transform.Find("Selection");
+            selection.Find("Check").gameObject.SetActive(selected);
+        }
+        private void MarkTab(Button button,bool selected)
+        {
+            var image=button.GetComponent<Image>();
+            image.sprite=art(selected?"settings_selected_bg":"settings_panel_bg"); image.type=Image.Type.Sliced;
+            image.color=selected?new Color(.76f,1f,.50f):Wash;
+            button.GetComponentInChildren<Text>().color=Ink;
+        }
+        private void SelectTab(Button selected)
+        {
+            MarkTab(graphicsTab,graphicsTab==selected); MarkTab(controlsTab,controlsTab==selected); MarkTab(cameraTab,cameraTab==selected);
+            MarkTab(audioTab,audioTab==selected); MarkTab(otherTab,otherTab==selected);
+            ClearContent();
+        }
+        private void ShowGraphics()
+        {
+            SelectTab(graphicsTab);
+            string[] frameRateLabels=AppearanceSettings.FrameRateLabels;
+            Options("帧率",150,frameRateLabels,AppearanceSettings.FrameRateIndex,i=>AppearanceSettings.TargetFrameRate=AppearanceSettings.FrameRateForIndex(i));
+            Options("材质风格",50,new[]{"2D","3D"},AppearanceSettings.ThreeDimensional?1:0,i=>AppearanceSettings.ThreeDimensional=i==1);
+            int[] levels={0,2,4,8}; int current=Array.IndexOf(levels,AppearanceSettings.AntiAliasing);
+            Options("抗锯齿",-50,new[]{"关闭","2×","4×","8×"},current,i=>AppearanceSettings.AntiAliasing=levels[i]);
+            Options("显示性能",-150,new[]{"关闭","开启"},PlayerPrefs.GetInt("appearance.showPerformance",0),i=>{ PlayerPrefs.SetInt("appearance.showPerformance",i); PlayerPrefs.Save(); });
+        }
+        private void ShowControls()
+        {
+            SelectTab(controlsTab);
+            Options("轮盘模式",150,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1);
+            Row("按键布局",-28);
+            string[] assets={"joystick_ring","split_button","feed_button"},names={"轮盘","分身","吐球"};
+            for(int i=0;i<3;i++)
+            {
+                var preview=Panel(content,new Vector2(-100+i*190,-20),new Vector2(78,78),Color.white);
+                preview.GetComponent<Image>().sprite=art(assets[i]); preview.GetComponent<Image>().type=Image.Type.Simple;
+                preview.GetComponent<Image>().raycastTarget=false;
+                var caption=TextAt(content,names[i],new Vector2(-100+i*190,-83),new Vector2(150,35)); caption.alignment=TextAnchor.MiddleCenter;
+            }
+            var customize=Command(content,"自定义布局",new Vector2(0,-166),new Vector2(300,62),()=>ControlLayoutEditor.Open((RectTransform)transform,font,art));
+            customize.GetComponent<Image>().color=Green; customize.GetComponentInChildren<Text>().color=Color.white;
+        }
+        private void ShowCamera()
+        {
+            SelectTab(cameraTab);
+            Options("复活镜头",150,new[]{"直接切换","平滑过渡"},AppearanceSettings.SmoothRespawn?1:0,i=>AppearanceSettings.SmoothRespawn=i==1);
+            Options("镜头跟随",50,new[]{"平滑","灵敏"},PlayerPrefs.GetInt("camera.followMode",0),i=>{ PlayerPrefs.SetInt("camera.followMode",i); PlayerPrefs.Save(); });
+            Options("死亡视野",-50,new[]{"保持","轻微拉远"},PlayerPrefs.GetInt("camera.deathZoom",0),i=>{ PlayerPrefs.SetInt("camera.deathZoom",i); PlayerPrefs.Save(); });
+        }
+        private void ShowAudio()
+        {
+            SelectTab(audioTab);
+            Options("背景音乐",150,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.music",1),i=>{ PlayerPrefs.SetInt("audio.music",i); PlayerPrefs.Save(); });
+            Options("游戏音效",50,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.effects",1),i=>{ PlayerPrefs.SetInt("audio.effects",i); PlayerPrefs.Save(); });
+            Options("语音播报",-50,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.voice",1),i=>{ PlayerPrefs.SetInt("audio.voice",i); PlayerPrefs.Save(); });
+        }
+        private void ShowOther()
+        {
+            SelectTab(otherTab);
+            Options("球球名字",150,new[]{"隐藏","显示"},PlayerPrefs.GetInt("appearance.showNames",1),i=>{ PlayerPrefs.SetInt("appearance.showNames",i); PlayerPrefs.Save(); });
+            Options("触感反馈",50,new[]{"关闭","开启"},PlayerPrefs.GetInt("input.haptics",1),i=>{ PlayerPrefs.SetInt("input.haptics",i); PlayerPrefs.Save(); });
+            Options("省电模式",-50,new[]{"关闭","开启"},PlayerPrefs.GetInt("power.saver",0),i=>{ PlayerPrefs.SetInt("power.saver",i); PlayerPrefs.Save(); });
+        }
+    }
+}

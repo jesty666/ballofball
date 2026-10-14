@@ -1,0 +1,78 @@
+# Unity generated state and build output
+**/Library/
+**/Logs/
+**/Temp/
+**/obj/
+**/bin/
+**/Builds/
+**/UserSettings/
+**/*.csproj.user
+**/*.sln
+**/.godot/
+
+# Local services and databases
+server/data/
+server/**/.env
+server/**/*.env
+server/**/node_modules/
+server/business/dist/
+server/business/coverage/
+
+# Local SDK/toolchain installations
+tools/android/
+tools/dotnet/
+tools/*.zip
+
+# Local reports, captures, and generated reverse-engineering work
+work/
+verification_*/
+verify_*/
+unity_ball_verify_*/
+ball_demo_untiy/
+demo_godot/
+official_assets_*/
+_official_extract_*/
+demo_godot/hot_cache/
+demo_godot/cs_dump/
+demo_godot/official_global-metadata.dat
+
+# Packaged binaries and large local captures
+*.apk
+*.aab
+*.ipa
+*.exe
+*.dll
+*.pdb
+*.so
+*.i64
+*.log
+*.pcap
+*.mp4
+*.zip
+
+# Root-level screenshots/captures are validation output, not project assets
+/*.png
+/*.jpg
+/*.jpeg
+/*.webm
+/device*_logcat.txt
+/tools_list.json
+
+# Local configuration and credentials
+**/local-config.json
+**/local-processes.json
+**/*.keystore
+**/*.jks
+**/.env*
+
+# OS/editor files
+.vs/
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Unity source plugin binaries required by the project (small, reproducible
+# protocol/runtime dependencies; generated build output remains ignored).
+!unity_ball/Assets/Ball/Network/Plugins/*.dll

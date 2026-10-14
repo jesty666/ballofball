@@ -1,0 +1,150 @@
+syntax = "proto3";
+package ball.network.v1;
+option csharp_namespace = "Ball.Network.V1";
+
+message Envelope {
+  uint32 protocol_version = 1;
+  string room_id = 2;
+  uint32 room_generation = 3;
+  uint32 session_generation = 4;
+  uint32 subscription_generation = 5;
+  uint32 baseline_id = 6;
+  uint32 server_tick = 7;
+  oneof payload {
+    RoomHello hello = 10;
+    InputFrame input = 11;
+    InputResult input_result = 12;
+    SceneBaseline baseline = 13;
+    SceneDelta delta = 14;
+    StateCommitted committed = 15;
+    ResyncRequest resync = 16;
+    WatchTarget watch = 17;
+    Heartbeat heartbeat = 18;
+    ProtocolError error = 19;
+    RoomEnded ended = 20;
+    BaselineBegin baseline_begin = 21;
+    BaselineChunk baseline_chunk = 22;
+  }
+}
+message RoomHello { string ticket = 1; bool latest_state = 2; bool compact_deltas = 3; bool timed_datagrams = 4; bool gap_reports = 5; }
+enum SteeringIntent { STOP = 0; SET_DIRECTION = 1; KEEP_DIRECTION = 2; }
+message InputFrame {
+  uint32 input_seq = 1;
+  SteeringIntent steering = 2;
+  sint32 direction_x = 3;
+  sint32 direction_y = 4;
+  bool feed_held = 5;
+  bool centered_feed = 6;
+  bool target_relative_feed = 7;
+  uint32 split_action_seq = 8;
+}
+message InputResult {
+  uint32 input_seq = 1;
+  uint32 applied_tick = 2;
+  uint32 split_action_seq = 3;
+  string result = 4;
+  uint32 queue_micros = 5;
+  // Host monotonic intervals; no client/server clock synchronization required.
+  uint32 mailbox_micros = 6;
+  // Included in queue_micros, not an additional independent interval.
+  uint32 simulation_micros = 7;
+}
+enum EntityKind { BODY = 0; FOOD = 1; FEED = 2; VIRUS = 3; }
+message Entity {
+  uint64 entity_id = 1;
+  uint32 life_generation = 2;
+  EntityKind kind = 3;
+  uint32 owner_slot = 4;
+  sint32 x = 5;
+  sint32 y = 6;
+  sint32 velocity_x = 7;
+  sint32 velocity_y = 8;
+  uint32 mass = 9;
+  uint32 color = 10;
+  uint32 merge_tick = 11;
+}
+message EntityRemoval {
+  uint64 entity_id = 1;
+  uint32 life_generation = 2;
+  bool hidden = 3;
+}
+// Relative to the SceneDelta base, never to the most recent arrival.
+// Only for an existing same-life entity with unchanged kind/owner/color.
+// Mass and merge_tick are absolute, including zero/default values.
+message EntityMotion {
+  uint64 entity_id = 1;
+  uint32 life_generation = 2;
+  sint32 delta_x = 3;
+  sint32 delta_y = 4;
+  sint32 delta_velocity_x = 5;
+  sint32 delta_velocity_y = 6;
+  uint32 mass = 7;
+  uint32 merge_tick = 8;
+}
+message PlayerView {
+  uint32 slot = 1;
+  string nickname = 2;
+  sint32 team_id = 3;
+  uint32 mass = 4;
+  uint32 spawn_version = 5;
+  uint32 respawn_ticks = 6;
+  bool bot = 7;
+}
+message ViewRect { sint32 min_x = 1; sint32 min_y = 2; sint32 max_x = 3; sint32 max_y = 4; }
+message SceneBaseline {
+  uint32 state_id = 1;
+  uint32 observed_slot = 2;
+  sint32 controlled_slot = 3;
+  uint32 players_count = 4;
+  string mode = 5;
+  uint32 duration_ticks = 6;
+  uint32 world_size = 7;
+  uint32 food_capacity = 8;
+  uint32 step_millis = 9;
+  uint32 coordinate_scale = 10;
+  uint32 mass_scale = 11;
+  string simulation_version = 12;
+  repeated Entity entities = 13;
+  repeated PlayerView players = 14;
+  ViewRect view = 15;
+  bytes state_sha256 = 16;
+}
+message SceneDelta {
+  uint32 base_state_id = 1;
+  uint32 state_id = 2;
+  repeated Entity upserts = 3;
+  repeated EntityRemoval removals = 4;
+  repeated PlayerView players = 5;
+  ViewRect view = 6;
+  bytes state_sha256 = 7;
+  repeated EntityMotion motions = 8;
+}
+message BaselineBegin {
+  uint32 state_id = 1;
+  uint32 chunk_count = 2;
+  uint32 total_bytes = 3;
+  bytes payload_sha256 = 4;
+}
+message BaselineChunk {
+  uint32 state_id = 1;
+  uint32 index = 2;
+  bytes payload = 3;
+}
+// Hash covers canonical replicated state, not interpolated client positions or private physics state.
+// Encode fields in field-number order, omit proto3 zero/default scalars,
+// sort entities by entity_id and players by slot, and reject unknown fields in canonical records.
+message CanonicalState {
+  uint32 server_tick = 1;
+  uint32 observed_slot = 2;
+  repeated Entity entities = 3;
+  repeated PlayerView players = 4;
+  ViewRect view = 5;
+}
+// A valid committed state cumulatively confirms its delta chain in the same
+// baseline/subscription. The server retains bounded snapshots to verify the hash.
+message StateCommitted { uint32 state_id = 1; bytes state_sha256 = 2; }
+message ResyncRequest { string reason = 1; }
+message WatchTarget { uint32 player_slot = 1; uint32 request_id = 2; }
+message Heartbeat { uint32 probe_id = 1; bool reply = 2; }
+message ProtocolError { string code = 1; string detail = 2; }
+message RoomEnded { string reason = 1; }

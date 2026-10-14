@@ -1,0 +1,399 @@
+[
+  {
+    "asset": "pets",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_cwd.png",
+    "size": [
+      99,
+      99
+    ]
+  },
+  {
+    "asset": "relations",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_gx.png",
+    "size": [
+      100,
+      99
+    ]
+  },
+  {
+    "asset": "ranking",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_phb.png",
+    "size": [
+      100,
+      99
+    ]
+  },
+  {
+    "asset": "magic",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_mfw.png",
+    "size": [
+      99,
+      99
+    ]
+  },
+  {
+    "asset": "name_bg",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_nic-di.png",
+    "size": [
+      315,
+      50
+    ]
+  },
+  {
+    "asset": "shuffle",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_qiehuan_11.png",
+    "size": [
+      30,
+      33
+    ]
+  },
+  {
+    "asset": "level",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_levelicon.png",
+    "size": [
+      100,
+      76
+    ]
+  },
+  {
+    "asset": "avatar_frame",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\touxiangquan_hei.png",
+    "size": [
+      62,
+      62
+    ]
+  },
+  {
+    "asset": "portrait_ring",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\bg_touxiang.png",
+    "size": [
+      92,
+      92
+    ]
+  },
+  {
+    "asset": "activity",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_daoju1.png",
+    "size": [
+      78,
+      67
+    ]
+  },
+  {
+    "asset": "party",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\icon_kaihei.png",
+    "size": [
+      100,
+      100
+    ]
+  },
+  {
+    "asset": "kingdom",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\daoju_11868.png",
+    "size": [
+      38,
+      38
+    ]
+  },
+  {
+    "asset": "watch",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_guanzhan.png",
+    "size": [
+      76,
+      76
+    ]
+  },
+  {
+    "asset": "friend",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\icon_friend.png",
+    "size": [
+      42,
+      20
+    ]
+  },
+  {
+    "asset": "team",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\cicon_tuanzhan.png",
+    "size": [
+      29,
+      18
+    ]
+  },
+  {
+    "asset": "down",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\icon_down.png",
+    "size": [
+      27,
+      18
+    ]
+  },
+  {
+    "asset": "sky",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\bg_9.png",
+    "source_sha256": "05b472c9c2f70e6c38c3f9c7542ef4db71f621dae5e62ed6cce790dc305c1b7d",
+    "crop": null,
+    "transform": null,
+    "size": [
+      1024,
+      473
+    ]
+  },
+  {
+    "asset": "classic_cloud",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\yunOld.png",
+    "source_sha256": "bc4b69027820fd16eff3faf548ac63ccb17231a2dd047b031157aa7aec6a20c1",
+    "crop": null,
+    "transform": null,
+    "size": [
+      1024,
+      512
+    ]
+  },
+  {
+    "asset": "mascot_green",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\activityredpack.unity3d_u_dfaa17555d901060b3fe214ab9015105\\textures\\tatan.png",
+    "source_sha256": "0466d5677c901352d61396dbae75f873f3a2ad74d2c7fd82ebe88e29b8d2cb05",
+    "crop": null,
+    "transform": null,
+    "size": [
+      511,
+      488
+    ]
+  },
+  {
+    "asset": "mascot_blue",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\Monkey.png",
+    "source_sha256": "b9ca8c74a9890d8bd9cbe9060caaffe935788896aa10651a16c4e08215fc2e89",
+    "crop": [
+      234,
+      359,
+      378,
+      503
+    ],
+    "transform": null,
+    "size": [
+      144,
+      144
+    ]
+  },
+  {
+    "asset": "classic_more",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_gengduo_2.png",
+    "source_sha256": "b42f889c4a33f2df4444f5870e6d1a45a452a6f4a089b6880838dfcc729aa6c0",
+    "crop": null,
+    "transform": null,
+    "size": [
+      26,
+      22
+    ]
+  },
+  {
+    "asset": "classic_ranking",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\GameNameTheme.png",
+    "source_sha256": "a61bb3906366a5b2a631677da5c731141a40e6b3425f707545a993a9eb9e338d",
+    "crop": [
+      0,
+      0,
+      105,
+      74
+    ],
+    "transform": null,
+    "size": [
+      105,
+      74
+    ]
+  },
+  {
+    "asset": "classic_relations",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\GameNameTheme.png",
+    "source_sha256": "a61bb3906366a5b2a631677da5c731141a40e6b3425f707545a993a9eb9e338d",
+    "crop": [
+      182,
+      14,
+      310,
+      89
+    ],
+    "transform": null,
+    "size": [
+      128,
+      75
+    ]
+  },
+  {
+    "asset": "classic_team",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\GameNameTheme.png",
+    "source_sha256": "a61bb3906366a5b2a631677da5c731141a40e6b3425f707545a993a9eb9e338d",
+    "crop": [
+      349,
+      84,
+      428,
+      166
+    ],
+    "transform": null,
+    "size": [
+      79,
+      82
+    ]
+  },
+  {
+    "asset": "classic_magic",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\GameNameTheme.png",
+    "source_sha256": "a61bb3906366a5b2a631677da5c731141a40e6b3425f707545a993a9eb9e338d",
+    "crop": [
+      349,
+      167,
+      436,
+      256
+    ],
+    "transform": null,
+    "size": [
+      87,
+      89
+    ]
+  },
+  {
+    "asset": "classic_down",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\GameNameTheme.png",
+    "source_sha256": "a61bb3906366a5b2a631677da5c731141a40e6b3425f707545a993a9eb9e338d",
+    "crop": [
+      436,
+      179,
+      489,
+      208
+    ],
+    "transform": null,
+    "size": [
+      53,
+      29
+    ]
+  },
+  {
+    "asset": "classic_shuffle",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\GameNameTheme.png",
+    "source_sha256": "a61bb3906366a5b2a631677da5c731141a40e6b3425f707545a993a9eb9e338d",
+    "crop": [
+      437,
+      208,
+      491,
+      256
+    ],
+    "transform": null,
+    "size": [
+      54,
+      48
+    ]
+  },
+  {
+    "asset": "classic_circle",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\GameNameTheme.png",
+    "source_sha256": "a61bb3906366a5b2a631677da5c731141a40e6b3425f707545a993a9eb9e338d",
+    "crop": [
+      0,
+      75,
+      182,
+      255
+    ],
+    "transform": null,
+    "size": [
+      182,
+      180
+    ]
+  },
+  {
+    "asset": "classic_ring",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\GameNameTheme.png",
+    "source_sha256": "a61bb3906366a5b2a631677da5c731141a40e6b3425f707545a993a9eb9e338d",
+    "crop": [
+      183,
+      89,
+      348,
+      256
+    ],
+    "transform": null,
+    "size": [
+      165,
+      167
+    ]
+  },
+  {
+    "asset": "classic_pets",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_cwd.png",
+    "source_sha256": "c2e7d7e72ec3f9a902999ad19c6230a41ae6d2401ae8304a03685e185a0820cd",
+    "crop": null,
+    "transform": "extract white foreground",
+    "size": [
+      53,
+      55
+    ]
+  },
+  {
+    "asset": "classic_mascot_green",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\Monkey.png",
+    "source_sha256": "b9ca8c74a9890d8bd9cbe9060caaffe935788896aa10651a16c4e08215fc2e89",
+    "crop": [
+      0,
+      305,
+      219,
+      507
+    ],
+    "transform": null,
+    "size": [
+      219,
+      202
+    ]
+  },
+  {
+    "asset": "classic_mascot_blue",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\Monkey.png",
+    "source_sha256": "b9ca8c74a9890d8bd9cbe9060caaffe935788896aa10651a16c4e08215fc2e89",
+    "crop": [
+      234,
+      359,
+      378,
+      503
+    ],
+    "transform": null,
+    "size": [
+      144,
+      144
+    ]
+  },
+  {
+    "asset": "classic_watch",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\UI_guanzhan.png",
+    "source_sha256": "824366445378ba52196a4df614545de04fa338c6dfbf680fca5f90feeb360377",
+    "crop": null,
+    "transform": "white glyph alpha extraction",
+    "size": [
+      54,
+      36
+    ]
+  },
+  {
+    "asset": "classic_settings",
+    "source": "E:\\ballofball\\official_assets_20261011\\parsed_device\\uiprefab.unity3d_u_b58b15c0bafb5add5b508da45ff3662a\\textures\\icon_shezhi.png",
+    "source_sha256": "742a5fb7122ffc3b958675d42c1d2dce2839b3b71474e887d0eb7160395e417b",
+    "crop": null,
+    "transform": null,
+    "size": [
+      34,
+      34
+    ]
+  },
+  {
+    "asset": "reference_island",
+    "source": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\codex-clipboard-f531643e-9537-4207-8677-b8922a8b8ecc.png",
+    "source_sha256": "fb1dcc725e2db0691d24ee3bbacb3552bc4094d5a2bf83255568501afc43ab04",
+    "crop": [
+      309,
+      510,
+      837,
+      711
+    ],
+    "transform": "reference screenshot silhouette crop; not original mesh export",
+    "size": [
+      528,
+      201
+    ]
+  }
+]

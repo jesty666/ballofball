@@ -1,0 +1,523 @@
+using System;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+using System.Runtime.CompilerServices;
+using Ball.Domain;
+using Ball.Network.V1;
+using Google.Protobuf;
+
+namespace Ball.Network
+{
+    public sealed class ReplicatedScene : IMatchReadModel
+    {
+        public MatchConfig Config { get; private set; }
+        public Body[] Bodies { get; private set; }
+        public Pellet[] Pellets { get; private set; }
+        public V2[] Viruses { get; private set; }
+        public V2[] VirusPrevious { get; private set; }
+        public V2[] VirusVelocity { get; private set; }
+        public float[] VirusMass { get; private set; }
+        public bool[] VirusActive { get; private set; }
+        public int[] SpawnVersions { get; private set; }
+        public int StaticFoodVersion { get; private set; }
+        public int TeamCount { get { return Config.TeamCount; } }
+        public float[] TeamMass { get; private set; }
+        public V2[] TeamCenters { get; private set; }
+        public float[] PlayerMass { get; private set; }
+        public float[] RespawnSeconds { get; private set; }
+        public string[] Names { get; private set; }
+        public uint ServerTick { get; private set; }
+        public uint StateId { get; private set; }
+        public int ObservedSlot { get; private set; }
+        public int ControlledSlot { get; private set; }
+        public string RoomId { get; private set; }
+        public uint RoomGeneration { get; private set; }
+        public uint SessionGeneration { get; private set; }
+        public uint SubscriptionGeneration { get; private set; }
+        public uint BaselineId { get; private set; }
+        public ViewRect View { get; private set; }
+        public bool Ready { get { return Config != null; } }
+        public float Remaining { get { return Ready ? Math.Max(0, Config.Duration - ServerTick * MatchConfig.Step) : 0; } }
+        private Dictionary<ulong, Entity> entities = new Dictionary<ulong, Entity>();
+        private Dictionary<uint, PlayerView> players = new Dictionary<uint, PlayerView>();
+        private Dictionary<ulong, Entity> stagingEntities = new Dictionary<ulong, Entity>();
+        private Dictionary<uint, PlayerView> stagingPlayers = new Dictionary<uint, PlayerView>();
+        private const int MaxEntityRecords = 64 * 16 + 10000 + 1024 + 64;
+        private readonly Stack<Entity> entityPool = new Stack<Entity>();
+        private readonly Stack<PlayerView> playerPool = new Stack<PlayerView>();
+        private readonly HashSet<ulong> changedEntities = new HashSet<ulong>();
+        private readonly HashSet<uint> changedPlayers = new HashSet<uint>();
+        private readonly List<Entity> sortedEntities = new List<Entity>();
+        private readonly List<PlayerView> sortedPlayers = new List<PlayerView>();
+        private readonly CanonicalState canonical = new CanonicalState();
+        private byte[] canonicalBytes = new byte[4096];
+        // Hashing runs once for every committed scene state. Reuse the
+        // stateful implementation because Apply is main-thread confined.
+        private readonly SHA256 canonicalHash = SHA256.Create();
+        private uint coordinateScale, massScale;
+        private ByteString stateHash;
+        public bool AllowLatestState { get; set; }
+        public long SkippedStates { get; private set; }
+        private sealed class RetainedState
+        {
+            public uint Id;
+            public Dictionary<ulong, Entity> Entities;
+            public Dictionary<uint, PlayerView> Players;
+        }
+        private readonly Queue<RetainedState> history = new Queue<RetainedState>();
+        private readonly Dictionary<uint, RetainedState> historyById = new Dictionary<uint, RetainedState>();
+        private const int MaxRetainedStates = 64;
+        private sealed class ReferenceComparer<T> : IEqualityComparer<T> where T : class
+        {
+            public bool Equals(T left, T right) { return ReferenceEquals(left, right); }
+            public int GetHashCode(T value) { return RuntimeHelpers.GetHashCode(value); }
+        }
+        private readonly Dictionary<Entity, int> retainedEntities = new Dictionary<Entity, int>(new ReferenceComparer<Entity>());
+        private readonly Dictionary<PlayerView, int> retainedPlayers = new Dictionary<PlayerView, int>(new ReferenceComparer<PlayerView>());
+        private readonly bool[] virusKnown = new bool[64];
+        private readonly uint[] virusGenerations = new uint[64];
+        private struct PresentationPoint { public V2 Position; public bool Active; }
+        private PresentationPoint[] bodyPresentation, feedPresentation, virusPresentation;
+        private bool presentationCaptured;
+        private uint presentationState;
+
+        public void BeginPresentationFrame(float alpha)
+        {
+            if (!Ready) return;
+            alpha = Math.Max(0, Math.Min(1, alpha));
+            if (bodyPresentation == null || bodyPresentation.Length != Bodies.Length)
+                bodyPresentation = new PresentationPoint[Bodies.Length];
+            if (feedPresentation == null) feedPresentation = new PresentationPoint[1024];
+            if (virusPresentation == null) virusPresentation = new PresentationPoint[64];
+            for (int i = 0; i < Bodies.Length; i++)
+                bodyPresentation[i] = new PresentationPoint { Active = Bodies[i].Active,
+                    Position = Bodies[i].Previous + (Bodies[i].Position - Bodies[i].Previous) * alpha };
+            for (int i = Config.FoodCount; i < Pellets.Length; i++)
+                feedPresentation[i - Config.FoodCount] = new PresentationPoint { Active = Pellets[i].Active,
+                    Position = Pellets[i].Previous + (Pellets[i].Position - Pellets[i].Previous) * alpha };
+            for (int i = 0; i < Viruses.Length; i++)
+                virusPresentation[i] = new PresentationPoint { Active = VirusActive[i],
+                    Position = VirusPrevious[i] + (Viruses[i] - VirusPrevious[i]) * alpha };
+            presentationState = StateId; presentationCaptured = true;
+        }
+
+        public void EndPresentationFrame()
+        {
+            if (!presentationCaptured) return;
+            presentationCaptured = false;
+            if (presentationState == StateId) return;
+            // Canonical records stay authoritative. Only presentation history
+            // starts at the old displayed point after a batch of commits.
+            for (int i = 0; i < Bodies.Length; i++)
+                if (Bodies[i].Active && bodyPresentation[i].Active) Bodies[i].Previous = bodyPresentation[i].Position;
+            for (int i = Config.FoodCount; i < Pellets.Length; i++)
+                if (Pellets[i].Active && feedPresentation[i - Config.FoodCount].Active)
+                    Pellets[i].Previous = feedPresentation[i - Config.FoodCount].Position;
+            for (int i = 0; i < Viruses.Length; i++)
+                if (VirusActive[i] && virusPresentation[i].Active) VirusPrevious[i] = virusPresentation[i].Position;
+        }
+
+        public int Team(int owner) { return Config.TeamId(owner); }
+        public int TeamRank(int owner)
+        {
+            int team = Team(owner), rank = 1;
+            foreach (float mass in TeamMass) if (mass > TeamMass[team]) rank++;
+            return rank;
+        }
+        public float RespawnRemaining(int owner) { return RespawnSeconds[owner]; }
+
+        public Envelope Apply(Envelope message)
+        {
+            return Apply(message, true);
+        }
+
+        // The network pump can defer ACK materialization until it has
+        // consumed a scene burst. Direct callers keep the original behavior.
+        public Envelope Apply(Envelope message, bool createAcknowledgment)
+        {
+            if (message.ProtocolVersion != 1 || string.IsNullOrEmpty(message.RoomId) || message.RoomGeneration == 0 ||
+                message.SessionGeneration == 0 || message.SubscriptionGeneration == 0 || message.BaselineId == 0)
+                throw new InvalidOperationException("Invalid scene identity");
+            if (Ready && (message.RoomId != RoomId || message.RoomGeneration != RoomGeneration || message.SessionGeneration != SessionGeneration))
+                throw new InvalidOperationException("Scene session changed without replacing the read model");
+            if (Ready && (message.SubscriptionGeneration < SubscriptionGeneration ||
+                (message.SubscriptionGeneration == SubscriptionGeneration && message.BaselineId < BaselineId))) return null;
+
+            Dictionary<ulong, Entity> candidateEntities;
+            Dictionary<uint, PlayerView> candidatePlayers;
+            MatchConfig candidateConfig = Config;
+            uint candidateState, candidateCoordinates = coordinateScale, candidateMass = massScale;
+            int candidateObserved = ObservedSlot, candidateControlled = ControlledSlot;
+            ViewRect candidateView;
+            ByteString candidateHash;
+            bool baseline = message.PayloadCase == Envelope.PayloadOneofCase.Baseline;
+            if (Ready && baseline && message.SubscriptionGeneration == SubscriptionGeneration && message.BaselineId == BaselineId &&
+                message.Baseline.StateId <= StateId)
+            {
+                if (message.Baseline.StateId == StateId && message.Baseline.StateSha256.Equals(stateHash))
+                    return createAcknowledgment ? Acknowledge(message, StateId, stateHash) : null;
+                throw new InvalidOperationException("Stale baseline state");
+            }
+            if (baseline)
+            {
+                var source = message.Baseline;
+                if (source.StateId == 0 || source.PlayersCount < 1 || source.PlayersCount > 64 || source.StepMillis != 40 ||
+                    source.CoordinateScale != 1024 || source.MassScale != 1024 || source.WorldSize != 250 * 1024 ||
+                    source.DurationTicks == 0 || source.DurationTicks > 100000 || source.FoodCapacity > 10000 ||
+                    source.Mode != "teams" && source.Mode != "free" || source.SimulationVersion != "ball-domain-network-1" ||
+                    source.ObservedSlot >= source.PlayersCount || source.ControlledSlot < -1 || source.ControlledSlot >= source.PlayersCount)
+                    throw new InvalidOperationException("Unsupported baseline configuration");
+                candidateConfig = new MatchConfig(source.Mode == "teams" ? GameMode.Teams : GameMode.Free,
+                    players: (int)source.PlayersCount, foodCount: (int)source.FoodCapacity, duration: source.DurationTicks * MatchConfig.Step);
+                candidateEntities = stagingEntities; candidatePlayers = stagingPlayers;
+                ResetStaging();
+                foreach (var entity in source.Entities)
+                    if (candidateEntities.ContainsKey(entity.EntityId)) throw new InvalidOperationException("Duplicate baseline entity");
+                    else { Validate(entity, candidateConfig); candidateEntities.Add(entity.EntityId, Copy(entity)); }
+                foreach (var player in source.Players)
+                    if (candidatePlayers.ContainsKey(player.Slot)) throw new InvalidOperationException("Duplicate baseline player");
+                    else { Validate(player, candidateConfig); candidatePlayers.Add(player.Slot, Copy(player)); }
+                candidateState = source.StateId; candidateCoordinates = source.CoordinateScale; candidateMass = source.MassScale;
+                candidateObserved = (int)source.ObservedSlot; candidateControlled = source.ControlledSlot;
+                candidateView = source.View; candidateHash = source.StateSha256;
+            }
+            else
+            {
+                if (message.PayloadCase != Envelope.PayloadOneofCase.Delta || !Ready || message.SubscriptionGeneration != SubscriptionGeneration ||
+                    message.BaselineId != BaselineId) throw new InvalidOperationException("Delta without matching baseline");
+                var source = message.Delta;
+                if (AllowLatestState && source.StateId < StateId) return null;
+                if (source.StateId == StateId)
+                {
+                    if (!source.StateSha256.Equals(stateHash)) throw new InvalidOperationException("Duplicate state hash mismatch");
+                    return createAcknowledgment ? Acknowledge(message, StateId, stateHash) : null;
+                }
+                Dictionary<ulong, Entity> baseEntities = entities;
+                Dictionary<uint, PlayerView> basePlayers = players;
+                if (AllowLatestState && source.BaseStateId != StateId)
+                {
+                    if (!historyById.TryGetValue(source.BaseStateId, out var retained))
+                        throw new InvalidOperationException("Delta base gap");
+                    baseEntities = retained.Entities; basePlayers = retained.Players;
+                }
+                if ((!AllowLatestState && source.BaseStateId != StateId) || source.StateId <= StateId ||
+                    source.BaseStateId == 0 || source.BaseStateId >= source.StateId || message.ServerTick < ServerTick)
+                    throw new InvalidOperationException("Delta base gap");
+                candidateEntities = stagingEntities; candidatePlayers = stagingPlayers;
+                ResetStaging();
+                foreach (var pair in baseEntities) candidateEntities.Add(pair.Key, pair.Value);
+                foreach (var pair in basePlayers) candidatePlayers.Add(pair.Key, pair.Value);
+                changedEntities.Clear(); changedPlayers.Clear();
+                foreach (var removal in source.Removals)
+                {
+                    Entity existing;
+                    if (!changedEntities.Add(removal.EntityId) || !candidateEntities.TryGetValue(removal.EntityId, out existing) ||
+                        existing.LifeGeneration != removal.LifeGeneration) throw new InvalidOperationException("Invalid entity removal");
+                    candidateEntities.Remove(removal.EntityId);
+                }
+                foreach (var entity in source.Upserts)
+                {
+                    if (!changedEntities.Add(entity.EntityId)) throw new InvalidOperationException("Duplicate entity change");
+                    Validate(entity, candidateConfig);
+                    candidateEntities[entity.EntityId] = Copy(entity);
+                }
+                foreach (var motion in source.Motions)
+                {
+                    Entity basis;
+                    if (!changedEntities.Add(motion.EntityId) || !baseEntities.TryGetValue(motion.EntityId, out basis) ||
+                        basis.LifeGeneration != motion.LifeGeneration)
+                        throw new InvalidOperationException("Invalid entity motion base");
+                    var record = Copy(basis);
+                    candidateEntities[motion.EntityId] = record;
+                    EntityMotionCodec.Apply(basis, motion, record);
+                    Validate(record, candidateConfig);
+                }
+                foreach (var player in source.Players)
+                {
+                    if (!changedPlayers.Add(player.Slot)) throw new InvalidOperationException("Duplicate player change");
+                    Validate(player, candidateConfig);
+                    candidatePlayers[player.Slot] = Copy(player);
+                }
+                candidateState = source.StateId; candidateView = source.View; candidateHash = source.StateSha256;
+            }
+            if (candidateView == null || candidateView.MinX < 0 || candidateView.MinY < 0 ||
+                candidateView.MaxX > 250 * 1024 || candidateView.MaxY > 250 * 1024 || candidateView.MinX > candidateView.MaxX ||
+                candidateView.MinY > candidateView.MaxY || candidatePlayers.Count != candidateConfig.Players)
+                throw new InvalidOperationException("Invalid view or player roster");
+            // New records validate before copying; retained private records
+            // already validated against the unchanged delta configuration.
+            var privateView = new ViewRect { MinX = candidateView.MinX, MinY = candidateView.MinY,
+                MaxX = candidateView.MaxX, MaxY = candidateView.MaxY };
+            if (privateView.CalculateSize() != candidateView.CalculateSize()) throw new InvalidOperationException("Unknown canonical view fields");
+            candidateView = privateView;
+            ByteString actual = Hash(message.ServerTick, (uint)candidateObserved, candidateView, candidateEntities, candidatePlayers);
+            if (!actual.Equals(candidateHash)) throw new InvalidOperationException("Scene hash mismatch");
+
+            // Nothing mutates the committed read model until the complete candidate validates.
+            if (baseline) Allocate(candidateConfig);
+            if (AllowLatestState && !baseline && candidateState > StateId + 1) SkippedStates += candidateState - StateId - 1;
+            Config = candidateConfig; coordinateScale = candidateCoordinates; massScale = candidateMass;
+            stagingEntities = entities; stagingPlayers = players;
+            entities = candidateEntities; players = candidatePlayers; StateId = candidateState; ServerTick = message.ServerTick;
+            stateHash = actual;
+            ControlledSlot = candidateControlled; ObservedSlot = candidateObserved; View = candidateView;
+            RoomId = message.RoomId; RoomGeneration = message.RoomGeneration; SessionGeneration = message.SessionGeneration;
+            SubscriptionGeneration = message.SubscriptionGeneration; BaselineId = message.BaselineId;
+            if (AllowLatestState)
+            {
+                if (baseline)
+                {
+                    while (history.Count != 0)
+                    {
+                        var old = history.Dequeue();
+                        historyById.Remove(old.Id);
+                        Release(old);
+                    }
+                }
+                RetainedState retained;
+                if (history.Count >= MaxRetainedStates)
+                {
+                    retained = history.Dequeue();
+                    historyById.Remove(retained.Id);
+                    Release(retained);
+                }
+                else retained = new RetainedState { Entities = new Dictionary<ulong, Entity>(entities.Count),
+                    Players = new Dictionary<uint, PlayerView>(players.Count) };
+                retained.Id = StateId;
+                foreach (var pair in entities)
+                {
+                    retained.Entities.Add(pair.Key, pair.Value);
+                    retainedEntities.TryGetValue(pair.Value, out var count); retainedEntities[pair.Value] = count + 1;
+                }
+                foreach (var pair in players)
+                {
+                    retained.Players.Add(pair.Key, pair.Value);
+                    retainedPlayers.TryGetValue(pair.Value, out var count); retainedPlayers[pair.Value] = count + 1;
+                }
+                history.Enqueue(retained); historyById.Add(retained.Id, retained);
+            }
+            Project(baseline, stagingEntities);
+            return createAcknowledgment ? Acknowledge(message, StateId, actual) : null;
+        }
+
+        public bool IsCurrentState(Envelope message)
+        {
+            if (!Ready || message == null || message.RoomId != RoomId ||
+                message.RoomGeneration != RoomGeneration ||
+                message.SessionGeneration != SessionGeneration ||
+                message.SubscriptionGeneration != SubscriptionGeneration ||
+                message.BaselineId != BaselineId)
+                return false;
+            if (message.PayloadCase == Envelope.PayloadOneofCase.Baseline)
+                return message.Baseline.StateId == StateId;
+            if (message.PayloadCase == Envelope.PayloadOneofCase.Delta)
+                return message.Delta.StateId == StateId;
+            return false;
+        }
+
+        public Envelope CreateAcknowledgment(Envelope message)
+        {
+            return IsCurrentState(message) ? Acknowledge(message, StateId, stateHash) : null;
+        }
+
+        private static int CompareEntities(Entity a, Entity b) { return a.EntityId.CompareTo(b.EntityId); }
+        private static int ComparePlayers(PlayerView a, PlayerView b) { return a.Slot.CompareTo(b.Slot); }
+
+        private void Release(RetainedState retained)
+        {
+            foreach (var pair in retained.Entities)
+            {
+                int count = retainedEntities[pair.Value] - 1;
+                if (count != 0) retainedEntities[pair.Value] = count;
+                else
+                {
+                    retainedEntities.Remove(pair.Value);
+                    Entity live, staged;
+                    if ((!entities.TryGetValue(pair.Key, out live) || !ReferenceEquals(live, pair.Value)) &&
+                        (!stagingEntities.TryGetValue(pair.Key, out staged) || !ReferenceEquals(staged, pair.Value)) && entityPool.Count < MaxEntityRecords)
+                        entityPool.Push(pair.Value);
+                }
+            }
+            foreach (var pair in retained.Players)
+            {
+                int count = retainedPlayers[pair.Value] - 1;
+                if (count != 0) retainedPlayers[pair.Value] = count;
+                else
+                {
+                    retainedPlayers.Remove(pair.Value);
+                    PlayerView live, staged;
+                    if ((!players.TryGetValue(pair.Key, out live) || !ReferenceEquals(live, pair.Value)) &&
+                        (!stagingPlayers.TryGetValue(pair.Key, out staged) || !ReferenceEquals(staged, pair.Value)) && playerPool.Count < 64)
+                    { pair.Value.Nickname = string.Empty; playerPool.Push(pair.Value); }
+                }
+            }
+            retained.Entities.Clear(); retained.Players.Clear();
+        }
+
+        private void ResetStaging()
+        {
+            // Unchanged records are shared by both dictionaries. Only retired
+            // versions (including a rejected candidate) may return to the pool.
+            foreach (var pair in stagingEntities)
+            {
+                Entity current;
+                if ((!entities.TryGetValue(pair.Key, out current) || !ReferenceEquals(current, pair.Value)) &&
+                    !retainedEntities.ContainsKey(pair.Value) && entityPool.Count < MaxEntityRecords)
+                    entityPool.Push(pair.Value);
+            }
+            foreach (var pair in stagingPlayers)
+            {
+                PlayerView current;
+                if ((!players.TryGetValue(pair.Key, out current) || !ReferenceEquals(current, pair.Value)) &&
+                    !retainedPlayers.ContainsKey(pair.Value) && playerPool.Count < 64)
+                {
+                    pair.Value.Nickname = string.Empty;
+                    playerPool.Push(pair.Value);
+                }
+            }
+            stagingEntities.Clear(); stagingPlayers.Clear();
+        }
+
+        private Entity Copy(Entity source)
+        {
+            var record = entityPool.Count == 0 ? new Entity() : entityPool.Pop();
+            record.EntityId = source.EntityId; record.LifeGeneration = source.LifeGeneration;
+            record.Kind = source.Kind; record.OwnerSlot = source.OwnerSlot;
+            record.X = source.X; record.Y = source.Y; record.VelocityX = source.VelocityX; record.VelocityY = source.VelocityY;
+            record.Mass = source.Mass; record.Color = source.Color; record.MergeTick = source.MergeTick;
+            // Protocol v1 hashes only known canonical fields. Do not silently
+            // discard unknown protobuf fields while copying into a pooled record.
+            if (record.CalculateSize() != source.CalculateSize())
+            {
+                if (entityPool.Count < MaxEntityRecords) entityPool.Push(record);
+                throw new InvalidOperationException("Unknown canonical entity fields");
+            }
+            return record;
+        }
+
+        private PlayerView Copy(PlayerView source)
+        {
+            var record = playerPool.Count == 0 ? new PlayerView() : playerPool.Pop();
+            record.Slot = source.Slot; record.Nickname = source.Nickname; record.TeamId = source.TeamId;
+            record.Mass = source.Mass; record.SpawnVersion = source.SpawnVersion; record.RespawnTicks = source.RespawnTicks; record.Bot = source.Bot;
+            if (record.CalculateSize() != source.CalculateSize())
+            {
+                record.Nickname = string.Empty;
+                if (playerPool.Count < 64) playerPool.Push(record);
+                throw new InvalidOperationException("Unknown canonical player fields");
+            }
+            return record;
+        }
+
+        private static void Validate(PlayerView player, MatchConfig config)
+        {
+            if (player.Slot >= config.Players || player.TeamId != config.ExternalTeamId((int)player.Slot) ||
+                player.Nickname.Length > 32 || player.RespawnTicks > 1000) throw new InvalidOperationException("Invalid player record");
+        }
+
+        private ByteString Hash(uint tick, uint observed, ViewRect view,
+            Dictionary<ulong, Entity> candidateEntities, Dictionary<uint, PlayerView> candidatePlayers)
+        {
+            sortedEntities.Clear(); sortedPlayers.Clear();
+            foreach (var entity in candidateEntities.Values) sortedEntities.Add(entity);
+            foreach (var player in candidatePlayers.Values) sortedPlayers.Add(player);
+            sortedEntities.Sort(CompareEntities); sortedPlayers.Sort(ComparePlayers);
+            canonical.ServerTick = tick; canonical.ObservedSlot = observed; canonical.View = view;
+            canonical.Entities.Clear(); canonical.Players.Clear();
+            canonical.Entities.Add(sortedEntities); canonical.Players.Add(sortedPlayers);
+            int size = canonical.CalculateSize();
+            if (canonicalBytes.Length < size) Array.Resize(ref canonicalBytes, Math.Max(size, canonicalBytes.Length * 2));
+            using (var output = new CodedOutputStream(canonicalBytes)) canonical.WriteTo(output);
+            return ByteString.CopyFrom(canonicalHash.ComputeHash(canonicalBytes, 0, size));
+        }
+
+        private static void Validate(Entity entity, MatchConfig config)
+        {
+            uint type = (uint)(entity.EntityId >> 32), slot = (uint)entity.EntityId;
+            uint capacity = entity.Kind == EntityKind.Body ? (uint)(config.Players * 16) :
+                entity.Kind == EntityKind.Virus ? 64u : (uint)(config.FoodCount + 1024);
+            uint expectedType = entity.Kind == EntityKind.Body ? 1u : entity.Kind == EntityKind.Virus ? 3u : 2u;
+            if (entity.Kind < EntityKind.Body || entity.Kind > EntityKind.Virus || type != expectedType || slot < 1 || slot > capacity ||
+                entity.LifeGeneration < 1 || entity.LifeGeneration > int.MaxValue || entity.Mass < 1 || entity.Mass > 30000 * 1024u ||
+                entity.X < 0 || entity.Y < 0 || entity.X > 250 * 1024 || entity.Y > 250 * 1024 || entity.Color > 5 ||
+                (entity.Kind == EntityKind.Body && (entity.OwnerSlot >= config.Players || entity.OwnerSlot != (slot - 1) / 16)) ||
+                (entity.Kind == EntityKind.Food && slot > config.FoodCount) ||
+                (entity.Kind == EntityKind.Feed && slot <= config.FoodCount)) throw new InvalidOperationException("Invalid entity record");
+        }
+
+        private static Envelope Acknowledge(Envelope message, uint stateId, ByteString hash)
+        {
+            return new Envelope { ProtocolVersion = 1, RoomId = message.RoomId, RoomGeneration = message.RoomGeneration,
+                SessionGeneration = message.SessionGeneration, SubscriptionGeneration = message.SubscriptionGeneration, BaselineId = message.BaselineId,
+                Committed = new StateCommitted { StateId = stateId, StateSha256 = hash } };
+        }
+
+        private void Allocate(MatchConfig config)
+        {
+            presentationCaptured = false;
+            Bodies = new Body[config.Players * 16]; Pellets = new Pellet[config.FoodCount + 1024];
+            Viruses = new V2[64]; VirusPrevious = new V2[64]; VirusVelocity = new V2[64]; VirusMass = new float[64]; VirusActive = new bool[64];
+            SpawnVersions = new int[config.Players]; PlayerMass = new float[config.Players]; Names = new string[config.Players];
+            RespawnSeconds = new float[config.Players]; TeamMass = new float[config.TeamCount]; TeamCenters = new V2[config.TeamCount];
+            Array.Clear(virusKnown, 0, virusKnown.Length);
+            StaticFoodVersion++;
+        }
+
+        private void Project(bool baseline, Dictionary<ulong, Entity> previousEntities)
+        {
+            for (int i = 0; i < Bodies.Length; i++) { Bodies[i].Active = false; Bodies[i].Previous = Bodies[i].Position; }
+            bool foodChanged = baseline;
+            for (int i = 0; i < Config.FoodCount; i++)
+                if (Pellets[i].Active && !entities.ContainsKey((2ul << 32) | (uint)(i + 1))) foodChanged = true;
+            for (int i = 0; i < Pellets.Length; i++) { Pellets[i].Active = false; Pellets[i].Previous = Pellets[i].Position; }
+            for (int i = 0; i < Viruses.Length; i++) { VirusActive[i] = false; VirusPrevious[i] = Viruses[i]; }
+            Array.Clear(TeamMass, 0, TeamMass.Length); Array.Clear(TeamCenters, 0, TeamCenters.Length);
+            foreach (var entity in entities.Values)
+            {
+                int slot = (int)(uint)entity.EntityId - 1;
+                var position = new V2(entity.X / (float)coordinateScale, entity.Y / (float)coordinateScale);
+                var velocity = new V2(entity.VelocityX / (float)coordinateScale, entity.VelocityY / (float)coordinateScale);
+                float mass = entity.Mass / (float)massScale;
+                if (entity.Kind == EntityKind.Body)
+                {
+                    Entity previousBody;
+                    bool continuous = !baseline && previousEntities.TryGetValue(entity.EntityId, out previousBody) && previousBody.LifeGeneration == entity.LifeGeneration;
+                    if (presentationCaptured && !continuous) bodyPresentation[slot].Active = false;
+                    var previous = continuous ? Bodies[slot].Previous : position;
+                    Bodies[slot] = new Body { Active = true, Owner = (int)entity.OwnerSlot, ExternalId = slot,
+                        Generation = (int)entity.LifeGeneration, Position = position, Previous = previous, Velocity = velocity,
+                        Mass = mass, MergeAt = entity.MergeTick * MatchConfig.Step };
+                    if (Config.Mode == GameMode.Teams) TeamCenters[Team((int)entity.OwnerSlot)] += position * mass;
+                }
+                else if (entity.Kind == EntityKind.Food || entity.Kind == EntityKind.Feed)
+                {
+                    var old = Pellets[slot];
+                    Entity previousFood;
+                    bool known = previousEntities.TryGetValue(entity.EntityId, out previousFood);
+                    bool continuous = !baseline && known && previousFood.LifeGeneration == entity.LifeGeneration;
+                    if (entity.Kind == EntityKind.Food && (!known || !entity.Equals(previousFood))) foodChanged = true;
+                    if (presentationCaptured && entity.Kind == EntityKind.Feed && !continuous) feedPresentation[slot - Config.FoodCount].Active = false;
+                    Pellets[slot] = new Pellet { Active = true, Position = position, Previous = continuous ? old.Previous : position,
+                        Velocity = velocity, Mass = mass, Color = (int)entity.Color, LifeGeneration = (int)entity.LifeGeneration };
+                }
+                else
+                {
+                    bool continuous = virusKnown[slot] && virusGenerations[slot] == entity.LifeGeneration;
+                    if (!continuous) VirusPrevious[slot] = position;
+                    if (presentationCaptured && !continuous) virusPresentation[slot].Active = false;
+                    virusGenerations[slot] = entity.LifeGeneration;
+                    virusKnown[slot] = true; Viruses[slot] = position; VirusVelocity[slot] = velocity; VirusMass[slot] = mass; VirusActive[slot] = true;
+                }
+            }
+            foreach (var player in players.Values)
+            {
+                int slot = (int)player.Slot; Names[slot] = player.Nickname; PlayerMass[slot] = player.Mass / (float)massScale;
+                SpawnVersions[slot] = (int)player.SpawnVersion; RespawnSeconds[slot] = player.RespawnTicks * MatchConfig.Step;
+                if (Config.Mode == GameMode.Teams) TeamMass[Team(slot)] += PlayerMass[slot];
+            }
+            for (int i = 0; i < TeamCenters.Length; i++) if (TeamMass[i] > 0) TeamCenters[i] /= TeamMass[i];
+            for (int i = 0; i < virusKnown.Length; i++) if (!VirusActive[i]) virusKnown[i] = false;
+            if (foodChanged) StaticFoodVersion++;
+        }
+    }
+}

@@ -1,0 +1,356 @@
+{
+  "status": "PASS",
+  "source_sha256": "9296df84e00317fcdd953aa1c08c3e4eca8779ce66f2f5d123c62d3cb4a5160e",
+  "rtt_sequences": [
+    [
+      {
+        "sample_ms": 100,
+        "smoothed_ms": 100,
+        "variance_ms": 50,
+        "rto_ms": 300
+      },
+      {
+        "sample_ms": 100,
+        "smoothed_ms": 100,
+        "variance_ms": 37,
+        "rto_ms": 248
+      },
+      {
+        "sample_ms": 100,
+        "smoothed_ms": 100,
+        "variance_ms": 27,
+        "rto_ms": 208
+      },
+      {
+        "sample_ms": 100,
+        "smoothed_ms": 100,
+        "variance_ms": 20,
+        "rto_ms": 180
+      },
+      {
+        "sample_ms": 100,
+        "smoothed_ms": 100,
+        "variance_ms": 15,
+        "rto_ms": 160
+      },
+      {
+        "sample_ms": 100,
+        "smoothed_ms": 100,
+        "variance_ms": 11,
+        "rto_ms": 144
+      },
+      {
+        "sample_ms": 100,
+        "smoothed_ms": 100,
+        "variance_ms": 8,
+        "rto_ms": 132
+      },
+      {
+        "sample_ms": 100,
+        "smoothed_ms": 100,
+        "variance_ms": 6,
+        "rto_ms": 124
+      }
+    ],
+    [
+      {
+        "sample_ms": 10,
+        "smoothed_ms": 10,
+        "variance_ms": 5,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 10,
+        "smoothed_ms": 10,
+        "variance_ms": 3,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 10,
+        "smoothed_ms": 10,
+        "variance_ms": 2,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 10,
+        "smoothed_ms": 10,
+        "variance_ms": 1,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 10,
+        "smoothed_ms": 10,
+        "variance_ms": 0,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 10,
+        "smoothed_ms": 10,
+        "variance_ms": 0,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 10,
+        "smoothed_ms": 10,
+        "variance_ms": 0,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 10,
+        "smoothed_ms": 10,
+        "variance_ms": 0,
+        "rto_ms": 30
+      }
+    ],
+    [
+      {
+        "sample_ms": 100,
+        "smoothed_ms": 100,
+        "variance_ms": 50,
+        "rto_ms": 300
+      },
+      {
+        "sample_ms": 300,
+        "smoothed_ms": 125,
+        "variance_ms": 87,
+        "rto_ms": 473
+      },
+      {
+        "sample_ms": 20,
+        "smoothed_ms": 111,
+        "variance_ms": 87,
+        "rto_ms": 459
+      },
+      {
+        "sample_ms": 400,
+        "smoothed_ms": 147,
+        "variance_ms": 137,
+        "rto_ms": 500
+      },
+      {
+        "sample_ms": 0,
+        "smoothed_ms": 128,
+        "variance_ms": 139,
+        "rto_ms": 500
+      },
+      {
+        "sample_ms": 80,
+        "smoothed_ms": 122,
+        "variance_ms": 116,
+        "rto_ms": 500
+      },
+      {
+        "sample_ms": 1000,
+        "smoothed_ms": 231,
+        "variance_ms": 306,
+        "rto_ms": 500
+      },
+      {
+        "sample_ms": -1,
+        "smoothed_ms": 231,
+        "variance_ms": 306,
+        "rto_ms": 500
+      }
+    ],
+    [
+      {
+        "sample_ms": 0,
+        "smoothed_ms": 0,
+        "variance_ms": 0,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 1,
+        "smoothed_ms": 1,
+        "variance_ms": 0,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 2,
+        "smoothed_ms": 1,
+        "variance_ms": 0,
+        "rto_ms": 30
+      },
+      {
+        "sample_ms": 500,
+        "smoothed_ms": 63,
+        "variance_ms": 124,
+        "rto_ms": 500
+      },
+      {
+        "sample_ms": 5,
+        "smoothed_ms": 55,
+        "variance_ms": 107,
+        "rto_ms": 483
+      },
+      {
+        "sample_ms": 10,
+        "smoothed_ms": 49,
+        "variance_ms": 91,
+        "rto_ms": 413
+      }
+    ]
+  ],
+  "gap_retry_sequences": [
+    {
+      "socket_rto_ms": 100,
+      "ack_sample_rto_ms_before_controlled_restore": 500,
+      "gap_due_ms": 2000,
+      "retries": [
+        {
+          "retry": 1,
+          "sent_ms": 2000,
+          "segment_rto_ms": 150,
+          "next_due_ms": 2150
+        },
+        {
+          "retry": 2,
+          "sent_ms": 2150,
+          "segment_rto_ms": 200,
+          "next_due_ms": 2350
+        },
+        {
+          "retry": 3,
+          "sent_ms": 2350,
+          "segment_rto_ms": 250,
+          "next_due_ms": 2600
+        },
+        {
+          "retry": 4,
+          "sent_ms": 2600,
+          "segment_rto_ms": 300,
+          "next_due_ms": 2900
+        },
+        {
+          "retry": 5,
+          "sent_ms": 2900,
+          "segment_rto_ms": 350,
+          "next_due_ms": 3250
+        }
+      ]
+    },
+    {
+      "socket_rto_ms": 101,
+      "ack_sample_rto_ms_before_controlled_restore": 500,
+      "gap_due_ms": 2000,
+      "retries": [
+        {
+          "retry": 1,
+          "sent_ms": 2000,
+          "segment_rto_ms": 150,
+          "next_due_ms": 2150
+        },
+        {
+          "retry": 2,
+          "sent_ms": 2150,
+          "segment_rto_ms": 200,
+          "next_due_ms": 2350
+        },
+        {
+          "retry": 3,
+          "sent_ms": 2350,
+          "segment_rto_ms": 250,
+          "next_due_ms": 2600
+        },
+        {
+          "retry": 4,
+          "sent_ms": 2600,
+          "segment_rto_ms": 300,
+          "next_due_ms": 2900
+        },
+        {
+          "retry": 5,
+          "sent_ms": 2900,
+          "segment_rto_ms": 350,
+          "next_due_ms": 3250
+        }
+      ]
+    },
+    {
+      "socket_rto_ms": 300,
+      "ack_sample_rto_ms_before_controlled_restore": 500,
+      "gap_due_ms": 2000,
+      "retries": [
+        {
+          "retry": 1,
+          "sent_ms": 2000,
+          "segment_rto_ms": 450,
+          "next_due_ms": 2450
+        },
+        {
+          "retry": 2,
+          "sent_ms": 2450,
+          "segment_rto_ms": 500,
+          "next_due_ms": 2950
+        },
+        {
+          "retry": 3,
+          "sent_ms": 2950,
+          "segment_rto_ms": 500,
+          "next_due_ms": 3450
+        },
+        {
+          "retry": 4,
+          "sent_ms": 3450,
+          "segment_rto_ms": 500,
+          "next_due_ms": 3950
+        },
+        {
+          "retry": 5,
+          "sent_ms": 3950,
+          "segment_rto_ms": 500,
+          "next_due_ms": 4450
+        }
+      ]
+    },
+    {
+      "socket_rto_ms": 500,
+      "ack_sample_rto_ms_before_controlled_restore": 500,
+      "gap_due_ms": 2000,
+      "retries": [
+        {
+          "retry": 1,
+          "sent_ms": 2000,
+          "segment_rto_ms": 500,
+          "next_due_ms": 2500
+        },
+        {
+          "retry": 2,
+          "sent_ms": 2500,
+          "segment_rto_ms": 500,
+          "next_due_ms": 3000
+        },
+        {
+          "retry": 3,
+          "sent_ms": 3000,
+          "segment_rto_ms": 500,
+          "next_due_ms": 3500
+        },
+        {
+          "retry": 4,
+          "sent_ms": 3500,
+          "segment_rto_ms": 500,
+          "next_due_ms": 4000
+        },
+        {
+          "retry": 5,
+          "sent_ms": 4000,
+          "segment_rto_ms": 500,
+          "next_due_ms": 4500
+        }
+      ]
+    }
+  ],
+  "policy": {
+    "initial_rto_ms": 100,
+    "minimum_rto_ms": 30,
+    "maximum_rto_ms": 500,
+    "smoothed_shift": 3,
+    "variance_shifts": [
+      2,
+      5
+    ],
+    "retry_increment": "floor(socket_rto / 2)",
+    "gap": "HandleAckMsg sets requested gap due to current time; Update sends at that time"
+  }
+}

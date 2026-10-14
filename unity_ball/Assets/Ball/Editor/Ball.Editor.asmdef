@@ -1,0 +1,1 @@
+{"name":"Ball.Editor","references":["Ball.Domain","Ball.Runtime","Ball.Network"],"includePlatforms":["Editor"]}
