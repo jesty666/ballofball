@@ -98,17 +98,18 @@ namespace Ball.Editor
                 retained.Step(new PlayerCommand { KeepLastDirection = true });
                 Check(retained.Bodies[0].Position.X > retainedX,"Release retention flag did not preserve movement after a zero sample");
                 pointer.position=new Vector2(100,100); stick.OnPointerDown(pointer);
-                Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered,"Floating stick must start at the touch origin");
+                Check(Math.Abs(input.TouchDirection.X-.5f)<.001f&&!input.TouchCentered,
+                    "A pending wheel press cleared the previous steering target");
                 pointer.position=new Vector2(212.5f,100); stick.OnDrag(pointer);
                 Check(Math.Abs(input.TouchDirection.X-1)<.001f,"Stick travel did not reach full strength");
-                pointer.position=new Vector2(105,100); stick.OnDrag(pointer);
+                pointer.position=new Vector2(104,100); stick.OnDrag(pointer);
                 Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered,"Near-center stick did not enter the qcore omitted-direction band");
-                pointer.position=new Vector2(111,100); stick.OnDrag(pointer);
+                pointer.position=new Vector2(109,100); stick.OnDrag(pointer);
                 Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered,"Phone-scale center jitter escaped the centered feed band");
                 pointer.position=new Vector2(116.875f,100); stick.OnDrag(pointer);
                 Check(input.TouchDirection.LengthSquared>0&&!input.TouchCentered&&input.TargetRelativeFeed,
                     "A wheel drag left the native target-relative feed path");
-                pointer.position=new Vector2(111,100); stick.OnDrag(pointer);
+                pointer.position=new Vector2(109,100); stick.OnDrag(pointer);
                 Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered,
                     "Returning the wheel to center did not restore the stop gesture");
                 hold.OnPointerDown(new PointerEventData(eventsObject.GetComponent<EventSystem>()) { pointerId=2 });
@@ -155,6 +156,11 @@ namespace Ball.Editor
                 var rightPointer=new PointerEventData(eventsObject.GetComponent<EventSystem>()) { pointerId=2,position=new Vector2(Screen.width*.75f,100) };
                 stick.OnPointerDown(rightPointer); stick.OnPointerUp(rightPointer);
                 Check(Math.Abs(input.TouchDirection.X-1)<.001f&&!input.TouchCentered,"Right half stole active joystick");
+                var blockedPointer=new PointerEventData(eventsObject.GetComponent<EventSystem>()) { pointerId=3,position=new Vector2(100,100) };
+                stick.OnPointerDown(blockedPointer); stick.OnDrag(blockedPointer); stick.OnPointerUp(blockedPointer);
+                Check(stick.touchID==pointer.pointerId&&Math.Abs(input.TouchDirection.X-1)<.001f,
+                    "A second left-side touch stole the active joystick");
+                stick.OnPointerUp(pointer);
                 input.Clear();
                 input.QueueSplit(); Check(input.Consume(null,new V2()).Split,"Split command missing");
                 Check(!input.Consume(null,new V2()).Split,"Split command repeated on catch-up tick");

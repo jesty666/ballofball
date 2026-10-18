@@ -77,12 +77,10 @@ namespace Ball.Runtime
         }
         public void BeginTouch()
         {
-            KeepLastDirection = false;
-            // The native touch controller keeps the previous steering target
-            // while a new finger is still inside the drag threshold. Clearing
-            // it here makes the world arrow disappear for one or more frames
-            // before the first meaningful drag sample arrives.
-            TouchDirection = new V2(); TouchCentered = true; TargetRelativeFeed = true;
+            // UITouchControl keeps the previous movement/arrow target while a
+            // new finger is still inside its drag threshold. The first
+            // meaningful drag sample replaces it; merely touching the wheel
+            // must not create a transient centered command.
             if (Debug.isDebugBuild && traceBudget > 0) Trace("stick.begin centered=1");
         }
         public void SetTouchDirection(V2 direction, bool centered)
@@ -101,11 +99,9 @@ namespace Ball.Runtime
             if (centered) TouchDirection = new V2();
             else
             {
-                // JostickOffset/response speed affects how quickly the
-                // movement command follows a new stick vector. The arrow
-                // has its own independent turn-speed setting.
-                float response=Mathf.Lerp(.12f,.50f,(ControlSettings.JoystickResponseSpeed-1)/4f);
-                TouchDirection=TouchDirection+(direction-TouchDirection)*response;
+                // The official JostickOffset controls when a direction is
+                // sent, not how the direction itself is interpolated.
+                TouchDirection=direction;
                 presentationDirection = direction;
             }
             TargetRelativeFeed = targetRelativeFeed;
@@ -203,18 +199,26 @@ namespace Ball.Runtime
         private void OnDisable() { Stop(); }
     }
 
-    public sealed class VirtualStick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IInitializePotentialDragHandler
+    public sealed class VirtualStick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler, IInitializePotentialDragHandler, IBeginDragHandler
     {
         // qcore receives a null direction while the wheel is centered. The
-        // touch layer needs a small hysteresis band so phone sampling noise
-        // cannot alternate between null and explicit feed directions.
+        // official touch layer uses one drag threshold for this transition;
+        // it does not use a second exit threshold.
         public GameInput InputSource;
         public RectTransform Knob;
         public RectTransform Ring;
         private Vector2 center;
         private int pointer = int.MinValue;
-        private bool centeredSample = true;
+        private int blockedPressTouchID = int.MinValue;
+        private bool dragging;
         private bool targetRelativeFeed = true;
+        public bool IsTouching { get { return pointer != int.MinValue; } }
+        public bool IsDragging { get { return dragging; } }
+        // Names retained alongside the Unity-facing properties for parity
+        // with UITouchControl's runtime fields.
+        public bool isTouching { get { return IsTouching; } }
+        public bool isDraging { get { return IsDragging; } }
+        public int touchID { get { return pointer; } }
         private void Update()
         {
             // Android can drop UI drag callbacks while the floating ring is
@@ -227,15 +231,27 @@ namespace Ball.Runtime
                 Touch touch = Input.GetTouch(i);
                 if (pointer == int.MinValue)
                 {
+                    if (blockedPressTouchID != int.MinValue)
+                    {
+                        if (touch.fingerId == blockedPressTouchID && (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled))
+                            blockedPressTouchID = int.MinValue;
+                        continue;
+                    }
                     if (touch.phase == TouchPhase.Began && touch.position.x < Screen.width * .5f)
                     {
                         pointer = touch.fingerId;
                         BeginPointer(touch.fingerId, touch.position);
                         active = touch;
-                        break;
                     }
                 }
-                else if (touch.fingerId == pointer) { active = touch; break; }
+                else if (touch.fingerId == pointer) active = touch;
+                else if (touch.fingerId == blockedPressTouchID)
+                {
+                    if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
+                        blockedPressTouchID = int.MinValue;
+                }
+                else if (touch.phase == TouchPhase.Began && blockedPressTouchID == int.MinValue && touch.position.x < Screen.width * .5f)
+                    blockedPressTouchID = touch.fingerId;
             }
             if (!active.HasValue)
             {
@@ -256,30 +272,52 @@ namespace Ball.Runtime
         }
         public void OnPointerDown(PointerEventData data)
         {
+            OnPressNew(data);
+        }
+        public void OnPress(PointerEventData data)
+        {
+            OnPressNew(data);
+        }
+        public void OnPressNew(PointerEventData data)
+        {
             if(data.position.x>=Screen.width*.5f) return;
-            // The raw-touch fallback and EventSystem can observe the same
-            // finger in either order. Treat that duplicate down event as
-            // idempotent; it must not clear the saved steering vector.
             if (pointer != int.MinValue)
             {
-                if (pointer == data.pointerId) return;
+                if (pointer != data.pointerId && blockedPressTouchID == int.MinValue)
+                    blockedPressTouchID = data.pointerId;
                 return;
             }
+            // UITouchControl blocks a second press instead of handing the
+            // joystick to a new finger while the original press is active.
+            if (blockedPressTouchID != int.MinValue) return;
             pointer = data.pointerId;
-            centeredSample = true;
+            dragging = false;
             targetRelativeFeed = true;
             BeginPointer(data.pointerId, data.position, data.pressEventCamera);
         }
         public void OnDrag(PointerEventData data)
         {
             if (data.pointerId != pointer) return;
+            OnDragNew(data);
+        }
+        public void OnBeginDrag(PointerEventData data)
+        {
+            if (data.pointerId == pointer) OnDragStart(data);
+        }
+        private void OnDragStart(PointerEventData data)
+        {
+            // Keep the official drag phase separate from the movement
+            // threshold; a begin-drag event alone is not yet a direction.
+            UpdateFromScreen(data.position, data.pressEventCamera);
+        }
+        private void OnDragNew(PointerEventData data)
+        {
             UpdateFromScreen(data.position, data.pressEventCamera);
         }
         private void BeginPointer(int pointerId, Vector2 position, Camera eventCamera = null)
         {
             pointer = pointerId;
-            centeredSample = true;
-            if (InputSource != null) InputSource.BeginTouch();
+            dragging = false;
             RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform,position,eventCamera,out center);
             if(Ring!=null)
             {
@@ -294,16 +332,26 @@ namespace Ball.Runtime
             Vector2 local;
             RectTransform rect = (RectTransform)transform;
             RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, position, eventCamera, out local);
-            float travel=(Ring!=null?Ring.rect.width:200)*.5625f;
-            local = Vector2.ClampMagnitude(local-center, travel);
-            if (Knob != null) Knob.anchoredPosition = local;
-            Vector2 direction = local / travel;
-            // Enter the omitted-direction band at a tighter radius and leave
-            // it at a wider radius. This keeps a centered feed centered while
-            // the finger jitters, yet still lets an intentional drag steer.
+            // Official UITouchControl uses Back radius 69 and MaxLength 90:
+            // the knob center can travel beyond the visible ring before the
+            // normalized direction reaches full strength.
+            float ringWidth=Ring!=null&&Ring.rect.width>1f?Ring.rect.width:138f;
+            float travel=ringWidth*(90f/138f);
+            Vector2 offset=local-center;
+            local=center+Vector2.ClampMagnitude(offset, travel);
+            if (Knob != null) Knob.anchoredPosition = local-center;
+            Vector2 direction = (local-center) / travel;
             float magnitude = direction.magnitude;
-            bool centered = centeredSample ? magnitude < ControlSettings.TouchCenterExit : magnitude < ControlSettings.TouchCenterEnter;
-            centeredSample = centered;
+            bool centered = magnitude < ControlSettings.TouchDragThreshold;
+            if(!dragging && !centered)
+            {
+                dragging=true;
+                if (InputSource != null) InputSource.BeginTouch();
+            }
+            // A fresh press inside the drag threshold is only a pending
+            // gesture. Keep the old movement and arrow until it becomes an
+            // intentional drag; a pending tap is handled on release.
+            if(!dragging) return;
             if(centered) direction=Vector2.zero;
             // qcore exposes no analog 0.56/0.72 cutoff. Touch feeds always
             // use its nullable/target-relative path. As the target moves
@@ -314,13 +362,20 @@ namespace Ball.Runtime
         }
         public void OnPointerUp(PointerEventData data)
         {
+            if (data.pointerId == blockedPressTouchID)
+            {
+                blockedPressTouchID = int.MinValue;
+                return;
+            }
             if (data.pointerId != pointer) return;
             ReleasePointer();
         }
         private void ReleasePointer()
         {
             pointer=int.MinValue;
-            centeredSample = true; targetRelativeFeed = true;
+            targetRelativeFeed = true;
+            bool wasDragging=dragging; dragging=false;
+            if(!wasDragging) OnClick();
             // The native movement controller keeps its last steering vector
             // after the touch ends. Reset only the visual control; a later
             // touch can replace this vector from its first non-center sample.
@@ -328,9 +383,19 @@ namespace Ball.Runtime
             if (Knob != null) Knob.anchoredPosition = Vector2.zero;
             if(Ring!=null) Ring.gameObject.SetActive(ControlSettings.FixedStick);
         }
+        public void OnClick()
+        {
+            if (InputSource != null) InputSource.SetTouchDirection(new V2(),true,true);
+        }
         public void OnInitializePotentialDrag(PointerEventData data) { data.useDragThreshold=false; }
-        private void OnDisable() { Reset(); }
-        private void Reset() { pointer = int.MinValue; centeredSample = true; targetRelativeFeed = true; if (Knob != null) Knob.anchoredPosition = Vector2.zero; if(Ring!=null) Ring.gameObject.SetActive(ControlSettings.FixedStick); if (InputSource != null) InputSource.ResetTouch(); }
-        public void Stop() { Reset(); }
+        private void OnDisable() { ResetJoystick(); }
+        public void ResetJoystick()
+        {
+            pointer = int.MinValue; blockedPressTouchID = int.MinValue; dragging=false; targetRelativeFeed = true;
+            if (Knob != null) Knob.anchoredPosition = Vector2.zero;
+            if(Ring!=null) Ring.gameObject.SetActive(ControlSettings.FixedStick);
+            if (InputSource != null) InputSource.ResetTouch();
+        }
+        public void Stop() { ResetJoystick(); }
     }
 }

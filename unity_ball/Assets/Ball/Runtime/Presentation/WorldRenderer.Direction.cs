@@ -30,7 +30,10 @@ namespace Ball.Runtime
             {
                 float from=Mathf.Atan2(controlDirection.Y,controlDirection.X)*Mathf.Rad2Deg;
                 float to=Mathf.Atan2(targetControlDirection.Y,targetControlDirection.X)*Mathf.Rad2Deg;
-                float angle=Mathf.MoveTowardsAngle(from,to,ControlSettings.ArrowDegreesPerSecond*Mathf.Max(Time.unscaledDeltaTime,.016f));
+                // BallArrow uses a per-frame rotate ratio (default 10), not
+                // a fixed degrees-per-second speed.
+                float blend=Mathf.Clamp01(Time.unscaledDeltaTime*ControlSettings.ArrowRotateRatio);
+                float angle=Mathf.LerpAngle(from,to,blend);
                 float radians=angle*Mathf.Deg2Rad;
                 controlDirection=new V2(Mathf.Cos(radians),Mathf.Sin(radians));
                 if(Mathf.Abs(Mathf.DeltaAngle(angle,to))<.1f){controlDirection=targetControlDirection;directionSmoothing=false;}
@@ -49,7 +52,7 @@ namespace Ball.Runtime
                     // Match the shared target of the stick, using the same
                     // presented cells as the camera instead of delayed packets.
                     float extent=Mathf.Max((right-left)*.375f,(top-bottom)*.5f);
-                    float view=Mathf.Clamp(extent*Mathf.Max(8/Mathf.Sqrt(Mathf.Max(extent,.001f)),1.5f),10,100)*1.1f;
+                    float view=Mathf.Clamp(extent*Mathf.Max(8/Mathf.Sqrt(Mathf.Max(extent,.001f)),1.5f),10,100);
                     V2 target=new V2((left+right)*.5f,(bottom+top)*.5f)+controlDirection*view;
                     float pixelsPerUnit=Mathf.Max(1,Camera.pixelHeight)/Mathf.Max(.001f,2*Camera.orthographicSize);
                     float screenScale=Mathf.Max(1,Camera.pixelHeight)/720f;

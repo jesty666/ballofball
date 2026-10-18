@@ -15,8 +15,9 @@ namespace Ball.Runtime
         public static Vector2 Position(int control) { return new Vector2(PlayerPrefs.GetFloat("controls.x."+control,Positions[control].x),PlayerPrefs.GetFloat("controls.y."+control,Positions[control].y)); }
         public static bool FixedStick { get { return PlayerPrefs.GetInt("controls.fixed",0)==1; } set { PlayerPrefs.SetInt("controls.fixed",value?1:0); PlayerPrefs.Save(); } }
         // Official LocalDataManager stores these as small integer preferences.
-        // TouchDragThreshold controls how far a drag must leave the centre;
-        // JostickOffset controls the response/send cadence (higher is faster).
+        // TouchDragThreshold is the single official drag/dead-zone threshold.
+        // JostickOffset controls the response/send cadence; it is not an
+        // interpolation factor for the movement vector.
         public static int JoystickSensitivity
         {
             get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.joystickSensitivity",3),1,5); }
@@ -32,17 +33,16 @@ namespace Ball.Runtime
             get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.arrowTurnSpeed",3),1,5); }
             set { PlayerPrefs.SetInt("controls.arrowTurnSpeed",Mathf.Clamp(value,1,5)); PlayerPrefs.Save(); }
         }
-        public static float TouchCenterEnter
+        public static float TouchDragThreshold
         {
             get { return Mathf.Lerp(.18f,.05f,(JoystickSensitivity-1)/4f); }
         }
-        public static float TouchCenterExit
+        public static float ArrowRotateRatio
         {
-            get { return TouchCenterEnter+.04f; }
-        }
-        public static float ArrowDegreesPerSecond
-        {
-            get { return Mathf.Lerp(90f,300f,(ArrowTurnSpeed-1)/4f); }
+            // Official BallArrow.rotateRatioDefault is 10. The settings
+            // slider changes that ratio directly rather than converting it
+            // to an angular velocity.
+            get { return Mathf.Lerp(5f,15f,(ArrowTurnSpeed-1)/4f); }
         }
         private static float MaximumY(int control) { return control==0?.65f:1f; }
         public static Vector2 ConstrainPosition(int control,float size,Vector2 position,Vector2 surfaceSize)

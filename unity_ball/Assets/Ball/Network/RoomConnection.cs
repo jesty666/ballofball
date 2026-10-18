@@ -1187,7 +1187,7 @@ namespace Ball.Network
                     queuedFeedHeld=latestCommand.Feed;
                     latestControl=new ControlFrame { ControlSeq=++controlSequence,
                         Steering=direction.LengthSquared>.000001f?SteeringIntent.SetDirection:SteeringIntent.Stop,
-                        DirectionX=(int)Math.Round(direction.X*32767),DirectionY=(int)Math.Round(direction.Y*32767),
+                        DirectionX=(int)(direction.X*32767f),DirectionY=(int)(direction.Y*32767f),
                         FeedHeld=latestCommand.Feed,CenteredFeed=latestCommand.CenteredFeed,TargetRelativeFeed=latestCommand.TargetRelativeFeed,
                         FeedStreamSeq=ActionBirthsEnabled?feedStreamSequence:0,CameraView=CopyCameraView() };
                     var timing=new SentInput { Sequence=controlSequence,SentAt=Stopwatch.GetTimestamp() };
@@ -1226,7 +1226,7 @@ namespace Ball.Network
             if (direction.LengthSquared > 1) direction = direction.Normalized;
             var input = new InputFrame { InputSeq = ++inputSequence, Steering = direction.LengthSquared > .000001f ?
                 SteeringIntent.SetDirection : command.KeepLastDirection ? SteeringIntent.KeepDirection : SteeringIntent.Stop,
-                DirectionX = (int)Math.Round(direction.X * 32767), DirectionY = (int)Math.Round(direction.Y * 32767),
+                DirectionX = (int)(direction.X * 32767f), DirectionY = (int)(direction.Y * 32767f),
                 FeedHeld = command.Feed, CenteredFeed = command.CenteredFeed, TargetRelativeFeed = command.TargetRelativeFeed,
                 SplitActionSeq = command.Split ? ++splitSequence : splitSequence };
             var timing = new SentInput { Sequence = inputSequence, SentAt = Stopwatch.GetTimestamp() };
@@ -1240,7 +1240,7 @@ namespace Ball.Network
             var direction=command.FeedClick?command.FeedClickDirection:command.Direction;
             if(direction.LengthSquared>1) direction=direction.Normalized;
             uint sequence=++inputSequence; splitSequence=sequence;
-            var split=new SplitFrame { ActionSeq=sequence,DirectionX=(int)Math.Round(direction.X*32767),DirectionY=(int)Math.Round(direction.Y*32767),FeedClick=command.FeedClick,ClickMilliseconds=command.FeedClick?(ulong)command.FeedClickMilliseconds:0,CenteredFeed=command.FeedClick&&command.CenteredFeed,TargetRelativeFeed=command.FeedClick&&command.TargetRelativeFeed };
+            var split=new SplitFrame { ActionSeq=sequence,DirectionX=(int)(direction.X*32767f),DirectionY=(int)(direction.Y*32767f),FeedClick=command.FeedClick,ClickMilliseconds=command.FeedClick?(ulong)command.FeedClickMilliseconds:0,CenteredFeed=command.FeedClick&&command.CenteredFeed,TargetRelativeFeed=command.FeedClick&&command.TargetRelativeFeed };
             var timing=new SentInput { Sequence=sequence,SentAt=Stopwatch.GetTimestamp() }; inFlightInputs.Enqueue(timing);
             QueueSend(Wrap(envelope=>envelope.Split=split),timing);
             if (!backgroundPumping&&!split.FeedClick) SplitSubmitted?.Invoke(split.Clone());
