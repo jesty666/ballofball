@@ -34,6 +34,7 @@ namespace Ball.Runtime
         public System.Action Stopped;
         private bool split;
         private V2 persistedDirection;
+        private V2 presentationDirection;
         private int polledStickFinger = int.MinValue;
         private int traceBudget = 96;
         // Read-only render sampling must not consume split edges or advance
@@ -45,7 +46,8 @@ namespace Ball.Runtime
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 if(profileExclusive)return profileCommand.Direction;
 #endif
-                bool keyboard;return MovementDirection(out keyboard);
+                bool keyboard; V2 input=MovementDirection(out keyboard);
+                return keyboard?input:presentationDirection;
             }
         }
         private V2 MovementDirection(out bool keyboard)
@@ -76,6 +78,10 @@ namespace Ball.Runtime
         public void BeginTouch()
         {
             KeepLastDirection = false;
+            // The native touch controller keeps the previous steering target
+            // while a new finger is still inside the drag threshold. Clearing
+            // it here makes the world arrow disappear for one or more frames
+            // before the first meaningful drag sample arrives.
             TouchDirection = new V2(); TouchCentered = true; TargetRelativeFeed = true;
             if (Debug.isDebugBuild && traceBudget > 0) Trace("stick.begin centered=1");
         }
@@ -89,9 +95,19 @@ namespace Ball.Runtime
         public void SetTouchDirection(V2 direction, bool centered, bool targetRelativeFeed)
         {
             TouchCentered = centered;
-            // Centering stops movement; an explicit drag keeps its analog
-            // movement vector while feed intent is tracked independently.
-            TouchDirection = centered ? new V2() : direction;
+            // Keep the presentation direction separate from the control
+            // vector. Centering still stops movement, while the arrow remains
+            // latched until the stop gesture is released.
+            if (centered) TouchDirection = new V2();
+            else
+            {
+                // JostickOffset/response speed affects how quickly the
+                // movement command follows a new stick vector. The arrow
+                // has its own independent turn-speed setting.
+                float response=Mathf.Lerp(.12f,.50f,(ControlSettings.JoystickResponseSpeed-1)/4f);
+                TouchDirection=TouchDirection+(direction-TouchDirection)*response;
+                presentationDirection = direction;
+            }
             TargetRelativeFeed = targetRelativeFeed;
             if (!centered) KeepLastDirection = false;
             if (!centered && direction.LengthSquared > .000001f) persistedDirection = direction;
@@ -103,10 +119,9 @@ namespace Ball.Runtime
             bool centeredAtRelease = TouchCentered;
             if (centeredAtRelease)
             {
-                // A tap in the left half is the native stop gesture. Do not
-                // restore the previous latched direction when that gesture
-                // is released, otherwise the next simulation tick resumes
-                // the old heading.
+                // A centered release stops movement, but the native arrow
+                // remains latched until the page/gameplay state clears it.
+                // Do not restore the old control vector for simulation.
                 TouchDirection = new V2();
                 persistedDirection = new V2();
                 KeepLastDirection = false;
@@ -118,6 +133,7 @@ namespace Ball.Runtime
                 // A directional drag keeps its last steering target after
                 // release until a later centered tap explicitly stops it.
                 if (TouchDirection.LengthSquared > .000001f) persistedDirection = TouchDirection;
+                presentationDirection = persistedDirection;
                 TouchDirection = persistedDirection;
                 TouchCentered = false;
                 KeepLastDirection = TouchDirection.LengthSquared > .000001f;
@@ -127,7 +143,7 @@ namespace Ball.Runtime
         }
         public void ResetTouch()
         {
-            TouchDirection = new V2(); TouchCentered = false; TargetRelativeFeed = true; persistedDirection = new V2(); KeepLastDirection = false;
+            TouchDirection = new V2(); TouchCentered = false; TargetRelativeFeed = true; persistedDirection = new V2(); presentationDirection = new V2(); KeepLastDirection = false;
         }
         public void Poll()
         {
@@ -192,8 +208,6 @@ namespace Ball.Runtime
         // qcore receives a null direction while the wheel is centered. The
         // touch layer needs a small hysteresis band so phone sampling noise
         // cannot alternate between null and explicit feed directions.
-        private const float CenterEnter = .10f;
-        private const float CenterExit = .14f;
         public GameInput InputSource;
         public RectTransform Knob;
         public RectTransform Ring;
@@ -288,7 +302,7 @@ namespace Ball.Runtime
             // it at a wider radius. This keeps a centered feed centered while
             // the finger jitters, yet still lets an intentional drag steer.
             float magnitude = direction.magnitude;
-            bool centered = centeredSample ? magnitude < CenterExit : magnitude < CenterEnter;
+            bool centered = centeredSample ? magnitude < ControlSettings.TouchCenterExit : magnitude < ControlSettings.TouchCenterEnter;
             centeredSample = centered;
             if(centered) direction=Vector2.zero;
             // qcore exposes no analog 0.56/0.72 cutoff. Touch feeds always

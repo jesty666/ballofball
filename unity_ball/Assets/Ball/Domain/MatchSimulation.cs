@@ -89,6 +89,9 @@ namespace Ball.Domain
         private readonly V2[] movementTargets;
         private readonly int[] collisionFragmentCounts;
         private readonly int[] wheelBreakSlots;
+        // Scratch storage for the native Player::Break BallList snapshot.
+        // Body slots are reusable, while Generation preserves insertion order.
+        private readonly int[] splitBallOrder;
         // Cosmetic provenance only. It never participates in physics/replay
         // bytes; unknown legacy feeds use -1. Slots are overwritten on birth.
         public readonly int[] FeedProducerSlots = new int[1024];
@@ -114,6 +117,7 @@ namespace Ball.Domain
             centers=new V2[config.Players];
             movementTargets=new V2[config.Players];
             wheelBreakSlots=new int[1024]; wheelBreakAxes=new V2[1024];
+            splitBallOrder=new int[MatchConfig.MaxFragments];
             foodGrid = new SpatialGrid(Pellets.Length, config.WorldSize);
             bodyGrid = new SpatialGrid(Bodies.Length, config.WorldSize);
             InitializeAI();
@@ -494,6 +498,26 @@ namespace Ball.Domain
         }
         private int FreeSlot(int owner)
         { int start = owner * 16; for (int i = start; i < start + 16; i++) if (!Bodies[i].Active) return i; return -1; }
+
+        private int CaptureBallListSnapshot(int owner)
+        {
+            int start = owner * MatchConfig.MaxFragments;
+            int count = 0;
+            for (int slot = start; slot < start + MatchConfig.MaxFragments; slot++)
+            {
+                if (!Bodies[slot].Active) continue;
+                int insert = count++;
+                // Player::addBall appends to BallList. Generation is the
+                // persistent insertion sequence, independent of reusable slot.
+                while (insert > 0 && Bodies[splitBallOrder[insert - 1]].Generation > Bodies[slot].Generation)
+                {
+                    splitBallOrder[insert] = splitBallOrder[insert - 1];
+                    insert--;
+                }
+                splitBallOrder[insert] = slot;
+            }
+            return count;
+        }
         private int FindUnidentifiedBody(int owner)
         {
             int start = owner * MatchConfig.MaxFragments;
@@ -526,12 +550,13 @@ namespace Ball.Domain
                 splitTarget = CalculateMovementTarget(owner, capturedDirection);
             }
             float ratio = requestedRatio > 0 ? Math.Min(1, requestedRatio) : .5f;
-            // Snapshot the occupied slots; newborn fragments cannot split again in this command.
-            int mask = 0, start = owner * 16;
-            for (int i = 0; i < 16; i++) if (Bodies[start + i].Active) mask |= 1 << i;
-            for (int n = 0; n < 16; n++)
+            // Player::Break snapshots BallList, then calls BallPlayer::Break
+            // in that insertion order. Newborn fragments are appended to the
+            // live list but are absent from this fixed snapshot.
+            int count = CaptureBallListSnapshot(owner);
+            for (int n = 0; n < count; n++)
             {
-                int i = start + n; if ((mask & (1 << n)) == 0 || Bodies[i].Mass <= 36) continue;
+                int i = splitBallOrder[n]; if (!Bodies[i].Active || Bodies[i].Mass <= 36) continue;
                 // Break derives one axis per cell from the scene movement target.
                 // The analog command only changes that target; it is not itself
                 // the launch axis. This matters when fragments are on opposite

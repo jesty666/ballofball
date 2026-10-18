@@ -57,6 +57,13 @@ namespace Ball.Runtime
             get { return PlayerPrefs.GetInt("appearance.showPerformance",0)==1; }
             set { PlayerPrefs.SetInt("appearance.showPerformance",value?1:0);PlayerPrefs.Save(); }
         }
+        // Official merge-animation control is a signed slider from -10 to 10.
+        // Zero keeps the native presentation duration.
+        public static int MergeAnimationOffset
+        {
+            get { return Mathf.Clamp(PlayerPrefs.GetInt("appearance.mergeAnimationOffset",-10),-10,10); }
+            set { PlayerPrefs.SetInt("appearance.mergeAnimationOffset",Mathf.Clamp(value,-10,10)); PlayerPrefs.Save(); }
+        }
         public static bool SmoothRespawn
         {
             get { return PlayerPrefs.GetInt("camera.smoothRespawn",0)==1; }

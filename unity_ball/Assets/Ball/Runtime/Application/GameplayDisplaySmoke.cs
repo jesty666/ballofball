@@ -115,7 +115,8 @@ namespace Ball.Runtime
                 {V2 p;Check(world.TryGetBodyPosition(i,out p),"missing_owned_visual");Vector3 tip=vertices[i*(vertices.Length/2)];Check((tip.x-p.X)*axis.X+(tip.y-p.Y)*axis.Y>0,"direction_marker_points_opposite_input");}
             }
             world.SetMovementIndicator(0,new V2(.65f,.75f));world.Render(model,1,0,0);await Capture(prefix+"-movement-direction");
-            world.SetMovementIndicator(0,new V2());Check(Mesh("MovementDirectionBatch").vertexCount==0,"centered_input_did_not_hide_marker_immediately");
+            world.SetMovementIndicator(0,new V2());world.Render(model,1,0,0);
+            Check(world.VisibleMovementIndicators==2&&Mesh("MovementDirectionBatch").vertexCount>0,"centered_input_cleared_official_direction_marker");
             world.SetMovementIndicator(0,new V2(1,0));observed=1;world.Render(model,1,0,1);
             Check(world.VisibleMovementIndicators==0,"own_marker_leaked_into_spectated_owner");
             world.SetMovementIndicator(-1,new V2(1,0));observed=0;world.Render(model,1,0,0);Check(world.VisibleMovementIndicators==0,"spectator_marker_visible");
@@ -123,7 +124,7 @@ namespace Ball.Runtime
             Check(input.PresentationDirection.X==.6f&&input.PresentationDirection.Y==.8f,"release_lost_direction_marker");
             input.QueueSplit();for(int i=0;i<10;i++){var sample=input.PresentationDirection;}
             var command=input.Consume(world.Camera,new V2(125,125));Check(command.Split&&command.Direction.X==.6f,"render_sample_consumed_split_or_movement");
-            input.BeginTouch();input.ReleaseTouch();Check(input.PresentationDirection.LengthSquared==0,"centered_stop_restored_old_marker");
+            input.BeginTouch();input.ReleaseTouch();Check(input.PresentationDirection.X==.6f&&input.PresentationDirection.Y==.8f,"centered_stop_kept_official_direction_marker");
         }
         private async Task Voice(string prefix)
         {

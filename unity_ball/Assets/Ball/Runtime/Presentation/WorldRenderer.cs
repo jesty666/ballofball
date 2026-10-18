@@ -238,6 +238,32 @@ namespace Ball.Runtime
         {
             Rect(p.X-radius,p.Y-radius,radius*2,radius*2,color);
         }
+        private V2 KeepNewFeedOutsideBodies(V2 position,float feedRadius)
+        {
+            // Feed birth is authored at the parent's pre-feed surface. The
+            // parent radius has already shrunk by the time the next frame is
+            // presented, so a newly born spore can otherwise flash through a
+            // same-owner body. This is presentation-only; physics keeps its
+            // authoritative birth position and velocity.
+            for(int pass=0;pass<2;pass++)
+                for(int bodyIndex=0;bodyIndex<presentedBodies.Length;bodyIndex++)
+                {
+                    if(!presentedBodies[bodyIndex].Active) continue;
+                    V2 offset=position-positions[bodyIndex];
+                    float distance=offset.Length;
+                    float required=radii[bodyIndex]+feedRadius+.025f;
+                    if(distance>=required) continue;
+                    V2 axis;
+                    if(distance>.0001f) axis=offset/distance;
+                    else
+                    {
+                        axis=presentedBodies[bodyIndex].Velocity.Normalized;
+                        if(axis.LengthSquared<.0001f) axis=new V2(1,0);
+                    }
+                    position=positions[bodyIndex]+axis*required;
+                }
+            return position;
+        }
         private void Food3D(V2 p,int variant)
         {
             int start=uvs.Count; SpriteQuad(p,.7f,Color.white);
@@ -681,6 +707,7 @@ namespace Ball.Runtime
                     position=p.Previous+(p.Position-p.Previous)*alpha; feedMass=p.Mass; feedColor=p.Color; feedLife=p.LifeGeneration;
                 }
                 float radius=BodyVisualState.DisplayRadius(feedMass);
+                if(previousLife!=feedLife) position=KeepNewFeedOutsideBodies(position,radius);
                 if(Mathf.Abs(position.X-view.x)>halfX+radius||Mathf.Abs(position.Y-view.y)>halfY+radius) continue;
                 renderedFeedLives[i-simulation.Config.FoodCount]=feedLife;
                 renderedFeedPositions[i-simulation.Config.FoodCount]=position;
@@ -691,6 +718,7 @@ namespace Ball.Runtime
                 {
                     var sample=prediction.Owned.ActionFeedSample(n); V2 position=sample.Position;
                     float radius=BodyVisualState.DisplayRadius(sample.Mass);
+                    position=KeepNewFeedOutsideBodies(position,radius);
                     if(Mathf.Abs(position.X-view.x)>halfX+radius||Mathf.Abs(position.Y-view.y)>halfY+radius) continue;
                     if(sample.EntityId!=0)
                     {

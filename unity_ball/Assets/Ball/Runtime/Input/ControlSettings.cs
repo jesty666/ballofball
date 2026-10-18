@@ -14,6 +14,36 @@ namespace Ball.Runtime
         public static float Size(int control) { return Mathf.Clamp(PlayerPrefs.GetFloat("controls.size."+control,Sizes[control]),MinimumSize(control),MaximumSize(control)); }
         public static Vector2 Position(int control) { return new Vector2(PlayerPrefs.GetFloat("controls.x."+control,Positions[control].x),PlayerPrefs.GetFloat("controls.y."+control,Positions[control].y)); }
         public static bool FixedStick { get { return PlayerPrefs.GetInt("controls.fixed",0)==1; } set { PlayerPrefs.SetInt("controls.fixed",value?1:0); PlayerPrefs.Save(); } }
+        // Official LocalDataManager stores these as small integer preferences.
+        // TouchDragThreshold controls how far a drag must leave the centre;
+        // JostickOffset controls the response/send cadence (higher is faster).
+        public static int JoystickSensitivity
+        {
+            get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.joystickSensitivity",3),1,5); }
+            set { PlayerPrefs.SetInt("controls.joystickSensitivity",Mathf.Clamp(value,1,5)); PlayerPrefs.Save(); }
+        }
+        public static int JoystickResponseSpeed
+        {
+            get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.joystickResponseSpeed",3),1,5); }
+            set { PlayerPrefs.SetInt("controls.joystickResponseSpeed",Mathf.Clamp(value,1,5)); PlayerPrefs.Save(); }
+        }
+        public static int ArrowTurnSpeed
+        {
+            get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.arrowTurnSpeed",3),1,5); }
+            set { PlayerPrefs.SetInt("controls.arrowTurnSpeed",Mathf.Clamp(value,1,5)); PlayerPrefs.Save(); }
+        }
+        public static float TouchCenterEnter
+        {
+            get { return Mathf.Lerp(.18f,.05f,(JoystickSensitivity-1)/4f); }
+        }
+        public static float TouchCenterExit
+        {
+            get { return TouchCenterEnter+.04f; }
+        }
+        public static float ArrowDegreesPerSecond
+        {
+            get { return Mathf.Lerp(90f,300f,(ArrowTurnSpeed-1)/4f); }
+        }
         private static float MaximumY(int control) { return control==0?.65f:1f; }
         public static Vector2 ConstrainPosition(int control,float size,Vector2 position,Vector2 surfaceSize)
         {
@@ -31,6 +61,6 @@ namespace Ball.Runtime
             PlayerPrefs.SetFloat("controls.y."+control,Mathf.Clamp(position.y,.08f,MaximumY(control))); PlayerPrefs.Save();
         }
         public static void Reset()
-        { for(int i=0;i<3;i++) Set(i,Sizes[i],Positions[i]); FixedStick=false; }
+        { for(int i=0;i<3;i++) Set(i,Sizes[i],Positions[i]); FixedStick=false; JoystickSensitivity=3; JoystickResponseSpeed=3; ArrowTurnSpeed=3; AppearanceSettings.MergeAnimationOffset=-10; }
     }
 }

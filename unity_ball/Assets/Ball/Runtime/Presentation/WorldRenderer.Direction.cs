@@ -8,18 +8,33 @@ namespace Ball.Runtime
         private Mesh directionMesh;
         private int directionOwner=-1;
         private V2 controlDirection;
+        private V2 targetControlDirection;
+        private bool directionSmoothing;
         public int VisibleMovementIndicators{get;private set;}
 
         public void SetMovementIndicator(int owner,V2 direction)
         {
             if(float.IsNaN(direction.X)||float.IsInfinity(direction.X)||float.IsNaN(direction.Y)||float.IsInfinity(direction.Y))direction=new V2();
-            directionOwner=owner;controlDirection=direction.LengthSquared>1?direction.Normalized:direction;
-            if(owner<0||controlDirection.LengthSquared<=.000001f)
-            {directionMesh?.Clear();VisibleMovementIndicators=0;}
+            V2 next=direction.LengthSquared>1?direction.Normalized:direction;
+            if(owner<0||next.LengthSquared<=.000001f)
+            {directionMesh?.Clear();VisibleMovementIndicators=0;controlDirection=new V2();targetControlDirection=new V2();directionSmoothing=false;}
+            if(owner!=directionOwner||controlDirection.LengthSquared<=.000001f)
+            {controlDirection=next;directionSmoothing=false;}
+            else directionSmoothing=true;
+            directionOwner=owner;targetControlDirection=next;
         }
         private void RenderMovementIndicators(int observed)
         {
             Clear();VisibleMovementIndicators=0;
+            if(directionSmoothing&&targetControlDirection.LengthSquared>.000001f&&controlDirection.LengthSquared>.000001f)
+            {
+                float from=Mathf.Atan2(controlDirection.Y,controlDirection.X)*Mathf.Rad2Deg;
+                float to=Mathf.Atan2(targetControlDirection.Y,targetControlDirection.X)*Mathf.Rad2Deg;
+                float angle=Mathf.MoveTowardsAngle(from,to,ControlSettings.ArrowDegreesPerSecond*Mathf.Max(Time.unscaledDeltaTime,.016f));
+                float radians=angle*Mathf.Deg2Rad;
+                controlDirection=new V2(Mathf.Cos(radians),Mathf.Sin(radians));
+                if(Mathf.Abs(Mathf.DeltaAngle(angle,to))<.1f){controlDirection=targetControlDirection;directionSmoothing=false;}
+            }
             if(observed==directionOwner&&controlDirection.LengthSquared>.000001f)
             {
                 float left=float.MaxValue,right=float.MinValue,bottom=float.MaxValue,top=float.MinValue;

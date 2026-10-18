@@ -29,10 +29,11 @@ namespace Ball.Runtime
             if(score!=mass)
             { score=mass; target=next; elapsed=0; animating=Radius!=target; }
             if(!animating||delta<=0) return Radius;
-            elapsed=Mathf.Min(1.7f,elapsed+delta);
-            float progress=Mathf.Clamp01(1-(1.7f-elapsed)*.588f);
+            float duration=1.7f*(1f-AppearanceSettings.MergeAnimationOffset*.05f);
+            elapsed=Mathf.Min(duration,elapsed+delta);
+            float progress=Mathf.Clamp01(1-(duration-elapsed)/Mathf.Max(.001f,duration));
             Radius+=(target-Radius)*progress;
-            if(elapsed>=1.7f) { Radius=target; animating=false; }
+            if(elapsed>=duration) { Radius=target; animating=false; }
             return Radius;
         }
     }
