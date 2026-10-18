@@ -30,10 +30,16 @@ namespace Ball.Runtime
         private bool rankingExpanded=true;
         private readonly int[] rankingOrder=new int[64];
         private GameObject settingsOverlay;
+        private UnityAction settingsExitGame;
         private GameObject pauseOverlay;
         public bool HasSettings { get { return settingsOverlay!=null; } }
         public bool CloseTopModal()
         {
+            if(appUpdateOverlay!=null){appUpdateDismiss?.Invoke();return true;}
+            if(DismissRecoveryDialog()) return true;
+            if(networkAuthBack!=null) {
+                var back=networkAuthBack; networkAuthBack=null; CloseHomeModal(); back(); return true;
+            }
             if(settingsOverlay==null) return CloseHomeModal();
             var editor=settingsOverlay.GetComponentInChildren<ControlLayoutEditor>();
             if(editor!=null) editor.Cancel(); else settingsOverlay.GetComponent<SettingsPanel>().Close();
@@ -59,17 +65,23 @@ namespace Ball.Runtime
         }
         private void Clear(bool background=true)
         {
+            ResetNetworkHudMessage();
             if(homeBackdrop!=null) { homeBackdrop.SetActive(false); UnityEngine.Object.Destroy(homeBackdrop); homeBackdrop=null; }
             if(page!=null) { page.gameObject.SetActive(false); UnityEngine.Object.Destroy(page.gameObject); }
             page=Box(safeArea,"Page",Vector2.zero,Vector2.zero,new Color(0,0,0,0));
             page.anchorMin=Vector2.zero; page.anchorMax=Vector2.one; page.offsetMin=Vector2.zero; page.offsetMax=Vector2.zero;
             Image image=page.GetComponent<Image>(); image.color=background?Background:Color.clear; image.raycastTarget=background;
-            pauseOverlay=null;
-            homeOverlay=null;
+            pauseOverlay=null; settingsExitGame=null;
+            homeOverlay=null; recoveryDismiss=null;
+            networkAuthBack=null;
             settingsOverlay=null; stickRect=knobRect=splitRect=feedRect=null; stickHandler=null;
+            ClearIngestionBanners();
+            ClearTeammateDirections();
+            if(appUpdateOverlay!=null)appUpdateOverlay.transform.SetAsLastSibling();
         }
         public void UpdateSafeArea()
         {
+            if(appUpdateOverlay!=null)appUpdateOverlay.transform.SetAsLastSibling();
             if(Screen.width==0 || Screen.height==0) return;
             Rect area=Screen.safeArea;
             if(area==lastSafeArea&&Screen.width==lastWidth&&Screen.height==lastHeight) return;
@@ -115,9 +127,7 @@ namespace Ball.Runtime
         }
         public void Splash()
         {
-            Clear(); Sky(); Label(page,"球球实验场",new Vector2(0,35),new Vector2(800,100),54);
-            Label(page,"CELL GARDEN",new Vector2(0,-45),new Vector2(600,50),22,Accent);
-            Motif(page,new Vector2(0,175));
+            ShowLaunchPage();
         }
         private void Motif(Transform parent,Vector2 position)
         {
@@ -210,31 +220,31 @@ namespace Ball.Runtime
             if(settingsOverlay!=null) return;
             RectTransform dim=Box(page,"Settings",Vector2.zero,Vector2.zero,new Color(.06f,.12f,.09f,.45f));
             dim.anchorMin=Vector2.zero; dim.anchorMax=Vector2.one; dim.offsetMin=dim.offsetMax=Vector2.zero; settingsOverlay=dim.gameObject;
-            dim.gameObject.AddComponent<SettingsPanel>().Initialize(font,Art,()=> { settingsOverlay=null; ApplyControlLayout(); });
+            dim.gameObject.AddComponent<SettingsPanel>().Initialize(font,Art,()=> { settingsOverlay=null; ApplyControlLayout(); },settingsExitGame==null?(Action)null:()=>settingsExitGame());
         }
         private void ApplyControlLayout()
         {
             if(stickRect==null) return;
             stickHandler.Stop();
-            Vector2 position=ControlSettings.Position(0);
+            Vector2 position=ControlSettings.ConstrainPosition(0,ControlSettings.Size(0),ControlSettings.Position(0),page.rect.size);
             // The stick's parent covers half the safe-area width.
             stickRect.anchorMin=stickRect.anchorMax=new Vector2(position.x*2,position.y);
             stickRect.anchoredPosition=Vector2.zero; stickRect.sizeDelta=Vector2.one*ControlSettings.Size(0);
             knobRect.sizeDelta=stickRect.sizeDelta*JoystickKnobRatio;
             stickRect.gameObject.SetActive(ControlSettings.FixedStick);
-            Anchor(splitRect,ControlSettings.Position(1),Vector2.zero); splitRect.sizeDelta=Vector2.one*ControlSettings.Size(1);
-            Anchor(feedRect,ControlSettings.Position(2),Vector2.zero); feedRect.sizeDelta=Vector2.one*ControlSettings.Size(2);
+            Anchor(splitRect,ControlSettings.ConstrainPosition(1,ControlSettings.Size(1),ControlSettings.Position(1),page.rect.size),Vector2.zero); splitRect.sizeDelta=Vector2.one*ControlSettings.Size(1);
+            Anchor(feedRect,ControlSettings.ConstrainPosition(2,ControlSettings.Size(2),ControlSettings.Position(2),page.rect.size),Vector2.zero); feedRect.sizeDelta=Vector2.one*ControlSettings.Size(2);
         }
         public void Modes(Action<GameMode> select,UnityAction back)
         {
             Clear(); Sky(); Label(page,"选择模式",new Vector2(0,230),new Vector2(600,65),36);
-            string[] names={"自由模式","团战模式","练习模式"}; string[] subtitles={"40 人 · 各自为战","10 支队伍 · 每队 5 人","6 人 · 轻量练习"};
+            string[] names={"自由模式","团战模式","练习模式"}; string[] subtitles={"50 人 · 各自为战","8 支队伍 · 每队 5 人","6 人 · 轻量练习"};
             for(int i=0;i<3;i++)
             {
                 GameMode mode=(GameMode)i; float x=(i-1)*340;
                 Label(page,names[i],new Vector2(x,65),new Vector2(310,55),30);
                 Label(page,subtitles[i],new Vector2(x,5),new Vector2(310,50),20);
-                Label(page,"15:00",new Vector2(x,-50),new Vector2(300,45),24,Accent);
+                Label(page,i==2?"15:00":"12:00",new Vector2(x,-50),new Vector2(300,45),24,Accent);
                 Button(page,"进入",new Vector2(x,-125),new Vector2(250,58),()=>select(mode),true);
             }
             Button(page,"返回主页",new Vector2(0,-260),new Vector2(240,52),back);
@@ -242,14 +252,16 @@ namespace Ball.Runtime
         public void Gameplay(GameInput input,UnityAction pause)
         {
             Clear(false);
+            settingsExitGame=null;
             respawn=Label(page,"",new Vector2(0,75),new Vector2(520,70),30,Color.white);
             respawn.gameObject.SetActive(false);
             RectTransform weight=Box(page,"Weight",Vector2.zero,new Vector2(190,38),new Color(0,0,0,.5f));
             SettingsPanel.Round(weight.GetComponent<Image>());
             Anchor(weight,new Vector2(0,1),new Vector2(105,-28)); weight.GetComponent<Image>().raycastTarget=false;
-            mass=Label(weight,"体重 100",Vector2.zero,new Vector2(174,36),20,Color.white); mass.alignment=TextAnchor.MiddleLeft;
+            mass=Label(weight,"积分: 50",Vector2.zero,new Vector2(174,36),20,Color.white); mass.alignment=TextAnchor.MiddleLeft;
             clock=Label(page,"15:00",Vector2.zero,new Vector2(150,40),22,new Color(.92f,.94f,.8f));
             Anchor((RectTransform)clock.transform,new Vector2(.5f,1),new Vector2(0,-27));
+            BuildIngestionBanners();
             RectTransform ranking=Box(page,"Leaderboard",Vector2.zero,new Vector2(224,290),new Color(0,0,0,.46f));
             rankingPanel=ranking; rankingExpanded=true;
             SettingsPanel.Round(ranking.GetComponent<Image>());
@@ -262,6 +274,7 @@ namespace Ball.Runtime
             Text caret=Label(fold,"▾",Vector2.zero,new Vector2(30,30),20,new Color(.8f,.8f,.8f));
             fold.gameObject.AddComponent<Button>().onClick.AddListener(()=> { rankingExpanded=!rankingExpanded; caret.text=rankingExpanded?"▾":"▸"; });
             Button gear=Button(ranking,"设置",Vector2.zero,new Vector2(30,30),()=> { pause(); ShowSettings(); });
+            gameplaySettingsButton=gear;
             Anchor((RectTransform)gear.transform,new Vector2(1,1),new Vector2(-22,-19));
             TextureButton(gear,"settings_icon");
             for(int i=0;i<rankingRows.Length;i++)
@@ -277,6 +290,7 @@ namespace Ball.Runtime
                 rankingRows[i].verticalOverflow=VerticalWrapMode.Truncate;
             }
             rankingFooter=Label(ranking,"",Vector2.zero,new Vector2(200,28),15,new Color(.78f,.78f,.78f));
+            rankingFooter.name="MatchPopulation";
             rankingFooter.alignment=TextAnchor.MiddleLeft;
             Anchor((RectTransform)rankingFooter.transform,new Vector2(0,0),new Vector2(112,17));
             performance=Label(page,"",Vector2.zero,new Vector2(270,30),14,new Color(.7f,.7f,.7f));
@@ -302,19 +316,24 @@ namespace Ball.Runtime
             Anchor((RectTransform)feed.transform,new Vector2(1,0),new Vector2(-285,105));
             TextureButton(feed,"feed_button");
             var feedHold=feed.gameObject.AddComponent<HoldButton>();
-            feedHold.Held=value=>input.FeedHeld=value; input.Stopped+=feedHold.Stop;
+            feedHold.Held=input.SetFeedPressed; input.Stopped+=feedHold.Stop;
             stickRect=stick; knobRect=knob; splitRect=(RectTransform)split.transform; feedRect=(RectTransform)feed.transform; stickHandler=handler;
             ApplyControlLayout();
         }
         public void UpdateHud(MatchSimulation simulation,float fps,float milliseconds)
-        { UpdateHud(simulation,simulation.PlayerMass,simulation.Remaining,simulation.RespawnRemaining(0),0,fps); }
-        public void UpdateHud(Ball.Network.ReplicatedScene simulation,float fps)
-        { UpdateHud(simulation,simulation.PlayerMass,simulation.Remaining,simulation.RespawnRemaining(simulation.ObservedSlot),simulation.ObservedSlot,fps); }
-        private void UpdateHud(IMatchReadModel simulation,float[] playerMass,float remaining,float respawnRemaining,int self,float fps)
         {
+            int humans=0;for(int owner=0;owner<simulation.Config.Players;owner++)if(simulation.IsHumanControlled(owner))humans++;
+            UpdateHud(simulation,simulation.PlayerMass,simulation.Remaining,simulation.RespawnRemaining(0),0,humans,0,fps);
+        }
+        public void UpdateHud(Ball.Network.ReplicatedScene simulation,float fps)
+        { UpdateHud(simulation,simulation.PlayerMass,simulation.Remaining,simulation.RespawnRemaining(simulation.ObservedSlot),simulation.ObservedSlot,simulation.HumanPlayerCount,simulation.Feedback.SpectatorCount,fps); }
+        private void UpdateHud(IMatchReadModel simulation,float[] playerMass,float remaining,float respawnRemaining,int self,int humans,int spectators,float fps)
+        {
+            TeamPresentation.Bind(simulation);
+            string population="真人 "+humans+(spectators>0?"\n观战人数: "+spectators:"");
             int seconds=Mathf.CeilToInt(remaining);
             clock.text=(seconds/60).ToString("00")+":"+(seconds%60).ToString("00");
-            mass.text="体重: "+Mathf.RoundToInt(playerMass[self])+"克";
+            mass.text="积分: "+Mathf.RoundToInt(playerMass[self]);
             bool dead=playerMass[self]<=0;
             respawn.gameObject.SetActive(dead);
             if(dead) respawn.text="已被吞噬  ·  "+Mathf.CeilToInt(respawnRemaining)+" 秒后复活";
@@ -338,8 +357,8 @@ namespace Ball.Runtime
                     for(int owner=0;owner<simulation.Config.Players;owner++) if(simulation.Team(owner)==team) members++;
                     SetRank(i,i+1,TeamPresentation.Name(team)+"("+members+")",team==selfTeam);
                 }
-                LayoutRanking(teamCount,"队伍: "+teamCount+"   存活: "+AlivePlayers(playerMass));
-                performance.text=Debug.isDebugBuild?Mathf.RoundToInt(fps)+" FPS":"";
+                LayoutRanking(teamCount,population);
+                performance.text=Debug.isDebugBuild||AppearanceSettings.ShowPerformance?"FPS: "+Mathf.RoundToInt(fps):"";
                 return;
             }
             int count=simulation.Config.Players;
@@ -359,8 +378,8 @@ namespace Ball.Runtime
                 int owner=rankingOrder[place];
                 SetRank(i,place+1,PlayerIdentity.Name(owner),owner==self);
             }
-            LayoutRanking(Mathf.Min(10,count)+(selfRank>=10?1:0),"存活: "+AlivePlayers(playerMass)+" / "+count);
-            performance.text=Debug.isDebugBuild?Mathf.RoundToInt(fps)+" FPS":"";
+            LayoutRanking(Mathf.Min(10,count)+(selfRank>=10?1:0),population);
+            performance.text=Debug.isDebugBuild||AppearanceSettings.ShowPerformance?"FPS: "+Mathf.RoundToInt(fps):"";
         }
         private void SetRankVisible(int row,bool visible)
         { rankingEntries[row].gameObject.SetActive(visible&&rankingExpanded); }
@@ -374,11 +393,12 @@ namespace Ball.Runtime
         }
         private void LayoutRanking(int rows,string footer)
         {
-            rankingPanel.sizeDelta=new Vector2(224,rankingExpanded?68+rows*22:38);
+            bool hasSpectators=footer.IndexOf('\n')>=0;
+            rankingPanel.sizeDelta=new Vector2(224,rankingExpanded?68+rows*22+(hasSpectators?22:0):38);
+            rankingFooter.rectTransform.sizeDelta=new Vector2(200,hasSpectators?50:28);
+            rankingFooter.rectTransform.anchoredPosition=new Vector2(112,hasSpectators?28:17);
             rankingFooter.gameObject.SetActive(rankingExpanded); rankingFooter.text=footer;
         }
-        private static int AlivePlayers(float[] playerMass)
-        { int alive=0; for(int i=0;i<playerMass.Length;i++) if(playerMass[i]>0) alive++; return alive; }
         public void Pause(bool shown,UnityAction resume,UnityAction leave)
         {
             if(pauseOverlay!=null) { UnityEngine.Object.Destroy(pauseOverlay); pauseOverlay=null; }
@@ -394,8 +414,8 @@ namespace Ball.Runtime
         {
             Clear(); Label(page,result.Abandoned?"本局已结束":"时间到",new Vector2(0,220),new Vector2(700,70),40);
             Label(page,"第 "+result.Rank+" 名",new Vector2(0,105),new Vector2(600,85),54,Accent);
-            string score=result.Mode==GameMode.Teams?"本队总质量  "+Mathf.RoundToInt(result.TeamScore):"最终质量  "+Mathf.RoundToInt(result.Score);
-            Label(page,score+"     最高质量  "+Mathf.RoundToInt(result.PeakMass),new Vector2(0,5),new Vector2(1000,55),25);
+            string score=result.Mode==GameMode.Teams?"本队总积分  "+Mathf.RoundToInt(result.TeamScore):"最终积分  "+Mathf.RoundToInt(result.Score);
+            Label(page,score+"     最高积分  "+Mathf.RoundToInt(result.PeakMass),new Vector2(0,5),new Vector2(1000,55),25);
             if(result.Mode==GameMode.Teams) Label(page,"获胜队伍  "+TeamPresentation.Name(result.WinnerTeam),new Vector2(0,-55),new Vector2(600,45),24);
             Button(page,"返回主页",new Vector2(0,-190),new Vector2(300,64),home,true);
         }

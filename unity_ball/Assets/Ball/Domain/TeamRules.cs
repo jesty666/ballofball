@@ -6,19 +6,23 @@ namespace Ball.Domain
     /// </summary>
     public static class TeamRules
     {
-        // The reference team match shows ten teams. The client's create-room
-        // fallback of eight is a separate configurable mode, not a global cap.
-        public const int TeamCount = 10;
+        // Current product capacity. The larger historical roster is available
+        // only to an explicitly identified existing match/checkpoint.
+        public const int TeamCount = 8;
+        public const int LegacyTeamCount = 10;
         public const int MaxMembersPerTeam = 5;
 
-        public static int[] CreateBalancedRoster(int playerCount)
+        public static int[] CreateBalancedRoster(int playerCount, bool allowLegacyTeamCapacity = false)
         {
+            int teamLimit = allowLegacyTeamCapacity ? LegacyTeamCount : TeamCount;
+            if (playerCount < 1 || playerCount > teamLimit * MaxMembersPerTeam)
+                throw new System.ArgumentOutOfRangeException("playerCount");
             var roster = new int[playerCount];
             // qcore reserves teamid 0 for a player without a team. Network
             // team IDs therefore start at one; MatchConfig still normalizes
             // them to local slots for ranking and presentation.
             for (int owner = 0; owner < playerCount; owner++)
-                roster[owner] = (owner / MaxMembersPerTeam) % TeamCount + 1;
+                roster[owner] = (owner / MaxMembersPerTeam) % teamLimit + 1;
             return roster;
         }
 

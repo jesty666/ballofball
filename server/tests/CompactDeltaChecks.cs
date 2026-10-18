@@ -109,9 +109,9 @@ internal static class CompactDeltaChecks
 
     private static void Benchmark()
     {
-        var sim = new MatchSimulation(new MatchConfig(GameMode.Teams, players: 50, foodCount: 2850, playerStartMass: 1000));
+        var sim = new MatchSimulation(new MatchConfig(GameMode.Free, players: 50, foodCount: 2850, playerStartMass: 1000));
         var members = Enumerable.Range(0, 50).Select(i => new MemberSpec("compact-" + i, i, "Player " + i)).ToArray();
-        var spec = new RoomSpec("COMPACT", "COMPACT", 1, "teams", 50, 2850, 1000, members);
+        var spec = new RoomSpec("COMPACT", "COMPACT", 1, "free", 50, 2850, 1000, members);
         for (int i = 0; i < 50; i++) sim.SetHumanControlled(i, true);
         var commands = new PlayerCommand[50];
         var previous = SceneReplication.CaptureWorld(sim, spec);
@@ -150,7 +150,7 @@ internal static class CompactDeltaChecks
             }
         }
         Check(motions > 0 && compactBytes < fullBytes, "Compact fixture did not reduce payload");
-        Console.WriteLine("COMPACT_DELTA_BENCH " + JsonSerializer.Serialize(new { passed = true, samples, motions,
+        Console.WriteLine("COMPACT_DELTA_BENCH " + JsonSerializer.Serialize(new { passed = true, mode = spec.Mode, players = sim.Config.Players, samples, motions,
             fullBytes, compactBytes, savedPercent = (1 - (double)compactBytes / fullBytes) * 100,
             fixtureSha256 = Convert.ToHexString(inputHash.GetHashAndReset()),
             scope = "Same 80 authoritative ticks x50 views, actual encoded envelopes and independent full/compact clients, exact canonical hash equivalence; excludes transport headers, reliability retransmissions and CPU/allocation measurement."

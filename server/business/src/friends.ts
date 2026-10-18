@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Account, ApiError } from './auth.js';
 import type { Database } from './database.js';
+import { acceptLegacyFriendship, ensurePlayerSocialSchema, writeFollow } from './player-social.js';
 
 export type FriendRelation = {
   id: string;
@@ -79,10 +80,16 @@ export class FriendService {
   }
 
   async accept(account: Account, relationId: string) {
-    const relation = await this.requiredPending(relationId);
-    if (relation.addressee_id !== account.id) throw new ApiError(403, 'friend_request_forbidden');
-    await this.database.query(`UPDATE friendships SET status='accepted',updated_at=$1 WHERE id=$2`, [this.now(), relationId]);
-    return { relationId, accountId: relation.requester_id };
+    await ensurePlayerSocialSchema(this.database);
+    return this.database.transaction(async database => {
+      const relation = await this.requiredPending(relationId, database);
+      if (relation.addressee_id !== account.id) throw new ApiError(403, 'friend_request_forbidden');
+      const accepted = await database.query(`UPDATE friendships SET status='accepted',updated_at=$1
+        WHERE id=$2 AND status='pending' RETURNING id`, [this.now(), relationId]);
+      if (!accepted.rows.length) throw new ApiError(404, 'friend_request_not_found');
+      await acceptLegacyFriendship(database, relation.requester_id, relation.addressee_id, relation.id, this.now());
+      return { relationId, accountId: relation.requester_id };
+    });
   }
 
   async reject(account: Account, relationId: string) {
@@ -92,14 +99,19 @@ export class FriendService {
   }
 
   async remove(account: Account, otherId: string) {
-    const result = await this.database.query<{ id: string }>(`DELETE FROM friendships
-      WHERE status='accepted' AND ((requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND addressee_id=$1)) RETURNING id`,
-      [account.id, otherId]);
-    if (!result.rows[0]) throw new ApiError(404, 'friend_not_found');
+    await ensurePlayerSocialSchema(this.database);
+    await this.database.transaction(async database => {
+      const result = await database.query<{ id: string }>(`DELETE FROM friendships
+        WHERE status='accepted' AND ((requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND addressee_id=$1)) RETURNING id`,
+        [account.id, otherId]);
+      if (!result.rows[0]) throw new ApiError(404, 'friend_not_found');
+      await writeFollow(database, account.id, otherId, false, this.now());
+      await writeFollow(database, otherId, account.id, false, this.now());
+    });
   }
 
-  private async requiredPending(id: string) {
-    const relation = (await this.database.query<RelationRow>(
+  private async requiredPending(id: string, database = this.database) {
+    const relation = (await database.query<RelationRow>(
       `SELECT id,requester_id,addressee_id,status,created_at FROM friendships WHERE id=$1`, [id])).rows[0];
     if (!relation || relation.status !== 'pending') throw new ApiError(404, 'friend_request_not_found');
     return relation;

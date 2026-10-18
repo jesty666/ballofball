@@ -29,6 +29,9 @@ namespace Ball.Runtime
         private static readonly Dictionary<int,Skin> byId=new Dictionary<int,Skin>();
         private static readonly Dictionary<int,string> titles=new Dictionary<int,string>();
         private static readonly Texture2D[] atlases;
+        private static readonly string[] randomNames;
+        private static readonly int[] randomNameSkins;
+        private static readonly IReadOnlyList<string> randomNamesView;
         static OfficialSkinCatalog()
         {
             TextAsset json=Resources.Load<TextAsset>("Art/NameSkins/catalog");
@@ -39,10 +42,23 @@ namespace Ball.Runtime
             foreach(Rule rule in data.rules)
                 foreach(string key in rule.keys)
                     if(!string.IsNullOrEmpty(key)) { titles[rule.id]=key; break; }
+            BuildRandomNames(out randomNames,out randomNameSkins);
+            randomNamesView=Array.AsReadOnly(randomNames);
         }
         public static int PageCount { get { return data.pages; } }
         public static Skin[] Skins { get { return data.skins; } }
         public static Rule[] Rules { get { return data.rules; } }
+        // One usable canonical nickname per reachable ordinary texture. The
+        // read-only view cannot mutate the catalog's cached selection pool.
+        public static IReadOnlyList<string> RandomNicknames { get { return randomNamesView; } }
+        public static string RandomNickname(string currentName=null)
+        {
+            if(randomNames.Length==0)throw new InvalidOperationException("No usable nickname skins in official catalog");
+            int previous=Array.IndexOf(randomNameSkins,TextureId(MatchName(currentName)));
+            if(previous<0||randomNames.Length==1)return randomNames[UnityEngine.Random.Range(0,randomNames.Length)];
+            int index=UnityEngine.Random.Range(0,randomNames.Length-1);
+            return randomNames[index>=previous?index+1:index];
+        }
         public static bool TryGet(int id,out Skin skin) { return byId.TryGetValue(id,out skin); }
         public static string Title(int id)
         {
@@ -81,6 +97,45 @@ namespace Ball.Runtime
                     return int.TryParse(rule.resource,out id)&&byId.ContainsKey(id)?id:-1;
                 }
             return byId.ContainsKey(ruleId)?ruleId:-1;
+        }
+        private static void BuildRandomNames(out string[] names,out int[] skins)
+        {
+            var chosen=new List<string>();var textureIds=new List<int>();var byTexture=new Dictionary<int,int>();
+            foreach(Rule rule in data.rules)
+            {
+                if(rule.type!=0)continue;
+                int texture=TextureId(rule.id);if(texture<0)continue;
+                string canonical=null;
+                foreach(string key in rule.keys)
+                {
+                    if(!UsableNickname(key)||TextureId(MatchName(key))!=texture)continue;
+                    if(canonical==null||!HasChinese(canonical)&&HasChinese(key))canonical=key;
+                    if(HasChinese(canonical))break;
+                }
+                if(canonical==null)continue;
+                int existing;
+                if(byTexture.TryGetValue(texture,out existing))
+                {
+                    if(!HasChinese(chosen[existing])&&HasChinese(canonical))chosen[existing]=canonical;
+                    continue;
+                }
+                byTexture.Add(texture,chosen.Count);chosen.Add(canonical);textureIds.Add(texture);
+            }
+            names=chosen.ToArray();skins=textureIds.ToArray();
+        }
+        private static bool UsableNickname(string name)
+        {
+            // Match the actual home field's UTF-16 character limit. Never
+            // truncate an alias into a different matcher result.
+            if(string.IsNullOrWhiteSpace(name)||name.Length>12||name.Trim()!=name)return false;
+            foreach(char value in name)if(char.IsControl(value))return false;
+            return true;
+        }
+        private static bool HasChinese(string name)
+        {
+            foreach(char value in name)
+                if(value>='\u3400'&&value<='\u9fff'||value>='\uf900'&&value<='\ufaff')return true;
+            return false;
         }
     }
 }

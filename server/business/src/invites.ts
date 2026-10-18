@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Account, ApiError } from './auth.js';
 import type { Database } from './database.js';
+import { areMutualFollowers, ensurePlayerSocialSchema } from './player-social.js';
 
 export type InviteStatus = 'pending' | 'accepted' | 'rejected' | 'expired';
 type InviteRow = { id: string; room_id: string; room_generation: string | number; inviter_id: string; invitee_id: string;
@@ -15,9 +16,8 @@ export class InviteService {
   constructor(private database: Database, private now: () => number = Date.now) {}
 
   async areFriends(first: string, second: string) {
-    const row = (await this.database.query<{ id: string }>(`SELECT id FROM friendships WHERE status='accepted' AND
-      ((requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND addressee_id=$1)) LIMIT 1`, [first, second])).rows[0];
-    return !!row;
+    await ensurePlayerSocialSchema(this.database);
+    return this.database.transaction(database => areMutualFollowers(database, first, second));
   }
 
   async create(inviter: Account, roomId: string, roomGeneration: number, inviteeId: string, team: number) {
@@ -60,6 +60,7 @@ export class InviteService {
       WHERE i.id=$1`, [id])).rows[0];
     if (!row || row.invitee_id !== account.id) throw new ApiError(404, 'room_invite_not_found');
     if (row.status !== 'pending' || Number(row.expires_at) <= this.now()) throw new ApiError(409, 'room_invite_expired');
+    if (accept && !await this.areFriends(row.inviter_id, account.id)) throw new ApiError(403, 'invite_requires_friend');
     const status: InviteStatus = accept ? 'accepted' : 'rejected';
     const changed = await this.database.query<InviteRow>(`UPDATE room_invites SET status=$1,updated_at=$2
       WHERE id=$3 AND status='pending' AND expires_at>$2 RETURNING id,room_id,room_generation,inviter_id,invitee_id,
@@ -72,6 +73,7 @@ export class InviteService {
   async accept(account: Account, id: string, join: (roomId: string, team: number) => object) {
     await this.expire(this.now());
     const row = await this.pending(account, id);
+    if (!await this.areFriends(row.inviter_id, account.id)) throw new ApiError(403, 'invite_requires_friend');
     const joined = join(row.room_id, row.team);
     const changed = await this.database.query<InviteRow>(`UPDATE room_invites SET status='accepted',updated_at=$1
       WHERE id=$2 AND status='pending' AND expires_at>$1 RETURNING id,room_id,room_generation,inviter_id,invitee_id,

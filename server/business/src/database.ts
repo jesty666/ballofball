@@ -3,6 +3,7 @@ import pg from 'pg';
 import { mkdir } from 'node:fs/promises';
 
 export interface Database {
+  readonly inTransaction?: boolean;
   query<T extends Record<string, unknown> = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
   transaction<T>(work: (database: Database) => Promise<T>): Promise<T>;
   close(): Promise<void>;
@@ -18,7 +19,7 @@ export async function openDatabase(url: string | undefined, directory: string): 
         const connection = await pool.connect();
         try {
           await connection.query('BEGIN');
-          const scoped: Database = { query: async (sql, params) => connection.query(sql, params),
+          const scoped: Database = { inTransaction:true,query: async (sql, params) => connection.query(sql, params),
             transaction: () => { throw new Error('Nested transactions are not supported'); }, close: async () => {} };
           const result = await work(scoped); await connection.query('COMMIT'); return result;
         } catch (error) { await connection.query('ROLLBACK'); throw error; }
@@ -31,7 +32,7 @@ export async function openDatabase(url: string | undefined, directory: string): 
     const embedded = new PGlite(directory);
     database = {
       query: async (sql, params) => embedded.query(sql, params),
-      transaction: async work => embedded.transaction(async tx => work({
+      transaction: async work => embedded.transaction(async tx => work({inTransaction:true,
         query: async (sql, params) => tx.query(sql, params),
         transaction: () => { throw new Error('Nested transactions are not supported'); }, close: async () => {},
       })),
@@ -76,6 +77,8 @@ export async function openDatabase(url: string | undefined, directory: string): 
     CHECK(state IN ('waiting', 'starting', 'running', 'finished', 'closed'))
   )`);
   await database.query(`CREATE INDEX IF NOT EXISTS lobby_rooms_state_idx ON lobby_rooms(state, created_at)`);
+  await database.query(`ALTER TABLE lobby_rooms ADD COLUMN IF NOT EXISTS creation_permit TEXT`);
+  await database.query('ALTER TABLE lobby_rooms ADD COLUMN IF NOT EXISTS provision_spec text');
   await database.query(`CREATE TABLE IF NOT EXISTS lobby_members (
     room_id text NOT NULL REFERENCES lobby_rooms(id) ON DELETE CASCADE,
     account_id text NOT NULL REFERENCES accounts(id), team integer NOT NULL,

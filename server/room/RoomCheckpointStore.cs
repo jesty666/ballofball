@@ -1,60 +1,82 @@
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Ball.Domain;
 
 namespace Ball.RoomServer;
 
-// Room transport state is intentionally excluded. A restored room starts with
-// fresh sessions and baselines, while the authoritative simulation continues
-// from the last atomically written checkpoint.
+// Simulation and admission authority share one atomically replaced envelope.
+// Transport windows are excluded: restored clients get fresh sessions/baselines.
 public sealed class RoomCheckpointEnvelope
 {
     public int FormatVersion { get; set; } = RoomCheckpointStore.CurrentFormatVersion;
     public long CapturedAtUnixMs { get; set; }
     public RoomSpec Spec { get; set; } = null!;
     public MatchSimulationCheckpoint Checkpoint { get; set; } = null!;
+    public RoomAdmissionCheckpoint? Admission { get; set; }
 }
 
 public sealed class RoomCheckpointStore : IAsyncDisposable
 {
-    public const int CurrentFormatVersion = 1;
+    public const int CurrentFormatVersion = 2;
+    private sealed record PendingWrite(RoomCheckpointEnvelope Envelope, long Revision, long EnqueuedAt);
+    private sealed record Waiter(long Revision, TaskCompletionSource<bool> Completion);
     private readonly string directory;
     private readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web)
-    {
-        IncludeFields = true,
-        IgnoreReadOnlyProperties = true,
-        WriteIndented = false
-    };
-    private readonly ConcurrentDictionary<string, RoomCheckpointEnvelope> pending = new(StringComparer.Ordinal);
+    { IncludeFields = true, IgnoreReadOnlyProperties = true, WriteIndented = false };
+    private readonly Dictionary<string, PendingWrite> pending = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> revisions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<Waiter>> waiters = new(StringComparer.Ordinal);
     private readonly HashSet<string> deleted = new(StringComparer.Ordinal);
-    private readonly object fileGate = new();
+    private readonly Dictionary<string, Exception> writeFailures = new(StringComparer.Ordinal);
+    private readonly CheckpointRuntimeMetrics runtimeMetrics = new();
+    // Enqueue/flush never acquire ioGate: disk IO cannot hold the actor thread.
+    private readonly object stateGate = new(), ioGate = new();
     private readonly SemaphoreSlim signal = new(0);
     private readonly CancellationTokenSource lifetime = new();
+    private readonly Func<RoomCheckpointEnvelope, CancellationToken, Task>? beforeWrite;
     private readonly Task writer;
+    private int writing;
+    private bool disposed;
+    public RoomPlayerHistoryStore PlayerHistory { get; }
 
-    public RoomCheckpointStore(string directory)
+    public object RuntimeMetrics
+    {
+        get
+        {
+            int pendingRooms, inFlight, waiterCount, failedRooms, revisionKeys, deletedKeys;
+            lock (stateGate)
+            {
+                pendingRooms = pending.Count; inFlight = writing;
+                waiterCount = waiters.Values.Sum(items => items.Count);
+                failedRooms = writeFailures.Count; revisionKeys = revisions.Count; deletedKeys = deleted.Count;
+            }
+            return runtimeMetrics.Snapshot(pendingRooms, inFlight, waiterCount, failedRooms, revisionKeys, deletedKeys);
+        }
+    }
+
+    public RoomCheckpointStore(string directory, Func<RoomCheckpointEnvelope, CancellationToken, Task>? beforeWrite = null)
     {
         if (string.IsNullOrWhiteSpace(directory)) throw new ArgumentException("Checkpoint directory is required", nameof(directory));
-        this.directory = Path.GetFullPath(directory);
-        Directory.CreateDirectory(this.directory);
-        writer = WriteLoopAsync();
+        this.directory = Path.GetFullPath(directory); this.beforeWrite = beforeWrite;
+        PlayerHistory = new RoomPlayerHistoryStore(Path.Combine(this.directory, "player-history"));
+        Directory.CreateDirectory(this.directory); writer = WriteLoopAsync();
     }
 
     public IReadOnlyList<RoomCheckpointEnvelope> LoadAll()
     {
         var result = new List<RoomCheckpointEnvelope>();
-        lock (fileGate)
+        lock (ioGate)
         {
             foreach (var path in Directory.EnumerateFiles(directory, "*.json", SearchOption.TopDirectoryOnly))
             {
                 try
                 {
                     var envelope = JsonSerializer.Deserialize<RoomCheckpointEnvelope>(File.ReadAllText(path), json);
-                    if (envelope is null || envelope.FormatVersion != CurrentFormatVersion ||
-                        envelope.Spec is null || envelope.Checkpoint is null || string.IsNullOrWhiteSpace(envelope.Spec.RoomId))
-                        continue;
+                    if (envelope is null || envelope.FormatVersion is not (1 or CurrentFormatVersion) ||
+                        envelope.Spec is null || envelope.Checkpoint is null || string.IsNullOrWhiteSpace(envelope.Spec.RoomId) ||
+                        (envelope.FormatVersion >= 2 && envelope.Admission is null)) continue;
                     result.Add(envelope);
                 }
                 catch (JsonException) { }
@@ -64,41 +86,93 @@ public sealed class RoomCheckpointStore : IAsyncDisposable
         return result;
     }
 
-    public void Enqueue(RoomSpec spec, MatchSimulationCheckpoint checkpoint)
+    public void Enqueue(RoomSpec spec, MatchSimulationCheckpoint checkpoint, RoomAdmissionCheckpoint? admission = null)
+        => EnqueueCore(spec, checkpoint, admission, null);
+
+    public Task EnqueueDurableAsync(RoomSpec spec, MatchSimulationCheckpoint checkpoint, RoomAdmissionCheckpoint admission)
     {
-        if (spec is null) throw new ArgumentNullException(nameof(spec));
-        if (checkpoint is null) throw new ArgumentNullException(nameof(checkpoint));
-        lock (fileGate) deleted.Remove(spec.RoomId);
-        pending[spec.RoomId] = new RoomCheckpointEnvelope
+        ArgumentNullException.ThrowIfNull(admission);
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        EnqueueCore(spec, checkpoint, admission, completion); return completion.Task;
+    }
+
+    private void EnqueueCore(RoomSpec spec, MatchSimulationCheckpoint checkpoint, RoomAdmissionCheckpoint? admission,
+        TaskCompletionSource<bool>? completion)
+    {
+        ArgumentNullException.ThrowIfNull(spec); ArgumentNullException.ThrowIfNull(checkpoint);
+        var envelope = new RoomCheckpointEnvelope
         {
-            FormatVersion = CurrentFormatVersion,
+            // Simulation-only import keeps the legacy format; actors always
+            // supply admission metadata and therefore write the new format.
+            FormatVersion = admission is null ? 1 : CurrentFormatVersion,
             CapturedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            Spec = spec,
-            Checkpoint = checkpoint
+            Spec = spec, Checkpoint = checkpoint, Admission = admission
         };
+        long enqueuedAt = Stopwatch.GetTimestamp();
+        lock (stateGate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            deleted.Remove(spec.RoomId);
+            long revision = revisions.GetValueOrDefault(spec.RoomId) + 1;
+            bool replaced = pending.ContainsKey(spec.RoomId);
+            revisions[spec.RoomId] = revision; pending[spec.RoomId] = new PendingWrite(envelope, revision, enqueuedAt);
+            runtimeMetrics.Enqueued(envelope, revision, enqueuedAt, replaced);
+            if (completion is not null)
+            {
+                if (!waiters.TryGetValue(spec.RoomId, out var roomWaiters)) waiters[spec.RoomId] = roomWaiters = [];
+                roomWaiters.Add(new Waiter(revision, completion));
+            }
+        }
         signal.Release();
     }
 
     public void Delete(string roomId)
     {
         if (string.IsNullOrWhiteSpace(roomId)) return;
-        pending.TryRemove(roomId, out _);
-        lock (fileGate)
+        long throughRevision;
+        lock (stateGate)
         {
-            deleted.Add(roomId);
+            throughRevision = revisions.GetValueOrDefault(roomId);
+            pending.Remove(roomId); deleted.Add(roomId);
+            CompleteWaiters(roomId, long.MaxValue, new IOException("Room checkpoint was removed"));
+        }
+        lock (ioGate)
+        {
             var path = PathFor(roomId);
-            try { if (File.Exists(path)) File.Delete(path); }
-            catch (IOException) { }
+            try
+            {
+                if (Directory.Exists(path)) throw new IOException("Checkpoint path is a directory");
+                File.Delete(path);
+                lock (stateGate) writeFailures.Remove(roomId);
+                runtimeMetrics.Deleted(roomId, throughRevision);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                lock (stateGate) writeFailures[roomId] = error;
+                runtimeMetrics.DeleteFailed();
+                throw new IOException("Checkpoint deletion failed for room " + roomId, error);
+            }
         }
     }
 
     public async Task FlushAsync(CancellationToken cancellation = default)
     {
-        while (!pending.IsEmpty || Volatile.Read(ref writing) != 0)
+        while (true)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            lock (stateGate)
+            {
+                if (writer.IsFaulted) throw new IOException("Checkpoint writer stopped", writer.Exception);
+                if (pending.Count == 0 && writing == 0)
+                {
+                    var failed = writeFailures.FirstOrDefault();
+                    if (failed.Value is not null) throw new IOException("Checkpoint write failed for room " + failed.Key, failed.Value);
+                    return;
+                }
+            }
             await Task.Delay(5, cancellation).ConfigureAwait(false);
+        }
     }
-
-    private int writing;
 
     private async Task WriteLoopAsync()
     {
@@ -106,35 +180,100 @@ public sealed class RoomCheckpointStore : IAsyncDisposable
         {
             while (await signal.WaitAsync(Timeout.Infinite, lifetime.Token).ConfigureAwait(false))
             {
-                while (pending.TryRemove(pending.Keys.FirstOrDefault() ?? string.Empty, out var envelope))
+                while (true)
                 {
-                    Interlocked.Increment(ref writing);
-                    try { Write(envelope); }
-                    finally { Interlocked.Decrement(ref writing); }
+                    PendingWrite next;
+                    lock (stateGate)
+                    {
+                        if (pending.Count == 0) break;
+                        var first = pending.First(); next = first.Value; pending.Remove(first.Key); writing++;
+                    }
+                    Exception? failure = null;
+                    runtimeMetrics.Attempt();
+                    try
+                    {
+                        if (beforeWrite is not null) await beforeWrite(next.Envelope, lifetime.Token).ConfigureAwait(false);
+                        Write(next);
+                    }
+                    catch (Exception error) { failure = error; runtimeMetrics.Failed(next.Envelope, next.Revision); }
+                    finally
+                    {
+                        lock (stateGate)
+                        {
+                            string roomId = next.Envelope.Spec.RoomId;
+                            if (!deleted.Contains(roomId))
+                            {
+                                if (failure is null) writeFailures.Remove(roomId);
+                                else writeFailures[roomId] = failure;
+                            }
+                            CompleteWaiters(roomId, next.Revision, failure); writing--;
+                        }
+                    }
                 }
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally
+        {
+            lock (stateGate)
+                foreach (var roomId in waiters.Keys.ToArray())
+                    CompleteWaiters(roomId, long.MaxValue, new IOException("Checkpoint writer stopped before persistence"));
+        }
     }
 
-    private void Write(RoomCheckpointEnvelope envelope)
+    private void CompleteWaiters(string roomId, long throughRevision, Exception? failure)
     {
-        lock (fileGate)
+        if (!waiters.TryGetValue(roomId, out var roomWaiters)) return;
+        for (int i = roomWaiters.Count - 1; i >= 0; i--)
         {
-            if (deleted.Contains(envelope.Spec.RoomId)) return;
+            var waiter = roomWaiters[i];
+            if (waiter.Revision > throughRevision) continue;
+            if (failure is null) waiter.Completion.TrySetResult(true);
+            else waiter.Completion.TrySetException(new IOException("Checkpoint admission persistence failed", failure));
+            roomWaiters.RemoveAt(i);
+        }
+        if (roomWaiters.Count == 0) waiters.Remove(roomId);
+    }
+
+    private void Write(PendingWrite next)
+    {
+        var envelope = next.Envelope;
+        long waitingAt = Stopwatch.GetTimestamp();
+        lock (ioGate)
+        {
+            runtimeMetrics.IoGateWait(Stopwatch.GetElapsedTime(waitingAt).TotalMilliseconds * 1000);
+            lock (stateGate)
+                if (deleted.Contains(envelope.Spec.RoomId)) throw new IOException("Room checkpoint was removed");
             var path = PathFor(envelope.Spec.RoomId);
             var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            long? bytes;
             try
             {
-                File.WriteAllText(temporary, JsonSerializer.Serialize(envelope, json), new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(temporary, path, null);
-                else File.Move(temporary, path);
+                string serialized;
+                long serializeAt = Stopwatch.GetTimestamp();
+                try { serialized = JsonSerializer.Serialize(envelope, json); }
+                finally { runtimeMetrics.Serialize(Stopwatch.GetElapsedTime(serializeAt).TotalMilliseconds * 1000); }
+                long writeAt = Stopwatch.GetTimestamp();
+                try
+                {
+                    File.WriteAllText(temporary, serialized, new UTF8Encoding(false));
+                    if (File.Exists(path)) File.Replace(temporary, path, null);
+                    else File.Move(temporary, path);
+                }
+                finally { runtimeMetrics.WriteReplace(Stopwatch.GetElapsedTime(writeAt).TotalMilliseconds * 1000); }
+                // Observation failure cannot turn an already successful atomic
+                // replacement into a failed persistence operation.
+                try { bytes = new FileInfo(path).Length; }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { bytes = null; }
             }
             finally
             {
                 try { if (File.Exists(temporary)) File.Delete(temporary); }
                 catch (IOException) { }
             }
+            // Linearize successful observation with deletion under the existing
+            // IO gate, without changing what counts as persistence success.
+            runtimeMetrics.Succeeded(envelope, next.Revision, next.EnqueuedAt, bytes);
         }
     }
 
@@ -146,10 +285,13 @@ public sealed class RoomCheckpointStore : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await FlushAsync().ConfigureAwait(false);
-        lifetime.Cancel();
-        signal.Release();
-        await writer.ConfigureAwait(false);
-        signal.Dispose(); lifetime.Dispose();
+        try { await FlushAsync().ConfigureAwait(false); }
+        finally
+        {
+            lock (stateGate) disposed = true;
+            lifetime.Cancel(); signal.Release();
+            try { await writer.ConfigureAwait(false); }
+            finally { signal.Dispose(); lifetime.Dispose(); }
+        }
     }
 }

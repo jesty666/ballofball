@@ -67,7 +67,7 @@ internal static class InputResyncChecks
             [new MemberSpec("player", 0, "Resync")]), logs.CreateLogger("input-resync"));
         AdmissionClaims Claims(string ticket, string role = "player") => new("RESYNC", 1,
             role == "player" ? "player" : "watcher", role == "player" ? 0 : -1, role,
-            DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 30, ticket);
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 30, ticket,role=="watch"?"player":null);
         Check(await actor.AttachAsync(peer, Claims("first"), CancellationToken.None), "Resync attach failed");
         var initial = await peer.WaitFor(message => message.Baseline != null);
         Envelope Wrap(Envelope header) => new() { ProtocolVersion = 1, RoomId = "RESYNC", RoomGeneration = 1,

@@ -17,6 +17,7 @@ internal static class UdpTimingChecks
         Check(measurement.Smoothed == 120 && measurement.Retries < 5 && legacy.Retries == 100 && legacy.Smoothed == 0,
             "Loss-free 120ms path did not learn RTT after the initial 100ms retry");
         CheckWire();
+        CheckIpv6PacketBudget();
         CheckAmbiguousAndInvalidEchoes();
         CheckBoundedHistory();
         Console.WriteLine("UDP_TIMING_CHECKS PASS high_rtt_no_loss original_and_retry_echo duplicate_suppression invalid_echo_selective_ack history_bound mixed_v2_v3 borrowed_crc_header_bounds");
@@ -50,6 +51,36 @@ internal static class UdpTimingChecks
         Check(!DatagramProtocol.TryDecode(truncated, out _), "Truncated v3 header accepted");
         var legacy = Decode(DatagramProtocol.Encode(1, 0, 0, 0, 0, []));
         Check(!legacy.HasTiming && legacy.TransmitToken == 0 && legacy.EchoToken == 0, "Legacy header changed");
+    }
+
+    private static void CheckIpv6PacketBudget()
+    {
+        var sender = new DatagramReliableChannel(17, timed: true);
+        var receiver = new DatagramReliableChannel(17, timed: true);
+        var packets = new List<byte[]>();
+        var delivered = new List<byte[]>();
+        foreach (int size in new[] { 1195, 1196, 1200, 1201, 8193, DatagramReliableChannel.MaxMessageBytes })
+        {
+            byte[] payload = Enumerable.Range(0, size).Select(i => (byte)(i * 7)).ToArray();
+            sender.SendMessage(payload, 0, packets);
+            foreach (var bytes in packets)
+                Check(bytes.Length + 40 + 8 <= 1280, "Timed datagram exceeded the IPv6 minimum MTU budget");
+            int completed = 0;
+            foreach (var bytes in packets.AsEnumerable().Reverse())
+            {
+                receiver.Receive(Decode(bytes), delivered, 0);
+                foreach (var message in delivered)
+                { Check(message.AsSpan().SequenceEqual(payload), "MTU-sized fragmentation corrupted the message"); completed++; }
+            }
+            Check(completed == 1, "MTU-sized fragments did not deliver exactly once");
+            sender.Receive(Decode(receiver.Send([], DatagramProtocol.FlagAckOnly, 0)), 0);
+        }
+        Check(sender.PendingCount == 0, "MTU-sized fragment acknowledgment left pending packets");
+        // Older timed peers can still send the previous 1200-byte payload.
+        var compatible = new DatagramReliableChannel(18, timed: true);
+        var oldPacket = DatagramProtocol.Encode(18, DatagramProtocol.FlagReliable, 0, 0, 0, new byte[1200], true);
+        Check(compatible.Receive(Decode(oldPacket)).Single().Length == 1200, "Older timed payload was rejected");
+        Console.WriteLine("UDP_IPV6_MTU_CHECKS PASS timed1195 legacy_header1196_to1200 fragmentation1201_to256KiB reorder_exact_once legacy1200_receive");
     }
 
     private static void CheckAmbiguousAndInvalidEchoes()

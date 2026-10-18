@@ -24,9 +24,9 @@ internal static class SceneLoadChecks
         var message = new Envelope { ProtocolVersion = 1, RoomId = "SCENE-LOAD", RoomGeneration = 1,
             SessionGeneration = 1, SubscriptionGeneration = 1, BaselineId = 1, ServerTick = 1,
             Baseline = new SceneBaseline { StateId = 1, PlayersCount = (uint)players.Length, ControlledSlot = 0,
-                Mode = players.Length == 50 ? "teams" : "free", DurationTicks = 22500, WorldSize = 250 * 1024,
+                Mode = "free", DurationTicks = 22500, WorldSize = 250 * 1024,
                 FoodCapacity = (uint)food, StepMillis = 40, CoordinateScale = 1024, MassScale = 1024,
-                SimulationVersion = "ball-domain-network-1", View = new ViewRect { MaxX = 250 * 1024, MaxY = 250 * 1024 },
+                SimulationVersion = MatchSimulation.SimulationVersion, View = new ViewRect { MaxX = 250 * 1024, MaxY = 250 * 1024 },
                 StateSha256 = ReferenceHash(1, entities, players) } };
         message.Baseline.Entities.Add(entities.Reverse()); message.Baseline.Players.Add(players.Reverse());
         return message;
@@ -76,7 +76,7 @@ internal static class SceneLoadChecks
         const int bodies = 800, foods = 2850, feeds = 600, frames = 180, warmup = 20;
         var records = new Entity[bodies + foods + feeds];
         var players = Enumerable.Range(0, 50).Select(slot => new PlayerView { Slot = (uint)slot,
-            Nickname = "玩家" + slot, TeamId = slot / 5 + 1, SpawnVersion = 1, Mass = 16 * 100 * 1024u }).ToArray();
+            Nickname = "玩家" + slot, TeamId = 0, SpawnVersion = 1, Mass = 16 * 100 * 1024u }).ToArray();
         for (int index = 0; index < records.Length; index++)
         {
             bool body = index < bodies, isFood = index >= bodies && index < bodies + foods;
@@ -116,7 +116,7 @@ internal static class SceneLoadChecks
         Check(scene.StateId == frames + 1 && scene.Bodies.Count(body => body.Active) == bodies &&
             scene.Pellets.Count(pellet => pellet.Active) == foods + feeds, "Full scene load did not commit all fragments and pellets");
         Array.Sort(timings);
-        Console.WriteLine("CLIENT_SCENE_LOAD_BENCH PASS bodies=" + bodies + " food=" + foods + " feeds=" + feeds +
+        Console.WriteLine("CLIENT_SCENE_LOAD_BENCH PASS mode=free players=50 bodies=" + bodies + " food=" + foods + " feeds=" + feeds +
             " measured_states=" + timings.Length + " total_ms=" + clock.Elapsed.TotalMilliseconds.ToString("F2") +
             " p95_ms=" + timings[(int)(timings.Length * .95)].ToString("F3") +
             " allocated_bytes_per_commit=" + allocated / timings.Length + " baseline_bytes=" + first.CalculateSize());

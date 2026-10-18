@@ -8,15 +8,21 @@ using UnityEngine;
 namespace Ball.Runtime
 {
     public enum AppRoute { Splash, Home, ModeSelect, Gameplay, Result }
-    public sealed class BallApplication : MonoBehaviour
+    public sealed partial class BallApplication : MonoBehaviour
     {
         public AppRoute Route { get; private set; }
         public MatchSimulation Match { get; private set; }
         public MatchResult LastResult { get; private set; }
         private ScreenUI ui;
         private WorldRenderer worldRenderer;
+        private GameplayAudio gameplayAudio;
         private readonly GameInput input = new GameInput();
         private readonly NetworkPrediction networkPrediction = new NetworkPrediction();
+        private readonly NetworkPresentation networkPresentation = new NetworkPresentation();
+        private RoomConnection presentationConnection;
+        private bool networkSmoothPresentation = true;
+        private bool networkOwnedMovementPrediction = true;
+        private bool networkOwnedActionPrediction = true;
         private readonly AndroidNetworkLatency androidNetworkLatency = new AndroidNetworkLatency();
         private bool networkWifiLatencyEnabled = true;
         private bool applicationFocused = true;
@@ -36,7 +42,7 @@ namespace Ball.Runtime
         private BusinessClient business;
         private RoomConnection roomConnection;
         private CancellationTokenSource networkLifetime;
-        private string businessEndpoint="http://192.168.110.24:7080";
+        private string businessEndpoint="http://127.0.0.1:7080";
         private RoomDto activeRoom;
         private bool networkSpectator;
         private float networkHeartbeat;
@@ -45,12 +51,15 @@ namespace Ball.Runtime
         private bool networkRoomVisible, networkLobbyVisible, networkFriendsVisible, networkInvitesVisible,
             networkOperation, roomPollRunning, presenceRunning, reconnecting;
         private bool networkReconnectOnResume;
-        private int reconnectObservedTarget=-1;
+        private bool networkRelationsAuthPending, networkFriendsReturnHome=true;
+        private bool startupSessionChecked, networkPersistenceEnabled=true, restoringSavedSession;
+        private string pendingHomeNetworkMode;
+        private bool homeProbeRunning;
+        private float nextHomeProbe;
+        private string networkWatchAccountId;
         private uint networkSuspendVersion;
         private float nextRoomPoll, nextLobbyPoll, nextSocialPoll, nextPresence, sceneArrivedAt, interpolationSpan=MatchConfig.Step;
-        private uint displayedState, displayedTick, displayedBaseline, displayedSubscription, watchRequest;
-        private int desiredWatchTarget=-1;
-        private float nextWatchTime;
+        private uint displayedState, displayedTick, displayedBaseline, displayedSubscription;
         private string matchingId;
         private bool cancellingMatch;
         private bool fullFood;
@@ -71,6 +80,39 @@ namespace Ball.Runtime
         internal void SetProfileCompactDeltas(bool enabled) { networkCompactDeltas = enabled; }
         internal void SetProfileTimedDatagrams(bool enabled) { networkTimedDatagrams = enabled; }
         internal void SetProfileGapReports(bool enabled) { networkGapReports = enabled; }
+        internal void SetProfileSmoothPresentation(bool enabled) { networkSmoothPresentation = enabled; }
+        internal void SetProfileOwnedMovementPrediction(bool enabled) { networkOwnedMovementPrediction = enabled; }
+        internal void SetProfileOwnedActionPrediction(bool enabled) { networkOwnedActionPrediction = enabled; }
+        internal double ProfilePresentationDelayMillis { get { return networkSmoothPresentation ? networkPresentation.BufferDelaySeconds*1000 : interpolationSpan*1000; } }
+        internal bool ProfileOwnedPredictionActive { get { return networkPrediction.Owned.Active; } }
+        internal bool ProfileOwnedActionPredictionActive { get { return networkPrediction.Owned.ActionPredictionActive; } }
+        internal long ProfileClaimedActionVisuals { get { return networkPrediction.Owned.ClaimedActionVisuals; } }
+        internal double ProfileOwnLeadMillis { get { return networkSmoothPresentation ?
+            (networkPrediction.Owned.Active ? networkPrediction.Owned.LeadSeconds : networkPresentation.OwnLeadSeconds)*1000 : networkPrediction.Age*1000; } }
+        internal uint ProfileBodyPresentationEpoch(int bodyIndex) { return !networkSmoothPresentation ? 0 :
+            networkPrediction.Owned.ControlsSlot(bodyIndex) ? networkPrediction.Owned.PresentationEpoch : networkPresentation.BodyEpoch(bodyIndex); }
+        internal bool TryProfileBodyPositionByIndex(int index,out V2 position)
+        { position=new V2(); return worldRenderer!=null&&worldRenderer.TryGetBodyPosition(index,out position); }
+        internal bool TryProfileBodyVisual(int index,out NetworkPresentation.BodyPresentationSample sample,out float radius)
+        { sample=new NetworkPresentation.BodyPresentationSample(); radius=0; return worldRenderer!=null&&worldRenderer.TryGetBodyVisual(index,out sample,out radius); }
+        internal double ProfileBodyRenderTime(int owner)
+        { return !networkSmoothPresentation?-1:owner==roomConnection.Scene.ControlledSlot?
+            (networkPrediction.Owned.Active?networkPrediction.Owned.RenderServerTimeSeconds:networkPresentation.OwnedRenderServerTimeSeconds):networkPresentation.RenderServerTimeSeconds; }
+        internal bool TryProfileFeedVisual(int index,out int life,out V2 position)
+        { position=new V2(); life=0; return worldRenderer!=null&&worldRenderer.TryGetFeedPosition(index,out life,out position); }
+        internal bool TryProfileBodyPosition(int owner, out Body body, out V2 position)
+        {
+            body = new Body(); position = new V2();
+            if (roomConnection == null || worldRenderer == null || !roomConnection.Scene.Ready) return false;
+            int chosen=-1;
+            for(int i=0;i<roomConnection.Scene.Bodies.Length;i++) {
+                var candidate=roomConnection.Scene.Bodies[i];
+                if(candidate.Active && candidate.Owner==owner && (chosen<0 || candidate.Mass>body.Mass)) { chosen=i; body=candidate; }
+            }
+            NetworkPresentation.BodyPresentationSample visual; float radius;
+            if(chosen<0||!worldRenderer.TryGetBodyVisual(chosen,out visual,out radius)||visual.LifeGeneration!=body.Generation) return false;
+            position=visual.Position; return true;
+        }
 
         internal async Task EnterProfileRoom(TicketDto ticket)
         {
@@ -85,10 +127,11 @@ namespace Ball.Runtime
                     if (Time.realtimeSinceStartup > deadline) throw new TimeoutException("profile_baseline_timeout");
                     await Task.Delay(10);
                 }
-                roomConnection=connection; networkPrediction.Reset(); PlayerIdentity.SetNetworkNames(connection.Scene.Names);
+                roomConnection=connection; nextRoomSocialPoll=0; networkPrediction.Reset(); BindNetworkPresentation(connection); PlayerIdentity.SetNetworkNames(connection.Scene.Names);
                 Route=AppRoute.Gameplay; networkSpectator=false; clock.Reset(); networkHeartbeat=hudTime=0;
                 displayedState=displayedTick=displayedBaseline=displayedSubscription=0;
-                ui.NetworkGameplay(input,ClearNetworkInput,ShowHome,false,SwitchWatchTarget);
+                ui.NetworkGameplay(input,ClearNetworkInput,ShowHome,false,null);
+                ui.UpdateHud(connection.Scene,1/Mathf.Max(.001f,Time.smoothDeltaTime));
                 worldRenderer=new WorldRenderer(); worldRenderer.CullFood=!fullFood;
             } catch { connection?.Dispose(); throw; }
         }
@@ -98,6 +141,7 @@ namespace Ball.Runtime
         { if(FindObjectOfType<BallApplication>()==null) new GameObject("BallApplication").AddComponent<BallApplication>(); }
         private void Awake()
         {
+            businessEndpoint=DevelopmentServer.Endpoint;
             AppearanceSettings.ApplyFrameRate();
             QualitySettings.antiAliasing=AppearanceSettings.AntiAliasing;
             QualitySettings.globalTextureMipmapLimit=0;
@@ -105,10 +149,16 @@ namespace Ball.Runtime
             Screen.orientation=ScreenOrientation.LandscapeLeft;
             Screen.autorotateToPortrait=false; Screen.autorotateToPortraitUpsideDown=false;
             Screen.autorotateToLandscapeLeft=true; Screen.autorotateToLandscapeRight=true;
-            ui=new ScreenUI(); Route=AppRoute.Splash; ui.Splash();
+            ui=new ScreenUI(); gameplayAudio=new GameplayAudio();matchVoice=new MatchVoice(ui);ui.BindMatchVoice(matchVoice.Click); Route=AppRoute.Splash; ui.Splash();
+            gameObject.AddComponent<AppUpdateController>().Configure(ui,()=>Route==AppRoute.Home&&ui.HomeVisible&&!ui.HasModal&&
+                !networkOperation&&!restoringSavedSession&&pendingHomeNetworkMode==null&&!applicationPaused&&applicationFocused);
             if(Debug.isDebugBuild)
             {
                 var arguments=Environment.GetCommandLineArgs();
+                networkPersistenceEnabled=Array.IndexOf(arguments,"-ballNetworkSmoke")<0&&Array.IndexOf(arguments,"-ballBackgroundSmoke")<0&&Array.IndexOf(arguments,"-ballFinalResultSmoke")<0&&Array.IndexOf(arguments,"-ballFrameRateSmoke")<0&&
+                    Array.IndexOf(arguments,"--home-layout-smoke")<0&&Array.IndexOf(arguments,"--app-update-smoke")<0&&Array.IndexOf(arguments,"--relations-layout-smoke")<0&&Array.IndexOf(arguments,"-ballSettingsSmoke")<0&&
+                    Array.IndexOf(arguments,"-ballNetworkProfile")<0&&Array.IndexOf(arguments,"-ballSessionSmoke")<0&&
+                    Array.IndexOf(arguments,"-ballBusinessRecoverySmoke")<0&&Array.IndexOf(arguments,"-ballCommunityReconnectSmoke")<0&&Array.IndexOf(arguments,"-ballTeamThemeSmoke")<0&&Array.IndexOf(arguments,"-ballGameplayAudioSmoke")<0&&Array.IndexOf(arguments,"-ballSporeHouseSmoke")<0&&Array.IndexOf(arguments,"-ballSporeResourceSmoke")<0&&Array.IndexOf(arguments,"-ballGameplayDisplaySmoke")<0;
                 benchmark=Array.IndexOf(arguments,"-ballBenchmark")>=0;
                 fullFood=Array.IndexOf(arguments,"-ballFullFood")>=0;
                 if(benchmark) Application.runInBackground=true;
@@ -118,32 +168,133 @@ namespace Ball.Runtime
                 using(var player=new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
                 using(var activity=player.GetStatic<AndroidJavaObject>("currentActivity"))
                 using(var intent=activity.Call<AndroidJavaObject>("getIntent"))
-                { benchmark=intent.Call<bool>("getBooleanExtra","ballBenchmark",false); fullFood=intent.Call<bool>("getBooleanExtra","ballFullFood",false); }
+                {
+                    benchmark=intent.Call<bool>("getBooleanExtra","ballBenchmark",false); fullFood=intent.Call<bool>("getBooleanExtra","ballFullFood",false);
+                    networkPersistenceEnabled=!intent.Call<bool>("getBooleanExtra","ballBackgroundSmoke",false)&&!intent.Call<bool>("getBooleanExtra","ballNetworkSmoke",false)&&!intent.Call<bool>("getBooleanExtra","ballFrameRateSmoke",false)&&
+                        !intent.Call<bool>("getBooleanExtra","ballNetworkProfile",false)&&!intent.Call<bool>("getBooleanExtra","ballSessionSmoke",false);
+                }
             }
+            ConfigurePersistedServerEndpoint();
         }
 
         private async Task<RoomConnection> ConnectTicketAsync(TicketDto ticket, CancellationToken cancellation)
         {
-            if (!string.IsNullOrEmpty(ticket.udpEndpoint))
+            int generation = networkPageGeneration;
+            var client = business;
+            string roomId = ticket.roomId, role = ticket.role, watchAccountId = ticket.watchAccountId;
+            return await RoomConnector.ConnectAsync(ToConnectionTicket(ticket), async token =>
             {
-                var udp = new RoomConnection { UdpTrafficClass = networkUdpTrafficClass, CompactDeltas = networkCompactDeltas, TimedDatagrams = networkTimedDatagrams, GapReports = networkGapReports };
-                try
-                {
-                    await udp.ConnectAsync(ticket.udpEndpoint, ticket.ticket, ticket.roomId, ticket.roomGeneration, cancellation);
-                    return udp;
-                }
-                catch
-                { udp.Dispose(); }
+                if (!NetworkCurrent(generation) || client != business) throw new OperationCanceledException();
+                if (client == null) throw new BusinessException("fallback_ticket_unavailable");
+                var replacement = await client.Ticket(roomId, role, watchAccountId, token);
+                if (!NetworkCurrent(generation) || client != business) throw new OperationCanceledException();
+                return ToConnectionTicket(replacement);
+            }, udp => new RoomConnection {
+                UdpTrafficClass = udp ? networkUdpTrafficClass : 0,
+                CompactDeltas = networkCompactDeltas,
+                OwnedPrediction = networkOwnedMovementPrediction,
+                ActionBirths = networkOwnedMovementPrediction && networkOwnedActionPrediction,
+                TimedDatagrams = udp && networkTimedDatagrams,
+                GapReports = udp && networkGapReports
+            }, cancellation);
+        }
+        private static RoomConnectionTicket ToConnectionTicket(TicketDto ticket)
+        { return new RoomConnectionTicket { Endpoint=ticket.endpoint, UdpEndpoint=ticket.udpEndpoint,
+            Ticket=ticket.ticket, RoomId=ticket.roomId, RoomGeneration=ticket.roomGeneration }; }
+        private static double NetworkNowSeconds { get { return System.Diagnostics.Stopwatch.GetTimestamp()/(double)System.Diagnostics.Stopwatch.Frequency; } }
+        private void BindNetworkPresentation(RoomConnection connection)
+        {
+            if(presentationConnection!=null)
+            {
+                presentationConnection.SceneCommitted-=CaptureNetworkScene;
+                presentationConnection.ControlSubmitted-=CapturePredictionControl;
+                presentationConnection.SplitSubmitted-=CapturePredictionSplit;
+                presentationConnection.InputProcessed-=CaptureFeedClickResult;
             }
-            var reliable = new RoomConnection { CompactDeltas = networkCompactDeltas };
-            await reliable.ConnectAsync(ticket.endpoint, ticket.ticket, ticket.roomId, ticket.roomGeneration, cancellation);
-            return reliable;
+            input.FeedClicksEnabled=false;
+            if(connection!=null)input.FeedClicksEnabled=connection.FeedClicksEnabled;
+            presentationConnection=connection; networkPresentation.Reset(); networkPrediction.Owned.Reset();
+            input.FastHeldFeed=connection==null||connection.HeldFeed80Enabled;
+            networkPrediction.Owned.HeldFeed80=connection!=null&&connection.HeldFeed80Enabled;
+            if(connection==null) return;
+            connection.SceneCommitted+=CaptureNetworkScene;
+            connection.ControlSubmitted+=CapturePredictionControl;
+            connection.SplitSubmitted+=CapturePredictionSplit;
+            connection.InputProcessed+=CaptureFeedClickResult;
+            if(connection.Scene.Ready) CaptureNetworkScene(connection.Scene,
+                connection.LastSceneArrivalSeconds>0 ? connection.LastSceneArrivalSeconds : NetworkNowSeconds);
+        }
+        private void CaptureFeedClickResult(Ball.Network.V1.InputResult result)
+        {if(result.FeedClickBorn&&Route==AppRoute.Gameplay&&!applicationPaused&&applicationFocused)gameplayAudio.ConfirmFeedClick();}
+        private void CapturePredictionControl(Ball.Network.V1.ControlFrame control)
+        { networkPrediction.Owned.Submit(control, NetworkNowSeconds); }
+        private void CapturePredictionSplit(Ball.Network.V1.SplitFrame split)
+        { networkPrediction.Owned.Submit(split, NetworkNowSeconds); }
+        private void CaptureNetworkScene(ReplicatedScene scene, double arrivedAt)
+        {
+            if(roomConnection!=null&&ReferenceEquals(scene,roomConnection.Scene)) gameplayAudio?.ObserveNetwork(scene);
+            if(networkSmoothPresentation && roomConnection!=null && ReferenceEquals(scene,roomConnection.Scene))
+            {
+                networkPresentation.Capture(scene,arrivedAt);
+                networkPrediction.Owned.Capture(scene,arrivedAt,roomConnection.HasRoundTripSample ? roomConnection.RoundTripMillis/1000.0 : 0);
+            }
         }
         public void ShowHome()
-        { NewNetworkPage(); ReleaseMatch(); Route=AppRoute.Home; ui.Home(ShowModes,()=> { if(business!=null&&business.LoggedIn) RestoreNetworkSession(); else ShowNetworkAuth(false); },mode=>StartMatch(new MatchConfig(mode,players:mode==GameMode.Teams?50:40,playerStartMass:Debug.isDebugBuild?1000:100))); }
+        {
+            networkRelationsAuthPending=false;
+            spectatingAuthPending=false;
+            networkTeamFlow=false;
+            pendingHomeNetworkMode=null;
+            NewNetworkPage(); ReleaseMatch(); Route=AppRoute.Home;
+            ui.Home(ShowModes,()=> { if(business!=null&&business.LoggedIn) RestoreNetworkSession(); else ShowNetworkAuth(false); },
+                mode=>StartMatch(new MatchConfig(mode,duration:mode==GameMode.Practice?900:720,players:mode==GameMode.Teams?TeamRules.TeamCount*TeamRules.MaxMembersPerTeam:MatchConfig.MaxFreePlayers,playerStartMass:Debug.isDebugBuild?1000:100)),ShowNetworkFriends,
+                business!=null&&business.LoggedIn ? business.Session.account.username : null,
+                ()=> { if(business!=null&&business.LoggedIn) ShowOwnNetworkProfile(); else ShowNetworkAuth(false); },
+                ()=>StartHomeNetworkMatch(GameMode.Free),StartHomeNetworkMatch,ShowNetworkFans);
+            ui.BindHomeRankings(OpenNetworkRankings);
+            ui.BindHomeSpectating(OpenNetworkSpectating);
+            ui.BindHomeSpores(OpenSporeHouse);ui.BindHomeWallet(OpenStarBeanWallet);RefreshEquippedSpore();
+            ApplyHomeCommunity();
+            nextHomeProbe=0;
+            if(restoringSavedSession) ui.HomeNetworkStatus("正在自动登录…");
+        }
+
+        private void StartHomeNetworkMatch(GameMode mode)
+        {
+            if(restoringSavedSession) { ui.HomeNetworkStatus("正在恢复账号，请稍候…"); return; }
+            pendingHomeNetworkMode=mode==GameMode.Teams?"teams":"free";
+            if(business!=null&&business.LoggedIn) RestoreNetworkSession();
+            else ShowNetworkAuth(false);
+        }
+
+        private async void RestoreSavedLogin()
+        {
+            ShowHome();
+            if(!networkPersistenceEnabled) return;
+            int generation=networkPageGeneration;
+            restoringSavedSession=true; ui.HomeNetworkStatus("正在自动登录…");
+            BusinessClient client=null;
+            try
+            {
+                client=new BusinessClient(this,businessEndpoint,ApplicationSessionStore());
+                business?.Dispose(); business=client;
+                networkLifetime?.Cancel(); networkLifetime=new CancellationTokenSource();
+                bool restored=await client.RestoreSavedSession(networkLifetime.Token);
+                restoringSavedSession=false;
+                if(client!=business||!NetworkCurrent(generation)) return;
+                if(restored) { ShowHome(); await OfferUnfinishedNetworkMatch(client); }
+                else { ui.HomeNetworkStatus(endpointStartupNotice ?? "登录一次后，下次自动登录"); }
+            }
+            catch(OperationCanceledException) { restoringSavedSession=false; }
+            catch(Exception)
+            {
+                restoringSavedSession=false;
+                if(client==business&&NetworkCurrent(generation)) ui.HomeNetworkStatus("暂时无法自动登录，可在账号中重试");
+            }
+        }
 
         private int NewNetworkPage()
-        { networkRoomVisible=false; networkLobbyVisible=false; networkFriendsVisible=false; networkInvitesVisible=false; networkOperation=false; return ++networkPageGeneration; }
+        { networkRoomVisible=false; networkLobbyVisible=false; networkFriendsVisible=false; networkInvitesVisible=false; networkPartyVisible=false; networkPartyInvitesVisible=false; networkRankingsVisible=false; networkSpectatingVisible=false; networkOperation=false; return ++networkPageGeneration; }
         private bool NetworkCurrent(int generation)
         { return generation==networkPageGeneration && this!=null; }
 
@@ -151,7 +302,13 @@ namespace Ball.Runtime
         {
             NewNetworkPage(); ReleaseMatch(); Route=AppRoute.Home;
             ui.NetworkAuth(businessEndpoint,register,(next)=>ShowNetworkAuth(next),
-                (endpoint,username,nickname,password)=>SubmitNetworkAuth(register,endpoint,username,nickname,password),ShowHome);
+                (endpoint,username,nickname,password)=>SubmitNetworkAuth(register,endpoint,username,nickname,password),CancelNetworkAuth);
+        }
+        private void CancelNetworkAuth()
+        {
+            pendingHomeNetworkMode=null;
+            if(networkRelationsAuthPending) { networkRelationsAuthPending=false; OpenNetworkFriends(); }
+            else ShowHome();
         }
 
         private static bool ValidNetworkUsername(string value)
@@ -168,17 +325,26 @@ namespace Ball.Runtime
             if(!ValidNetworkUsername(username)) { ui.NetworkMessage("账号需为 3-32 位字母、数字或下划线"); return; }
             if(string.IsNullOrEmpty(password)||password.Length<8||password.Length>128) { ui.NetworkMessage("密码需为 8-128 位"); return; }
             // Registration no longer asks for a second nickname field; the account name is the initial display name.
-            if(register&&string.IsNullOrWhiteSpace(nickname)) nickname=username.Trim();
+            if(register&&string.IsNullOrWhiteSpace(nickname))
+            {
+                // Account names allow32 ASCII characters, while the server's
+                // display nickname permits24. Keep the full login name.
+                nickname=username.Trim();
+                if(nickname.Length>24) nickname=nickname.Substring(0,24);
+            }
             int generation=networkPageGeneration; networkOperation=true;
             try
             {
                 networkError=null; ui.NetworkBusy(true,"正在连接服务器…");
-                business?.Dispose(); business=new BusinessClient(this,endpoint); businessEndpoint=business.Endpoint;
+                business?.Dispose(); business=new BusinessClient(this,endpoint,ApplicationSessionStore());
+                bool endpointChanged=businessEndpoint!=business.Endpoint;
+                businessEndpoint=business.Endpoint;
+                if(endpointChanged) { nextHomeProbe=0; ui.ResetHomeServerProbe(); }
                 networkLifetime?.Cancel(); networkLifetime=new CancellationTokenSource();
                 if(register) await business.Register(username,nickname,password,networkLifetime.Token);
                 else await business.Login(username,password,networkLifetime.Token);
                 if(!NetworkCurrent(generation)) return;
-                PlayerPrefs.SetString("network.username",username); PlayerPrefs.Save();
+                SaveNetworkLoginPreferences(username);
                 RestoreNetworkSession();
             }
             catch(Exception error)
@@ -187,7 +353,7 @@ namespace Ball.Runtime
                 networkError=error.Message; networkOperation=false;
                 if(register&&error is BusinessException registerError&&registerError.Message=="username_taken")
                 {
-                    PlayerPrefs.SetString("network.username",username.Trim()); PlayerPrefs.Save();
+                    if(CanPersistNetworkPreferences) { PlayerPrefs.SetString("network.username",username.Trim()); PlayerPrefs.Save(); }
                     ShowNetworkAuth(false);
                     ui.NetworkMessage("该账号已注册，请直接登录");
                     return;
@@ -213,15 +379,67 @@ namespace Ball.Runtime
         private async void RestoreNetworkSession()
         {
             int generation=NewNetworkPage();
+            var client=business;
             try
             {
-                var me=await business.Me(networkLifetime.Token);
-                if(!NetworkCurrent(generation)) return;
+                var me=await client.Me(networkLifetime.Token);
+                if(!NetworkCurrent(generation)||business!=client) return;
+                string requestedMode=pendingHomeNetworkMode; pendingHomeNetworkMode=null;
+                bool showRelations=networkRelationsAuthPending; networkRelationsAuthPending=false;
+                bool showSpectating=spectatingAuthPending;spectatingAuthPending=false;
+                networkTeamFlow=(me.room!=null&&me.room.matched&&me.party!=null)||(me.match!=null&&!string.IsNullOrEmpty(me.match.partyId));
                 if(me.room!=null&&!string.IsNullOrEmpty(me.room.id)) { activeRoom=me.room; ShowNetworkRoom(); }
-                else if(me.match!=null&&!string.IsNullOrEmpty(me.match.id)&&(me.match.state=="queued"||me.match.state=="assigning")) await FollowNetworkMatch(me.match);
+                else if(me.match!=null&&!string.IsNullOrEmpty(me.match.id)&&(me.match.state=="queued"||me.match.state=="assigning"||me.match.state=="assigned")) await FollowNetworkMatch(me.match);
+                else if(showRelations) OpenNetworkFriends();
+                else if(showSpectating) ShowNetworkSpectating();
+                else if(requestedMode=="teams") ShowNetworkTeamEntry();
+                else if(requestedMode!=null) StartNetworkMatch("free");
                 else ShowNetworkLobby(false);
             }
-            catch(Exception error) { if(NetworkCurrent(generation)) { ShowNetworkAuth(false); ui.NetworkMessage("会话读取失败："+error.Message); } }
+            catch(Exception error)
+            {
+                if(!NetworkCurrent(generation)||business!=client) return;
+                if(error is BusinessException authError&&authError.Status==401) { ShowNetworkAuth(false); ui.NetworkMessage("请重新登录"); }
+                else ui.NetworkStateRetry("暂时无法读取服务器状态，请稍后重新确认。",RestoreNetworkSession,ShowHome);
+            }
+        }
+
+        private async Task<bool> RecoverNetworkMutation(Exception error,int generation)
+        {
+            if(!NetworkCurrent(generation)) return true;
+            if(error is BusinessException authError&&authError.Status==401)
+            { ShowNetworkAuth(false); ui.NetworkMessage("会话已失效，请重新登录"); return true; }
+            if(!BusinessMutationGuard.NeedsReconciliationFor(error)&&!business.NeedsMutationReconciliation) return false;
+            // The original mutation is never repeated. Page changes also stop
+            // background room/match polling from racing this account-state read.
+            pendingHomeNetworkMode=null;
+            await ReadNetworkMutationState();
+            return true;
+        }
+        private async void RetryNetworkMutationState() { await ReadNetworkMutationState(); }
+        private async Task ReadNetworkMutationState()
+        {
+            int generation=NewNetworkPage(); var client=business; networkOperation=true;
+            ui.NetworkNotice("确认服务器状态","正在确认刚才的操作结果…",ShowHome);
+            try
+            {
+                var me=await client.Me(networkLifetime.Token);
+                if(!NetworkCurrent(generation)||business!=client) return;
+                networkOperation=false; networkError=null;
+                activeRoom=me.room; matchingId=null;
+                if(me.room!=null&&!string.IsNullOrEmpty(me.room.id)) ShowNetworkRoom();
+                else if(me.match!=null&&!string.IsNullOrEmpty(me.match.id)&&
+                    (me.match.state=="queued"||me.match.state=="assigning"||me.match.state=="assigned")) await FollowNetworkMatch(me.match);
+                else if(me.party!=null) ShowNetworkTeamEntry();
+                else { ShowNetworkLobby(false); ui.NetworkMessage("已读取当前状态：你目前没有进行中的房间或匹配。"); }
+            }
+            catch(Exception failure)
+            {
+                if(!NetworkCurrent(generation)||business!=client) return;
+                networkOperation=false;
+                if(failure is BusinessException authError&&authError.Status==401) { ShowNetworkAuth(false); ui.NetworkMessage("请重新登录"); }
+                else ui.NetworkStateRetry("服务器暂时没有响应，刚才的操作结果仍待确认。",RetryNetworkMutationState,ShowHome);
+            }
         }
 
         private void ShowNetworkLobby(bool onlineTab)
@@ -229,10 +447,15 @@ namespace Ball.Runtime
             if(business==null||!business.LoggedIn) { ShowNetworkAuth(false); return; }
             NewNetworkPage(); ReleaseMatch(); Route=AppRoute.Home; networkLobbyVisible=true; networkLobbyOnline=onlineTab; networkOffset=0;
             nextLobbyPoll=Time.realtimeSinceStartup+5;
-            ui.NetworkLobby(business.Session.account,onlineTab,tab=>ShowNetworkLobby(tab),StartNetworkMatch,
-                ShowNetworkCreate,()=>RefreshNetworkLobby(false),ShowNetworkFriends,ShowNetworkInvites,LogoutNetwork,ShowHome);
+            ui.NetworkLobby(business.Session.account,onlineTab,tab=>ShowNetworkLobby(tab),
+                ShowNetworkCreate,()=>RefreshNetworkLobby(false),LogoutNetwork,ShowHome);
             RefreshNetworkLobby();
         }
+
+        private bool networkTeamFlow;
+        private void ShowNetworkTeamEntry() { OpenNetworkParty(); }
+        private void BackFromNetworkInvites()
+        { if(networkTeamFlow) ShowNetworkTeamEntry(); else ShowNetworkLobby(false); }
 
         private async void RefreshNetworkLobby(bool quiet=false)
         {
@@ -242,7 +465,7 @@ namespace Ball.Runtime
             try
             {
                 if(!quiet) ui.NetworkBusy(true,"刷新联机大厅…");
-                if(networkLobbyOnline) { var online=await business.Online(networkOffset,"",networkLifetime.Token); if(!NetworkCurrent(generation)) return; ui.NetworkOnline(online,networkOffset,offset=>{networkOffset=offset;RefreshNetworkLobby();},WatchOnlinePlayer); }
+                if(networkLobbyOnline) { var online=await business.Online(networkOffset,"",networkLifetime.Token); if(!NetworkCurrent(generation)) return; ui.NetworkOnline(online,networkOffset,offset=>{networkOffset=offset;RefreshNetworkLobby();},WatchOnlinePlayer,ShowOnlinePlayerProfile); }
                 else { var rooms=await business.Rooms(networkLifetime.Token); if(!NetworkCurrent(generation)) return; ui.NetworkRooms(rooms,JoinNetworkRoom,WatchNetworkRoom); }
                 networkOperation=false;
                 if(!quiet) ui.NetworkBusy(false);
@@ -253,17 +476,17 @@ namespace Ball.Runtime
         private bool networkLobbyOnline;
         private int networkOffset;
         private void ShowNetworkFriends()
-        {
-            if(business==null||!business.LoggedIn) { ShowNetworkAuth(false); return; }
-            NewNetworkPage(); ReleaseMatch(); Route=AppRoute.Home; networkFriendsVisible=true; nextSocialPoll=Time.realtimeSinceStartup+5;
-            ui.NetworkFriends(null,AddNetworkFriend,ShowNetworkFriendDetail,WatchNetworkFriend,JoinNetworkFriend,AcceptNetworkFriend,RejectNetworkFriend,RemoveNetworkFriend,RefreshNetworkFriends,()=>ShowNetworkLobby(false));
-            RefreshNetworkFriends();
-        }
+        { networkFriendsReturnHome=true; OpenNetworkFriends(); }
+        private void BackFromNetworkFriends()
+        { if(networkFriendsReturnHome) ShowHome(); else ShowNetworkLobby(false); }
+        private void BeginRelationsAuth()
+        { networkRelationsAuthPending=true; ShowNetworkAuth(false); }
+        private void OpenNetworkFriends() { OpenSocialRelations(networkSocialTab); }
         private void ShowNetworkInvites()
         {
             if(business==null||!business.LoggedIn) { ShowNetworkAuth(false); return; }
             NewNetworkPage(); ReleaseMatch(); Route=AppRoute.Home; networkInvitesVisible=true; nextSocialPoll=Time.realtimeSinceStartup+5;
-            ui.NetworkInvites(null,business.Session.account.id,AcceptNetworkInvite,RejectNetworkInvite,RefreshNetworkInvites,()=>ShowNetworkLobby(false));
+            ui.NetworkInvites(null,business.Session.account.id,AcceptNetworkInvite,RejectNetworkInvite,RefreshNetworkInvites,BackFromNetworkInvites);
             RefreshNetworkInvites();
         }
         private void RefreshNetworkInvites() { RefreshNetworkInvites(false); }
@@ -275,18 +498,12 @@ namespace Ball.Runtime
             {
                 if(!quiet) ui.NetworkBusy(true,"读取组队邀请…"); var invites=await business.RoomInvites(networkLifetime.Token);
                 if(!NetworkCurrent(generation)) return;
-                ui.NetworkInvites(invites,business.Session.account.id,AcceptNetworkInvite,RejectNetworkInvite,RefreshNetworkInvites,()=>ShowNetworkLobby(false));
+                ui.NetworkInvites(invites,business.Session.account.id,AcceptNetworkInvite,RejectNetworkInvite,RefreshNetworkInvites,BackFromNetworkInvites);
                 networkOperation=false; if(!quiet) ui.NetworkBusy(false); nextSocialPoll=Time.realtimeSinceStartup+5;
             }
             catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; if(!quiet) ui.NetworkBusy(false,"邀请读取失败："+error.Message); else nextSocialPoll=Time.realtimeSinceStartup+5; } }
         }
-        private void ShowNetworkInviteFriends()
-        {
-            if(activeRoom==null||activeRoom.mode!="teams"||activeRoom.state!="waiting") { ui.NetworkMessage("只有等待中的团战房间可以邀请好友"); return; }
-            NewNetworkPage(); Route=AppRoute.Home;
-            ui.NetworkInviteFriends(null,SendNetworkInvite,RefreshNetworkInviteFriends,ShowNetworkRoom);
-            RefreshNetworkInviteFriends();
-        }
+        private void ShowNetworkInviteFriends() { OpenPartyCandidateDrawer(true); }
         private async void RefreshNetworkInviteFriends()
         {
             if(business==null||!business.LoggedIn||networkOperation) return;
@@ -317,10 +534,10 @@ namespace Ball.Runtime
             if(networkOperation) return; int generation=networkPageGeneration; networkOperation=true;
             try
             {
-                ui.NetworkBusy(true,"加入队伍…"); var accepted=await business.AcceptRoomInvite(invite.id,networkLifetime.Token);
+                ui.NetworkBusy(true,"加入队伍…"); var accepted=await business.AcceptRoomInvite(invite.id,PlayerIdentity.PlayerName,networkLifetime.Token);
                 if(!NetworkCurrent(generation)) return; activeRoom=accepted.room; networkOperation=false; ShowNetworkRoom();
             }
-            catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"接受邀请失败："+error.Message); } }
+            catch(Exception error) { if(await RecoverNetworkMutation(error,generation)) return; if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"接受邀请失败："+error.Message); } }
         }
         private async void RejectNetworkInvite(RoomInviteDto invite)
         {
@@ -333,22 +550,10 @@ namespace Ball.Runtime
             catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"拒绝邀请失败："+error.Message); } }
         }
         private void RefreshNetworkFriends() { RefreshNetworkFriends(false); }
-        private async void RefreshNetworkFriends(bool quiet)
-        {
-            if(business==null||!business.LoggedIn||networkOperation) return;
-            int generation=networkPageGeneration; networkOperation=true;
-            try
-            {
-                if(!quiet) ui.NetworkBusy(true,"读取好友列表…");
-                var friends=await business.Friends(networkLifetime.Token);
-                if(!NetworkCurrent(generation)) return;
-                ui.NetworkFriends(friends,AddNetworkFriend,ShowNetworkFriendDetail,WatchNetworkFriend,JoinNetworkFriend,AcceptNetworkFriend,RejectNetworkFriend,RemoveNetworkFriend,RefreshNetworkFriends,()=>ShowNetworkLobby(false));
-                networkOperation=false; if(!quiet) ui.NetworkBusy(false); nextSocialPoll=Time.realtimeSinceStartup+5;
-            }
-            catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; if(!quiet) ui.NetworkBusy(false,"好友列表读取失败："+error.Message); else nextSocialPoll=Time.realtimeSinceStartup+5; } }
-        }
+        private void RefreshNetworkFriends(bool quiet) { RefreshSocialRelations(); }
         private async void AddNetworkFriend(string username)
         {
+            if(business==null||!business.LoggedIn) { BeginRelationsAuth(); return; }
             if(networkOperation||string.IsNullOrWhiteSpace(username)) return;
             int generation=networkPageGeneration; networkOperation=true;
             try { ui.NetworkBusy(true,"发送好友请求…"); await business.AddFriend(username,networkLifetime.Token); if(NetworkCurrent(generation)) { networkOperation=false; RefreshNetworkFriends(); } }
@@ -369,15 +574,11 @@ namespace Ball.Runtime
         private async void RemoveNetworkFriend(FriendDto friend)
         {
             if(networkOperation) return; int generation=networkPageGeneration; networkOperation=true;
-            try { ui.NetworkBusy(true,"删除好友…"); await business.RemoveFriend(friend.accountId,networkLifetime.Token); if(NetworkCurrent(generation)) { networkOperation=false; RefreshNetworkFriends(); } }
+            try { ui.NetworkBusy(true,"删除好友…"); await business.RemoveFriend(friend.accountId,networkLifetime.Token); if(NetworkCurrent(generation)) { networkOperation=false; OpenNetworkFriends(); } }
             catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"删除失败："+error.Message); } }
         }
         private void ShowNetworkFriendDetail(FriendDto friend)
-        {
-            if(!NetworkCurrent(networkPageGeneration)) return;
-            networkFriendsVisible=false;
-            ui.NetworkFriendDetail(friend,WatchNetworkFriend,JoinNetworkFriend,RemoveNetworkFriend,RefreshNetworkFriends);
-        }
+        { if(friend!=null) OpenNetworkProfile(friend.accountId,OpenNetworkFriends); }
         private async void JoinNetworkFriend(FriendDto friend)
         {
             if(string.IsNullOrEmpty(friend.roomId)) { ui.NetworkMessage("好友当前没有可加入的房间"); return; }
@@ -386,61 +587,53 @@ namespace Ball.Runtime
             {
                 var room=await business.Room(friend.roomId,networkLifetime.Token);
                 if(!NetworkCurrent(generation)) return;
-                if(room.state!="waiting") { WatchNetworkFriend(friend); return; }
+                if(room.state!="waiting") { JoinSelectedGame(friend.accountId); return; }
                 activeRoom=room; JoinNetworkRoom(room);
             }
             catch(Exception error) { if(NetworkCurrent(generation)) ui.NetworkMessage("加入好友房间失败："+error.Message); }
         }
-        private async void WatchNetworkFriend(FriendDto friend)
-        {
-            if(string.IsNullOrEmpty(friend.roomId)) { ui.NetworkMessage("好友当前没有可观战的对局"); return; }
-            int generation=NewNetworkPage();
-            try
-            {
-                var room=await business.Room(friend.roomId,networkLifetime.Token);
-                if(!NetworkCurrent(generation)) return;
-                activeRoom=room; await EnterNetworkRoom(true);
-                var member=Array.Find(room.members??new RoomMemberDto[0],value=>value.accountId==friend.accountId);
-                if(member!=null&&roomConnection!=null&&networkSpectator) ScheduleWatchTarget(member.playerSlot);
-            }
-            catch(Exception error) { if(NetworkCurrent(generation)) ui.NetworkMessage("进入观战失败："+error.Message); }
-        }
+        private void WatchNetworkFriend(FriendDto friend)
+        { if(friend!=null)WatchSelectedGame(friend.accountId); }
         private void ShowNetworkCreate() { NewNetworkPage(); ui.NetworkCreate(CreateNetworkRoom,()=>ShowNetworkLobby(false)); }
         private async void CreateNetworkRoom(string mode,string name,bool spectators)
         {
             if(networkOperation) return; int generation=networkPageGeneration; networkOperation=true;
-            try { ui.NetworkBusy(true,"正在创建房间…"); var room=await business.Create(mode,name,spectators,networkLifetime.Token); if(!NetworkCurrent(generation)) return; activeRoom=room; ShowNetworkRoom(); }
-            catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"创建失败："+error.Message); } }
+            try { ui.NetworkBusy(true,"正在创建房间…"); var room=await business.Create(mode,name,spectators,PlayerIdentity.PlayerName,networkLifetime.Token); if(!NetworkCurrent(generation)) return; activeRoom=room; ShowNetworkRoom(); }
+            catch(Exception error) { if(await RecoverNetworkMutation(error,generation)) return; if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"创建失败："+error.Message); } }
         }
         private async void JoinNetworkRoom(RoomDto room)
         {
             if(networkOperation) return; int generation=networkPageGeneration; networkOperation=true;
             int team=0;
-            if(room.mode=="teams") for(int candidate=1;candidate<=10;candidate++)
-                if(Array.FindAll(room.members??new RoomMemberDto[0],member=>member.team==candidate).Length<5) { team=candidate; break; }
-            try { ui.NetworkBusy(true,"正在加入房间…"); var joined=await business.Join(room.id,team,networkLifetime.Token); if(!NetworkCurrent(generation)) return; activeRoom=joined; ShowNetworkRoom(); }
-            catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"加入失败："+error.Message); } }
+            if(room.mode=="teams") for(int candidate=1;candidate<=TeamRules.TeamCount;candidate++)
+                if(Array.FindAll(room.members??new RoomMemberDto[0],member=>member.team==candidate).Length<TeamRules.MaxMembersPerTeam) { team=candidate; break; }
+            try { ui.NetworkBusy(true,"正在加入房间…"); var joined=await business.Join(room.id,team,PlayerIdentity.PlayerName,networkLifetime.Token); if(!NetworkCurrent(generation)) return; activeRoom=joined; ShowNetworkRoom(); }
+            catch(Exception error) { if(await RecoverNetworkMutation(error,generation)) return; if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"加入失败："+error.Message); } }
         }
         private async void StartNetworkMatch(string mode)
         {
+            if(mode=="teams") { StartHomeNetworkMatch(GameMode.Teams); return; }
             if(networkOperation) return; int generation=NewNetworkPage(); networkOperation=true;
             try
             {
-                ui.NetworkNotice("匹配中","正在寻找对局…",()=>{});
-                var attempt=await business.Match(mode,networkLifetime.Token);
+                ui.NetworkMatching(null,()=>{});
+                var attempt=await business.Match(mode,PlayerIdentity.PlayerName,networkLifetime.Token);
                 if(!NetworkCurrent(generation)) return;
                 await FollowNetworkMatch(attempt);
             }
-            catch(Exception error) { if(NetworkCurrent(generation)) { ShowNetworkLobby(false); ui.NetworkMessage("匹配失败："+error.Message); } }
+            catch(Exception error) { if(await RecoverNetworkMutation(error,generation)) return; if(NetworkCurrent(generation)) { ShowNetworkLobby(false); ui.NetworkMessage("匹配失败："+error.Message); } }
         }
         private async Task FollowNetworkMatch(MatchDto attempt)
         {
             int generation=NewNetworkPage(); matchingId=attempt.id; cancellingMatch=false;
-            ui.NetworkNotice("匹配中","正在寻找对局…",CancelNetworkMatch);
+            ui.NetworkMatching(attempt,!string.IsNullOrEmpty(attempt.partyId)&&attempt.accountId!=business.Session.account.id?(UnityEngine.Events.UnityAction)null:CancelNetworkMatch);
+            networkTeamFlow=!string.IsNullOrEmpty(attempt.partyId);
             try
             {
                 while(NetworkCurrent(generation))
                 {
+                    ui.UpdateNetworkMatching(attempt);
+                    if(cancellingMatch) { await Task.Delay(50,networkLifetime.Token); continue; }
                     if(attempt.state=="assigned"&&!string.IsNullOrEmpty(attempt.roomId))
                     {
                         var room=await business.Room(attempt.roomId,networkLifetime.Token);
@@ -448,7 +641,7 @@ namespace Ball.Runtime
                         activeRoom=room; matchingId=null; await EnterNetworkRoom(false); return;
                     }
                     if(attempt.state=="cancelled"||attempt.state=="expired")
-                    { matchingId=null; ShowNetworkLobby(false); ui.NetworkMessage(attempt.state=="cancelled"?"已取消匹配":"匹配超时"); return; }
+                    { matchingId=null; if(networkTeamFlow) ShowNetworkTeamEntry(); else ShowNetworkLobby(false); ui.NetworkMessage(attempt.state=="cancelled"?"已取消匹配":"匹配超时"); return; }
                     await Task.Delay(500,networkLifetime.Token);
                     attempt=await business.MatchStatus(attempt.id,networkLifetime.Token);
                 }
@@ -465,7 +658,7 @@ namespace Ball.Runtime
                 var attempt=await business.CancelMatch(matchingId,networkLifetime.Token);
                 if(NetworkCurrent(generation)) ui.NetworkMessage(attempt.state=="cancelled"?"已取消匹配":"已分配对局，正在进入…");
             }
-            catch(Exception error) { if(NetworkCurrent(generation)) ui.NetworkMessage("取消失败："+error.Message); }
+            catch(Exception error) { if(await RecoverNetworkMutation(error,generation)) return; if(NetworkCurrent(generation)) ui.NetworkMessage("取消失败："+error.Message); }
             finally { if(NetworkCurrent(generation)) cancellingMatch=false; }
         }
         private async void ShowNetworkRoom()
@@ -480,13 +673,18 @@ namespace Ball.Runtime
                 if(room.state=="running") { await EnterNetworkRoom(false); return; }
                 ui.NetworkRoom(room,business.Session.account.id,SetNetworkReady,StartNetworkRoom,ShowNetworkInviteFriends,LeaveNetworkRoom);
             }
-            catch(Exception error) { if(NetworkCurrent(generation)) ui.NetworkMessage("房间读取失败："+error.Message); }
+            catch(Exception error)
+            {
+                if(!NetworkCurrent(generation)) return;
+                if(error is BusinessException authError&&authError.Status==401) { ShowNetworkAuth(false); ui.NetworkMessage("请重新登录"); }
+                else ui.NetworkStateRetry("暂时无法刷新房间，请重新确认服务器状态。",RetryNetworkMutationState,ShowHome);
+            }
         }
         private async void SetNetworkReady(bool ready,int team)
         {
             if(networkOperation) return; int generation=networkPageGeneration; networkOperation=true;
             try { ui.NetworkBusy(true); var room=await business.Ready(activeRoom.id,ready,team,networkLifetime.Token); if(!NetworkCurrent(generation)) return; activeRoom=room; ShowNetworkRoom(); }
-            catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"准备失败："+error.Message); } }
+            catch(Exception error) { if(await RecoverNetworkMutation(error,generation)) return; if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"准备失败："+error.Message); } }
         }
         private async void StartNetworkRoom()
         {
@@ -494,83 +692,82 @@ namespace Ball.Runtime
             try
             {
                 ui.NetworkBusy(true,"正在创建对局…"); var room=await business.Start(activeRoom.id,networkLifetime.Token);
-                if(!NetworkCurrent(generation)) return; activeRoom=room; await EnterNetworkRoom(false);
+                if(!NetworkCurrent(generation)) return; activeRoom=room; if(room.state=="running") await EnterNetworkRoom(false); else ShowNetworkRoom();
             }
-            catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"开局失败："+error.Message); } }
+            catch(Exception error) { if(await RecoverNetworkMutation(error,generation)) return; if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"开局失败："+error.Message); } }
         }
         private async void LeaveNetworkRoom()
         {
             if(networkOperation) return; int generation=networkPageGeneration; networkOperation=true;
-            try { ui.NetworkBusy(true,"正在退出房间…"); await business.Leave(activeRoom.id,networkLifetime.Token); if(!NetworkCurrent(generation)) return; activeRoom=null; ShowNetworkLobby(false); }
-            catch(Exception error) { if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"退出房间失败："+error.Message); } }
+            var room=activeRoom;
+            try
+            {
+                ui.NetworkBusy(true,"正在退出房间…");
+                if(room!=null)
+                    try { await business.Leave(room.id,networkLifetime.Token); }
+                    catch(BusinessException error) when(error.Message=="room_not_found"&&(error.Status==404||error.Status==410))
+                    { /* Expired/collected room: the requested departure is already complete. */ }
+                if(!NetworkCurrent(generation)) return;
+                bool partyReturn=networkTeamFlow&&room!=null&&room.matched;
+                activeRoom=null;if(partyReturn)ShowNetworkTeamEntry();else ShowNetworkLobby(false);
+            }
+            catch(Exception error) { if(await RecoverNetworkMutation(error,generation)) return; if(NetworkCurrent(generation)) { networkOperation=false; ui.NetworkBusy(false,"退出房间失败："+error.Message); } }
         }
-        private async Task EnterNetworkRoom(bool spectator)
+        private Task EnterNetworkRoom(bool spectator) => EnterNetworkRoomForTarget(spectator,null);
+        private async Task EnterNetworkRoomForTarget(bool spectator,string targetAccountId)
         {
             if(activeRoom==null) throw new BusinessException("room_missing");
             int generation=NewNetworkPage();
+            // Retire the previous spectator transport before changing roles;
+            // a ticket request can span several rendered frames.
+            ReleaseMatch();
             networkSpectator=spectator;
+            if(spectator&&!string.IsNullOrEmpty(targetAccountId))networkWatchAccountId=targetAccountId;
+            if(!spectator)networkWatchAccountId=null;
             ui.NetworkNotice(spectator?"进入观战":"进入对局","正在同步场景…",LeaveNetworkGameplay);
             RoomConnection connection=null;
             try
             {
-                var ticket=await business.Ticket(activeRoom.id,spectator?"watch":"player",networkLifetime.Token);
+                var ticket=await business.Ticket(activeRoom.id,spectator?"watch":"player",spectator?networkWatchAccountId:null,networkLifetime.Token);
                 if(!NetworkCurrent(generation)) { connection?.Dispose(); return; }
-                ReleaseMatch();
+                if(spectator)networkWatchAccountId=ticket.watchAccountId;
                 connection=await ConnectTicketAsync(ticket,networkLifetime.Token);
-                float deadline=Time.realtimeSinceStartup+8;
+                double deadline=NetworkRecoveryNow+8;
                 while(!connection.Scene.Ready)
                 {
                     if(!NetworkCurrent(generation)) { connection.Dispose(); return; }
+                    if(applicationPaused) { await Task.Delay(100,networkLifetime.Token); continue; }
                     connection.Pump();
                     if(connection.Failure!=null) throw new BusinessException(connection.Failure);
-                    if(Time.realtimeSinceStartup>=deadline) throw new BusinessException("baseline_timeout");
+                    if(NetworkRecoveryNow>=deadline) throw new BusinessException("baseline_timeout");
                     if(!connection.Scene.Ready) await Task.Delay(10,networkLifetime.Token);
                 }
                 if(!NetworkCurrent(generation)) { connection.Dispose(); return; }
-                roomConnection=connection; networkPrediction.Reset(); connection.ProtocolError+=OnNetworkProtocolError; connection.MatchEnded+=OnNetworkEnded;
+                roomConnection=connection; nextRoomSocialPoll=0; networkPrediction.Reset(); BindNetworkPresentation(connection); connection.ProtocolError+=OnNetworkProtocolError; connection.MatchEnded+=OnNetworkEnded;
                 PlayerIdentity.SetNetworkNames(connection.Scene.Names);
                 Route=AppRoute.Gameplay; clock.Reset(); networkHeartbeat=0; hudTime=0;
                 displayedState=0; displayedTick=0; displayedBaseline=0; displayedSubscription=0;
-                ui.NetworkGameplay(input,ClearNetworkInput,LeaveNetworkGameplay,spectator,SwitchWatchTarget);
+                ui.NetworkGameplay(input,ClearNetworkInput,LeaveNetworkGameplay,spectator,null,JoinSpectatedGame,spectator&&activeRoom.mode=="free");
+                ui.UpdateHud(connection.Scene,1/Mathf.Max(.001f,Time.smoothDeltaTime));
                 worldRenderer=new WorldRenderer(); worldRenderer.CullFood=!fullFood;
             }
             catch(Exception error)
             {
                 connection?.Dispose();
-                if(NetworkCurrent(generation)) ui.NetworkNotice("连接失败",error.Message,LeaveNetworkGameplay);
+                if(NetworkCurrent(generation)) ShowNetworkRecoveryFailure(NetworkRecoveryMessage(error));
             }
         }
         private async void WatchNetworkRoom(RoomDto room)
-        { activeRoom=room; await EnterNetworkRoom(true); }
-        private async void WatchOnlinePlayer(OnlinePlayerDto player)
+        { networkWatchAccountId=null;activeRoom=room;await EnterNetworkRoom(true); }
+        private void WatchOnlinePlayer(OnlinePlayerDto player)
+        { if(player!=null)WatchSelectedGame(player.accountId); }
+        private void OnNetworkProtocolError(string error)
         {
-            int generation=NewNetworkPage();
-            if(!string.IsNullOrEmpty(player.roomId)) try
-            {
-                var room=await business.Room(player.roomId,networkLifetime.Token); if(!NetworkCurrent(generation)) return;
-                activeRoom=room; await EnterNetworkRoom(true);
-                var member=Array.Find(room.members??new RoomMemberDto[0],value=>value.accountId==player.accountId);
-                if(member!=null&&roomConnection!=null&&networkSpectator&&roomConnection.Scene.RoomId==room.id)
-                    ScheduleWatchTarget(member.playerSlot);
-            }
-            catch(Exception error) { if(NetworkCurrent(generation)) ui.NetworkMessage("观战失败："+error.Message); }
+            networkError=error;
+            if(Route==AppRoute.Gameplay)ui.NetworkHudMessage("同步暂时异常，正在恢复…",ScreenUI.NetworkHudSource.Synchronization);
         }
-        private void SwitchWatchTarget(int direction)
-        {
-            if(roomConnection==null||!roomConnection.Scene.Ready) return;
-            var scene=roomConnection.Scene;
-            int current=desiredWatchTarget>=0?desiredWatchTarget:scene.ObservedSlot;
-            for(int step=1;step<=scene.Config.Players;step++)
-            {
-                int target=(current+direction*step+scene.Config.Players)%scene.Config.Players;
-                if(scene.PlayerMass[target]>0) { ScheduleWatchTarget(target); return; }
-            }
-        }
-        private void ScheduleWatchTarget(int slot)
-        { desiredWatchTarget=slot; nextWatchTime=Mathf.Max(nextWatchTime,Time.realtimeSinceStartup+.25f); }
-        private void OnNetworkProtocolError(string error) { networkError=error; if(Route==AppRoute.Gameplay) ui.NetworkHudMessage("同步异常："+error); }
         private void OnNetworkEnded(string reason)
-        { if(Route==AppRoute.Gameplay) { NewNetworkPage(); ReleaseMatch(); Route=AppRoute.Result; ui.NetworkNotice("对局结束",reason,LeaveNetworkGameplay); } }
+        { if(Route==AppRoute.Gameplay&&reason=="duration") ShowNetworkFinalResult(reason); }
         private void LogoutNetwork()
         { if(!networkOperation) _=LogoutNetworkAsync(); }
         private async Task LogoutNetworkAsync()
@@ -584,7 +781,7 @@ namespace Ball.Runtime
         private void LeaveNetworkGameplay()
         { NewNetworkPage(); ReleaseMatch(); if(networkSpectator||activeRoom==null) { activeRoom=null; ShowNetworkLobby(false); } else LeaveNetworkRoom(); }
         private void ClearNetworkInput()
-        { input.Clear(); networkPrediction.Reset(); roomConnection?.Submit(new PlayerCommand()); }
+        { input.Clear(); worldRenderer?.SetMovementIndicator(-1,new V2());networkPrediction.SetCommand(new PlayerCommand()); roomConnection?.Submit(new PlayerCommand()); }
 
         private async void PollNetworkRoom()
         {
@@ -602,9 +799,17 @@ namespace Ball.Runtime
         }
         private async void RefreshNetworkPresence()
         {
-            var client=business; presenceRunning=true;
-            try { await client.Heartbeat(networkLifetime.Token); }
-            catch(Exception error) { if(client==business&&Route==AppRoute.Gameplay) ui.NetworkHudMessage("大厅连接异常："+error.Message); }
+            var client=business;int generation=networkPageGeneration;presenceRunning=true;
+            try
+            {
+                await client.Heartbeat(networkLifetime.Token);
+                if(client==business&&NetworkCurrent(generation))ui.ClearNetworkHudMessage(ScreenUI.NetworkHudSource.Presence);
+            }
+            catch(Exception)
+            {
+                if(client==business&&NetworkCurrent(generation)&&Route==AppRoute.Gameplay&&!reconnecting)
+                    ui.NetworkHudMessage("大厅连接暂时波动",ScreenUI.NetworkHudSource.Presence);
+            }
             finally { presenceRunning=false; }
         }
         private async void ReconnectNetworkRoom()
@@ -612,15 +817,13 @@ namespace Ball.Runtime
             if(reconnecting||activeRoom==null) return;
             reconnecting=true; int generation=networkPageGeneration;
             bool spectator=networkSpectator;
-            int observed=reconnectObservedTarget;
-            if(observed<0&&roomConnection!=null&&roomConnection.Scene.Ready) observed=roomConnection.Scene.ObservedSlot;
-            reconnectObservedTarget=-1;
+            matchVoice?.Reset();
             ClearNetworkInput(); roomConnection?.Dispose(); roomConnection=null;
-            ui.NetworkHudMessage("连接中断，正在重连…");
-            float deadline=Time.realtimeSinceStartup+30;
+            ui.NetworkHudMessage("连接中断，正在重连…",ScreenUI.NetworkHudSource.Recovery,true);
+            double deadline=NetworkRecoveryNow+30;
             try
             {
-                while(NetworkCurrent(generation)&&Time.realtimeSinceStartup<deadline)
+                while(NetworkCurrent(generation)&&NetworkRecoveryNow<deadline)
                 {
                     if(applicationPaused) { await Task.Delay(100,networkLifetime.Token); continue; }
                     RoomConnection replacement=null;
@@ -628,35 +831,51 @@ namespace Ball.Runtime
                     {
                         await Task.Delay(1000,networkLifetime.Token);
                         if(applicationPaused) continue;
-                        var ticket=await business.Ticket(activeRoom.id,spectator?"watch":"player",networkLifetime.Token);
+                        var ticket=await business.Ticket(activeRoom.id,spectator?"watch":"player",spectator?networkWatchAccountId:null,networkLifetime.Token);
                         if(!NetworkCurrent(generation)) return;
                         replacement=await ConnectTicketAsync(ticket,networkLifetime.Token);
-                        float baselineDeadline=Time.realtimeSinceStartup+8;
-                        while(!replacement.Scene.Ready&&!applicationPaused&&NetworkCurrent(generation)&&Time.realtimeSinceStartup<baselineDeadline)
+                        double baselineDeadline=NetworkRecoveryNow+8;
+                        while(!replacement.Scene.Ready&&!applicationPaused&&NetworkCurrent(generation)&&NetworkRecoveryNow<baselineDeadline)
                         { replacement.Pump(); if(replacement.Failure!=null) throw new BusinessException(replacement.Failure); await Task.Delay(10,networkLifetime.Token); }
                         if(!NetworkCurrent(generation)) return;
                         if(applicationPaused) continue;
                         if(!replacement.Scene.Ready) throw new BusinessException("baseline_timeout");
-                        roomConnection=replacement; replacement=null;
+                        roomConnection=replacement; replacement=null; BindNetworkPresentation(roomConnection);
                         roomConnection.ProtocolError+=OnNetworkProtocolError; roomConnection.MatchEnded+=OnNetworkEnded;
-                        if(spectator) ScheduleWatchTarget(observed);
                         input.Clear(); networkHeartbeat=0; displayedState=0; networkPrediction.Reset(); networkReconnectOnResume=false;
-                        ui.NetworkHudMessage("连接已恢复"); return;
+                        ui.ClearNetworkHudMessage(ScreenUI.NetworkHudSource.Presence);
+                        ui.ClearNetworkHudMessage(ScreenUI.NetworkHudSource.Synchronization);
+                        ui.NetworkHudMessage("连接已恢复",ScreenUI.NetworkHudSource.Recovery); return;
                     }
-                    catch(BusinessException error) when(error.Status==401||error.Status==403||error.Status==404||error.Message=="room_not_running")
-                    { if(NetworkCurrent(generation)) ui.NetworkNotice("无法恢复对局",error.Message,LeaveNetworkGameplay); return; }
-                    catch(Exception error) { if(NetworkCurrent(generation)) ui.NetworkHudMessage("正在重连："+error.Message); }
+                    catch(BusinessException error) when(error.Status==404||error.Message=="room_not_running")
+                    {
+                        if(!NetworkCurrent(generation)) return;
+                        // A finished authority can retire the socket before its final
+                        // reliable notification arrives. Only a verified board proves
+                        // completion; permission failures never stand in for a result.
+                        if(await TryRestoreNetworkFinalResult(generation)) return;
+                        if(error.Message=="room_not_running")
+                        { ui.NetworkHudMessage("正在确认本局结算…",ScreenUI.NetworkHudSource.Recovery,true);continue; }
+                        if(NetworkCurrent(generation)) ShowNetworkRecoveryFailure(NetworkRecoveryMessage(error));
+                        return;
+                    }
+                    catch(BusinessException error) when(error.Message=="match_target_unavailable" || error.Message=="watch_target_unavailable")
+                    { if(NetworkCurrent(generation))ShowNetworkRecoveryFailure("观战的玩家已离开本局，请返回主页。");return; }
+                    catch(BusinessException error) when(error.Status==401||error.Status==403)
+                    { if(NetworkCurrent(generation)) ShowNetworkRecoveryFailure(NetworkRecoveryMessage(error)); return; }
+                    catch(Exception) { if(NetworkCurrent(generation)) ui.NetworkHudMessage("正在重新连接服务器…",ScreenUI.NetworkHudSource.Recovery,true); }
                     finally { replacement?.Dispose(); }
                 }
-                if(NetworkCurrent(generation)) ui.NetworkNotice("连接中断","重连超时",LeaveNetworkGameplay);
+                if(NetworkCurrent(generation)) ShowNetworkRecoveryFailure("重连暂未成功，可以重试，或返回主页稍后继续上局。");
             }
             finally { reconnecting=false; }
         }
         public void ShowModes()
-        { NewNetworkPage(); ReleaseMatch(); Route=AppRoute.ModeSelect; ui.Modes(mode=>StartMatch(new MatchConfig(mode,players:mode==GameMode.Teams?50:40,playerStartMass:Debug.isDebugBuild?1000:100)),ShowHome); }
+        { NewNetworkPage(); ReleaseMatch(); Route=AppRoute.ModeSelect; ui.Modes(mode=>StartMatch(new MatchConfig(mode,duration:mode==GameMode.Practice?900:720,players:mode==GameMode.Teams?TeamRules.TeamCount*TeamRules.MaxMembersPerTeam:MatchConfig.MaxFreePlayers,playerStartMass:Debug.isDebugBuild?1000:100)),ShowHome); }
         public void StartMatch(MatchConfig config)
         {
             NewNetworkPage(); ReleaseMatch(); Match=new MatchSimulation(config); if(Debug.isDebugBuild) Match.DebugTrace=message=>Debug.Log(message); worldRenderer=new WorldRenderer();
+            gameplayAudio?.ObserveLocal(Match);
             worldRenderer.CullFood=!fullFood;
             if(Debug.isDebugBuild) Debug.Log("BALL_CONFIG mode="+config.Mode+" players="+config.Players+" teams="+config.TeamCount+" food_culling="+worldRenderer.CullFood+" benchmark="+benchmark);
             Route=AppRoute.Gameplay; clock.Reset(); hudTime=0; nextAILog=10; ui.Gameplay(input,TogglePause);
@@ -672,6 +891,7 @@ namespace Ball.Runtime
             if(Match==null||Route!=AppRoute.Gameplay) return;
             if(Match.Phase==MatchPhase.Paused&&ui.HasSettings) return;
             bool paused=Match.Phase!=MatchPhase.Paused; Match.SetPaused(paused); input.Clear(); clock.Reset();
+            worldRenderer?.SetMovementIndicator(-1,new V2());
             ui.Pause(paused,TogglePause,()=> { Match.Finish(true); ShowResult(); });
         }
         public void ShowResult()
@@ -684,40 +904,57 @@ namespace Ball.Runtime
             androidNetworkLatency.SetActive(networkWifiLatencyEnabled && Route == AppRoute.Gameplay &&
                 roomConnection != null && roomConnection.IsConnected && !applicationPaused && applicationFocused);
             ui.UpdateSafeArea();
+            ui.TickNetworkHudMessage(Time.unscaledDeltaTime);
+            ui.TickIngestionBanners(Time.unscaledDeltaTime);
             float now=Time.realtimeSinceStartup;
+            if(homeProbeRunning&&(applicationPaused||!applicationFocused||!ui.HomeVisible||homeProbeActiveEndpoint!=businessEndpoint))
+                CancelHomeServerProbe();
+            TickCommunityNotifications(now);
             if(!applicationPaused&&business!=null&&business.LoggedIn)
             {
+                if(!communityRefreshRunning&&now>=nextCommunityPoll) { nextCommunityPoll=now+5; RefreshCommunity(); }
+                if(Route==AppRoute.Gameplay&&!roomSocialRunning&&now>=nextRoomSocialPoll) { nextRoomSocialPoll=now+5; RefreshRoomSocial(); }
                 if(!presenceRunning&&now>=nextPresence) { nextPresence=now+5; RefreshNetworkPresence(); }
                 if(networkRoomVisible&&!roomPollRunning&&!networkOperation&&now>=nextRoomPoll)
                 { nextRoomPoll=now+1; PollNetworkRoom(); }
                 if(networkLobbyVisible&&!networkOperation&&now>=nextLobbyPoll)
                 { nextLobbyPoll=now+5; RefreshNetworkLobby(true); }
+                if(networkSpectatingVisible&&!spectatingLoading&&!networkOperation&&now>=nextSpectatingPoll)RefreshNetworkSpectating();
+                if(networkPartyVisible&&!networkOperation&&!partyRefreshRunning&&now>=nextPartyPoll) { nextPartyPoll=now+1; RefreshNetworkParty(); }
+                if(networkPartyInvitesVisible&&!networkOperation&&now>=nextSocialPoll) { nextSocialPoll=now+5; RefreshPartyInvites(); }
                 if((networkFriendsVisible||networkInvitesVisible)&&!networkOperation&&now>=nextSocialPoll)
                 { nextSocialPoll=now+5; if(networkFriendsVisible) RefreshNetworkFriends(true); else RefreshNetworkInvites(true); }
             }
-            if(Route==AppRoute.Splash) { splashTime+=Time.unscaledDeltaTime; if(splashTime>=1.2f) { if(benchmark) StartMatch(new MatchConfig(GameMode.Free,playerStartMass:16000)); else ShowHome(); } return; }
+            if(Route==AppRoute.Splash) { splashTime+=Time.unscaledDeltaTime;ui.UpdateLaunch(splashTime); if(splashTime>=1.2f&&!startupSessionChecked&&startupAssetsComplete) { startupSessionChecked=true; if(benchmark) StartMatch(new MatchConfig(GameMode.Free,playerStartMass:16000)); else RestoreSavedLogin(); } return; }
             if(Route!=AppRoute.Gameplay)
             {
+                if(networkPersistenceEnabled&&!applicationPaused&&applicationFocused&&ui.HomeVisible&&!homeProbeRunning&&now>=nextHomeProbe)
+                { nextHomeProbe=now+5; ProbeHomeServer(); }
                 if(Input.GetKeyDown(KeyCode.Escape)) ui.CloseTopModal();
                 return;
             }
             if(roomConnection!=null)
             {
+                if(applicationPaused) return;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 long networkStarted=System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-                roomConnection.Pump(Mathf.Clamp01((now-sceneArrivedAt)/interpolationSpan));
+                roomConnection.Pump(networkSmoothPresentation ? (float?)null : Mathf.Clamp01((now-sceneArrivedAt)/interpolationSpan),
+                    networkSpectator ? null : networkPrediction);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 NetworkPumpMillis=(System.Diagnostics.Stopwatch.GetTimestamp()-networkStarted)*1000.0/System.Diagnostics.Stopwatch.Frequency;
 #endif
                 if(roomConnection==null) return;
-                if(roomConnection.Failure!=null) { if(!applicationPaused) ReconnectNetworkRoom(); return; }
+                if(roomConnection.Failure!=null) { ui.NetworkLatency(0,false,false); if(!applicationPaused) ReconnectNetworkRoom(); return; }
                 var scene=roomConnection.Scene;
                 if(!scene.Ready) return;
+                matchVoice?.Tick(roomConnection,applicationFocused&&!applicationPaused);
+                ui.ObserveMatchFeedback(scene);
+                if(scene.Remaining<=0) { OnNetworkEnded("duration");return; }
                 if(displayedState!=scene.StateId||displayedBaseline!=scene.BaselineId||displayedSubscription!=scene.SubscriptionGeneration)
                 {
                     bool reset=displayedState==0||displayedBaseline!=scene.BaselineId||displayedSubscription!=scene.SubscriptionGeneration;
-                    if(reset) nextWatchTime=Mathf.Max(nextWatchTime,now+.25f);
+                    if(reset) networkPrediction.Reset(false);
                     // The server tick gap is authoritative, but packet arrival is
                     // allowed to jitter. Smooth the display window so a delayed
                     // delta does not make the next movement snap or stall.
@@ -727,15 +964,24 @@ namespace Ball.Runtime
                     sceneArrivedAt=now; displayedState=scene.StateId; displayedTick=scene.ServerTick;
                     displayedBaseline=scene.BaselineId; displayedSubscription=scene.SubscriptionGeneration;
                     PlayerIdentity.SetNetworkNames(scene.Names);
+                    ui.ClearNetworkHudMessage(ScreenUI.NetworkHudSource.Synchronization);
                 }
-                if(desiredWatchTarget>=0&&now>=nextWatchTime&&!roomConnection.Resynchronizing)
-                { roomConnection.Watch(desiredWatchTarget,++watchRequest); desiredWatchTarget=-1; nextWatchTime=now+.25f; }
                 if(applicationPaused) return;
                 if(Input.GetKeyDown(KeyCode.Escape)) { if(!ui.CloseTopModal()) ui.OpenNetworkSettings(ClearNetworkInput); }
-                if(ui.HasSettings) networkHeartbeat=0;
+                // Settings only capture input; the live match and transport keep running.
+                // Continue sending a neutral control so the authority never retains a held action.
+                if(ui.HasSettings)
+                {
+                    networkHeartbeat+=Time.unscaledDeltaTime;
+                    if(networkHeartbeat>=MatchConfig.Step)
+                    {
+                        networkHeartbeat%=MatchConfig.Step;
+                        networkPrediction.SetCommand(default(PlayerCommand)); roomConnection.Submit(default(PlayerCommand));
+                    }
+                }
                 else
                 {
-                    input.Poll(); networkHeartbeat+=Time.unscaledDeltaTime;
+                    input.FastHeldFeed=roomConnection.HeldFeed80Enabled;input.FeedClicksEnabled=roomConnection.FeedClicksEnabled;input.Poll(); networkHeartbeat+=Time.unscaledDeltaTime;
                     if(networkHeartbeat>=MatchConfig.Step)
                     {
                         networkHeartbeat%=MatchConfig.Step;
@@ -744,7 +990,30 @@ namespace Ball.Runtime
                     }
                 }
                 stopwatch.Restart();
-                worldRenderer.Render(scene,Mathf.Clamp01((now-sceneArrivedAt)/interpolationSpan),Time.unscaledDeltaTime,scene.ObservedSlot,networkPrediction);
+                if(networkSmoothPresentation)
+                {
+                    double networkNow=NetworkNowSeconds;
+                    networkPresentation.Advance(networkNow);
+                    networkPrediction.Owned.Enabled=networkPrediction.Enabled;
+                    networkPrediction.Owned.Advance(networkNow);
+                }
+                worldRenderer.SetMovementIndicator(networkSpectator||ui.HasSettings?-1:scene.ControlledSlot,input.PresentationDirection);
+                worldRenderer.Render(scene,Mathf.Clamp01((now-sceneArrivedAt)/interpolationSpan),Time.unscaledDeltaTime,scene.ObservedSlot,
+                    networkSpectator ? null : networkPrediction,networkSmoothPresentation ? networkPresentation : null);
+                ui.UpdateTeammateDirections(scene,worldRenderer,scene.ObservedSlot);
+                // Rendering may smooth/lead both the camera center and zoom.
+                // Send that actual final view on the next independent control,
+                // rather than feeding the server's previous Scene.View back.
+                var renderedCamera = worldRenderer.Camera;
+                if(renderedCamera != null && renderedCamera.orthographic)
+                {
+                    var cameraCenter = renderedCamera.transform.position;
+                    float halfHeight = renderedCamera.orthographicSize;
+                    float halfWidth = halfHeight * renderedCamera.aspect;
+                    roomConnection.SetCameraView(cameraCenter.x-halfWidth,cameraCenter.y-halfHeight,
+                        cameraCenter.x+halfWidth,cameraCenter.y+halfHeight);
+                }
+                else roomConnection.SetCameraView(float.NaN,float.NaN,float.NaN,float.NaN);
                 stopwatch.Stop();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 NetworkRenderMillis=stopwatch.Elapsed.TotalMilliseconds;
@@ -757,13 +1026,16 @@ namespace Ball.Runtime
                     metrics.Add(Time.unscaledDeltaTime,0,(float)stopwatch.Elapsed.TotalMilliseconds,
                         (int)scene.ServerTick,worldRenderer.ActiveBodies,worldRenderer.FoodMeshRebuilds);
                 hudTime+=Time.unscaledDeltaTime;
-                if(hudTime>=.2f) { hudTime=0; ui.UpdateHud(scene,1/Mathf.Max(.001f,Time.smoothDeltaTime)); }
+                if(hudTime>=.2f) {
+                    hudTime=0; ui.UpdateHud(scene,1/Mathf.Max(.001f,Time.smoothDeltaTime));
+                    ui.NetworkLatency(roomConnection.RoundTripMillis,roomConnection.HasRoundTripSample,true,roomConnection.RoundTripSampleCount>0);
+                }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                 NetworkUpdateMillis=(System.Diagnostics.Stopwatch.GetTimestamp()-networkStarted)*1000.0/System.Diagnostics.Stopwatch.Frequency;
 #endif
                 return;
             }
-            if(Match==null) return;
+            if(Match==null) { if(Input.GetKeyDown(KeyCode.Escape)) ui.CloseTopModal(); return; }
             if(Input.GetKeyDown(KeyCode.Escape))
             { if(!ui.CloseTopModal()) TogglePause(); }
             if(Match.Phase!=MatchPhase.Playing||applicationPaused) return;
@@ -781,11 +1053,12 @@ namespace Ball.Runtime
                     }
                     command=new PlayerCommand { Direction=new V2(Mathf.Cos(Match.Tick*.007f),Mathf.Sin(Match.Tick*.007f)),Split=Match.Tick%10==0,Feed=Match.Tick>40 };
                 }
-                Match.Step(command); clock.ConsumeStep(); steps++;
+                StepLocalWithAudio(command); clock.ConsumeStep(); steps++;
             }
             stopwatch.Stop(); float simulationMs=(float)stopwatch.Elapsed.TotalMilliseconds; if(steps>0) measuredMs=simulationMs/steps;
             if(Match.Phase==MatchPhase.Finished) { ShowResult(); return; }
-            stopwatch.Restart(); worldRenderer.Render(Match,clock.Alpha,Time.unscaledDeltaTime); stopwatch.Stop();
+            stopwatch.Restart();worldRenderer.SetMovementIndicator(0,input.PresentationDirection); worldRenderer.Render(Match,clock.Alpha,Time.unscaledDeltaTime); stopwatch.Stop();
+            ui.UpdateTeammateDirections(Match,worldRenderer,0);
             if(Debug.isDebugBuild) metrics.Add(Time.unscaledDeltaTime,simulationMs,(float)stopwatch.Elapsed.TotalMilliseconds,Match.Tick,worldRenderer.ActiveBodies,worldRenderer.FoodMeshRebuilds);
             if(benchmark&&Application.platform!=RuntimePlatform.Android)
             {
@@ -800,9 +1073,13 @@ namespace Ball.Runtime
                 Debug.Log("BALL_AI tick="+Match.Tick+" splits="+Match.AISplitActions+" support_feeds="+Match.AISupportFeeds);
             }
         }
+        private MatchVoice matchVoice;
         private void OnApplicationFocus(bool focused)
         {
             applicationFocused = focused;
+            if(!focused) CancelHomeServerProbe();
+            else { nextHomeProbe=0; if(ui!=null&&ui.HomeVisible)ui.ResetHomeServerProbe(); }
+            if(!focused)matchVoice?.Suspend();
             if (!focused) androidNetworkLatency.SetActive(false);
             if(!focused && Match!=null && Match.Phase==MatchPhase.Playing) TogglePause();
             if(!focused) ClearNetworkInput();
@@ -815,29 +1092,35 @@ namespace Ball.Runtime
         }
         private void OnApplicationPause(bool paused)
         {
+            if(paused)resourceDownload?.Cancel();
+            TrackRecoveryPause(paused);
             applicationPaused=paused;
+            if(paused) CancelHomeServerProbe();
+            else { nextHomeProbe=0; if(ui!=null&&ui.HomeVisible)ui.ResetHomeServerProbe(); }
+            if(paused)matchVoice?.Suspend();
+            SetCommunityNotificationsPaused(paused);
             if (paused) androidNetworkLatency.SetActive(false);
-            if(paused) SuspendNetworkConnection();
+            if(paused) PauseNetworkMatch();
             else
             {
                 networkHeartbeat=0; nextPresence=0;
-                if(networkReconnectOnResume&&Route==AppRoute.Gameplay&&activeRoom!=null&&!reconnecting)
-                { networkReconnectOnResume=false; ReconnectNetworkRoom(); }
+                ResumeNetworkMatch();
             }
             if(paused&&Match!=null&&Match.Phase==MatchPhase.Playing) TogglePause();
         }
         private void SuspendNetworkConnection()
         {
+            matchVoice?.Reset();
+            StopBackgroundMatch();
             ClearNetworkInput();
             if(Route!=AppRoute.Gameplay||activeRoom==null) return;
             networkSuspendVersion++;
-            if(networkSpectator&&roomConnection!=null&&roomConnection.Scene.Ready) reconnectObservedTarget=roomConnection.Scene.ObservedSlot;
             networkReconnectOnResume=true;
             roomConnection?.Dispose(); roomConnection=null;
             if(Debug.isDebugBuild) Debug.Log("BALL_NETWORK_SUSPENDED version="+networkSuspendVersion);
         }
         private void ReleaseMatch()
-        { androidNetworkLatency.SetActive(false); input.Clear(); networkPrediction.Reset(); desiredWatchTarget=-1; networkReconnectOnResume=false; reconnectObservedTarget=-1; roomConnection?.Dispose(); roomConnection=null; PlayerIdentity.SetNetworkNames(null); if(worldRenderer!=null) worldRenderer.Dispose(); worldRenderer=null; Match=null; clock.Reset(); }
-        private void OnDestroy() { ReleaseMatch(); roomConnection?.Dispose(); business?.Dispose(); networkLifetime?.Cancel(); if(ui!=null) ui.Dispose(); }
+        { matchVoice?.Reset();StopBackgroundMatch();gameplayAudio?.Reset(); androidNetworkLatency.SetActive(false); input.Clear(); networkPrediction.Reset(); BindNetworkPresentation(null); networkReconnectOnResume=false; roomConnection?.Dispose(); roomConnection=null; PlayerIdentity.SetNetworkNames(null); if(worldRenderer!=null) worldRenderer.Dispose(); worldRenderer=null; Match=null; clock.Reset(); }
+        private void OnDestroy() { CancelHomeServerProbe();resourceRun++;resourceDownload?.Cancel();resourceDownload?.Dispose();DisposeCommunityNotifications(); ReleaseMatch(); matchVoice?.Dispose();gameplayAudio?.Dispose(); roomConnection?.Dispose(); business?.Dispose(); networkLifetime?.Cancel(); if(ui!=null) ui.Dispose(); }
     }
 }

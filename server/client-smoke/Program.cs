@@ -7,6 +7,7 @@ using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
 await connection.ConnectAsync(args[0], args[1], args[2], uint.Parse(args[3]), timeout.Token);
 bool sent = false, executed = false;
 connection.InputProcessed += result => { if (result.InputSeq == 1 && result.Result == "processed") executed = true; };
+connection.ControlProcessed += result => { if (result.ControlSeq == 1 && result.Result == "processed") executed = true; };
 connection.ProtocolError += code => Console.Error.WriteLine("CLIENT_PROTOCOL " + code);
 while (!timeout.IsCancellationRequested)
 {
@@ -18,6 +19,8 @@ while (!timeout.IsCancellationRequested)
     }
     if (executed && connection.Scene.StateId >= 3)
     {
+        if (connection.Scene.Config.Mode == GameMode.Teams && !connection.Scene.TeamLocationsEnabled)
+            throw new InvalidOperationException("Actual server did not negotiate requested team locations");
         Console.WriteLine("CSHARP_ROOM_CLIENT PASS tick=" + connection.Scene.ServerTick + " state=" + connection.Scene.StateId);
         return;
     }

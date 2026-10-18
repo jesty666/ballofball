@@ -17,12 +17,28 @@ namespace Ball.Domain
         private readonly int[] teamIds;
         public readonly float Duration, WorldSize, PlayerStartMass;
         public readonly bool UniformStartMass;
+        public readonly bool FeedStopsAtBoundary;
+        public readonly bool HumanTeammateSupport;
+        public readonly bool HumanSupportGrowthCycle;
+        public readonly bool IndependentBotTeams;
+        public readonly BotDifficulty AIDifficulty;
+        public readonly int MinimumViruses;
+        public readonly int RespawnProtectionTicks;
         public const float Step = .04f;
         public const int MaxFragments = 16;
-        public MatchConfig(GameMode mode, int seed = 1973, float duration = 900, int players = 40, int foodCount = 2850, float playerStartMass = 100, int[] teamIds = null, SceneRoster sceneRoster = null, bool uniformStartMass = false)
+        public const int HeldFeedMilliseconds=80, LegacyHeldFeedMilliseconds=120;
+        public const int MaxFreePlayers = 50;
+        // Old room/checkpoint and diagnostic images used sixty slots. New
+        // game admission is capped at MaxFreePlayers by the room registry.
+        public const int MaxLegacyFreePlayers = 60;
+        public MatchConfig(GameMode mode, int seed = 1973, float duration = 900, int players = 40, int foodCount = -1, float playerStartMass = 100, int[] teamIds = null, SceneRoster sceneRoster = null, bool uniformStartMass = false, bool allowLegacyTeamCapacity = false, int respawnProtectionSeconds = 3, bool feedStopsAtBoundary = true, bool humanTeammateSupport = true, bool humanSupportGrowthCycle = true, bool independentBotTeams = true, int minimumViruses = -1, BotDifficulty aiDifficulty = BotDifficulty.Legacy)
         {
+            if(foodCount==-1)foodCount=mode==GameMode.Teams?3400:mode==GameMode.Free?3000:2850;
+            if(minimumViruses==-1)minimumViruses=mode==GameMode.Teams?18:mode==GameMode.Free?14:8;
             if (sceneRoster != null) players = sceneRoster.Players.Length;
-            if (duration <= 0 || players < 1 || players > 64 || (mode == GameMode.Teams && (players < 2 || players > TeamRules.TeamCount * TeamRules.MaxMembersPerTeam)) || foodCount < 0 || foodCount > 10000 || playerStartMass < 1 || playerStartMass > 30000)
+            int teamLimit = allowLegacyTeamCapacity ? TeamRules.LegacyTeamCount : TeamRules.TeamCount;
+            if (aiDifficulty<BotDifficulty.Legacy||aiDifficulty>BotDifficulty.High||(mode!=GameMode.Teams&&aiDifficulty!=BotDifficulty.Legacy)||minimumViruses < 0 || minimumViruses > 64 || (respawnProtectionSeconds != 2 && respawnProtectionSeconds != 3) || duration <= 0 || players < 1 || players > 64 || (mode == GameMode.Free && players > MaxLegacyFreePlayers) ||
+                (mode == GameMode.Teams && (players < 2 || players > teamLimit * TeamRules.MaxMembersPerTeam)) || foodCount < 0 || foodCount > 10000 || playerStartMass < 1 || playerStartMass > 30000)
                 throw new ArgumentOutOfRangeException();
             Mode = mode; Seed = seed; Duration = duration;
             Players = mode == GameMode.Practice ? Math.Min(players, 6) : players;
@@ -31,11 +47,18 @@ namespace Ball.Domain
             if (sceneRoster != null && teamIds == null) teamIds = sceneRoster.ExternalTeamIds();
             PlayerIds = new int[Players];
             for (int i = 0; i < Players; i++) PlayerIds[i] = sceneRoster == null ? i : sceneRoster.Players[i].Id;
-            externalTeamIds = mode == GameMode.Teams ? (teamIds == null ? TeamRules.CreateBalancedRoster(Players) : (int[])teamIds.Clone()) : null;
-            this.teamIds = BuildTeamIds(mode, Players, teamIds);
+            externalTeamIds = mode == GameMode.Teams ? (teamIds == null ? TeamRules.CreateBalancedRoster(Players, allowLegacyTeamCapacity) : (int[])teamIds.Clone()) : null;
+            this.teamIds = BuildTeamIds(mode, Players, teamIds, teamLimit);
             TeamCount = mode == GameMode.Teams ? DistinctTeamCount(this.teamIds) : 0;
             FoodCount = foodCount; WorldSize = 250; PlayerStartMass = playerStartMass;
             UniformStartMass = uniformStartMass;
+            FeedStopsAtBoundary = feedStopsAtBoundary;
+            HumanTeammateSupport = mode == GameMode.Teams && humanTeammateSupport;
+            HumanSupportGrowthCycle = HumanTeammateSupport && humanSupportGrowthCycle;
+            IndependentBotTeams = mode == GameMode.Teams && independentBotTeams;
+            AIDifficulty = aiDifficulty;
+            MinimumViruses = minimumViruses;
+            RespawnProtectionTicks = respawnProtectionSeconds * 25;
         }
 
         public int TeamId(int owner) { return Mode == GameMode.Teams ? teamIds[owner] : owner; }
@@ -48,7 +71,7 @@ namespace Ball.Domain
         public bool MatchesExternalTeam(int owner, int externalId)
         { return Mode != GameMode.Teams || (owner >= 0 && owner < Players && externalTeamIds[owner] == externalId); }
 
-        private static int[] BuildTeamIds(GameMode mode, int players, int[] configured)
+        private static int[] BuildTeamIds(GameMode mode, int players, int[] configured, int teamLimit)
         {
             if (mode != GameMode.Teams) return null;
             if (configured == null)
@@ -56,7 +79,7 @@ namespace Ball.Domain
                 // The default external roster uses positive official IDs;
                 // local aggregate slots remain compact and zero-based.
                 var defaults = new int[players];
-                for (int i = 0; i < players; i++) defaults[i] = (i / TeamRules.MaxMembersPerTeam) % TeamRules.TeamCount;
+                for (int i = 0; i < players; i++) defaults[i] = (i / TeamRules.MaxMembersPerTeam) % teamLimit;
                 return defaults;
             }
             if (configured.Length != players) throw new ArgumentException("Team roster must match the player count", "teamIds");
@@ -70,7 +93,7 @@ namespace Ball.Domain
                 if (!externalToSlot.TryGetValue(externalId, out slot))
                 {
                     slot = externalToSlot.Count;
-                    if (slot >= TeamRules.TeamCount) throw new ArgumentException("A team match supports at most ten distinct teams", "teamIds");
+                    if (slot >= teamLimit) throw new ArgumentException("Team roster exceeds this match's team capacity", "teamIds");
                     externalToSlot.Add(externalId, slot);
                 }
                 copy[i] = slot;
@@ -109,6 +132,18 @@ namespace Ball.Domain
     {
         public V2 Direction;
         public bool Split, Feed;
+        // Negotiated human input policy; legacy commands and AI retain their cadence.
+        public bool FastHeldFeed;
+        public bool FeedClick;
+        public V2 FeedClickDirection;
+        public long FeedClickMilliseconds;
+        // A reliable split can arrive after a newer movement/feed state.
+        // Its captured analog direction selects only this split's target;
+        // it must not replace Direction or the held movement target. The
+        // presence flag also makes an explicitly centered split meaningful.
+        // Legacy and local commands leave the flag false.
+        public bool HasSplitDirection;
+        public V2 SplitDirection;
         // The official wheel keeps the last steering target after the pointer
         // is released. Keep this separate from Direction so a lost/late touch
         // sample cannot turn a release into a hard stop.
@@ -144,8 +179,8 @@ namespace Ball.Domain
         public float Mass;
         public bool Active;
         public int Color;
-        // A feed is added after the command boundary. Keep its birth tick so
-        // the current fixed-step collision pass cannot consume it immediately.
+        // Birth identity for replication/presentation. Main physics can
+        // consume a new feed in this same tick; this is not an immunity gate.
         public int SpawnTick;
         public int LifeGeneration;
     }

@@ -1,0 +1,7 @@
+{
+  "repository": "qq_40677486/balls",
+  "branch": "main",
+  "manifestPath": "updates/android.json",
+  "packageId": "org.cellgarden.offline",
+  "signerSha256": "61826d660c70da6bf49a9ae057d6a36981a052ad72d68223666a5707037cfe86"
+}

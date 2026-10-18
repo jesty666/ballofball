@@ -12,6 +12,15 @@ namespace Ball.Editor
 {
     public static class NetworkVerification
     {
+        [MenuItem("Ball/Build/Network Desktop")]
+        public static void BuildDesktop()
+        {
+            ProjectTools.Prepare(); Verify(); BuildEnvironment.ConfigureDesktop();
+            string path=BuildEnvironment.DesktopPath(true); Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var report=BuildPipeline.BuildPlayer(EditorBuildSettings.scenes,path,BuildEnvironment.DesktopTarget,BuildOptions.Development);
+            if(report.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded) throw new Exception("Network player build failed");
+            Debug.Log("BALL_NETWORK_DESKTOP_BUILD PASSED target="+BuildEnvironment.DesktopTarget);
+        }
         public static void BuildWindows()
         {
             Verify(); PlayerSettings.insecureHttpOption=InsecureHttpOption.DevelopmentOnly;
@@ -21,25 +30,62 @@ namespace Ball.Editor
             if(report.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded) throw new Exception("Network player build failed");
             Debug.Log("BALL_NETWORK_WINDOWS_BUILD PASSED");
         }
+        [MenuItem("Ball/Build/Network Android APK")]
         public static void BuildAndroid()
+        { BuildAndroidPlayer(false); }
+
+        // Separate application ID lets Mac-signed development builds coexist
+        // with older Windows-signed builds without deleting their app data.
+        public static void BuildAndroidDebug()
+        { BuildAndroidPlayer(true); }
+
+        private static void BuildAndroidPlayer(bool separateDebugApp)
         {
-            Verify(); PlayerSettings.insecureHttpOption=InsecureHttpOption.DevelopmentOnly;
-            PlayerSettings.Android.forceInternetPermission=true;
-            PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android,ScriptingImplementation.IL2CPP);
-            PlayerSettings.Android.targetArchitectures=AndroidArchitecture.ARM64;
-            string tools=Path.GetFullPath(Path.Combine(Application.dataPath,"../../tools/android"));
-            UnityEditor.Android.AndroidExternalToolsSettings.sdkRootPath=Path.Combine(tools,"SDK");
-            UnityEditor.Android.AndroidExternalToolsSettings.ndkRootPath=Path.Combine(tools,"android-ndk-r23b");
-            UnityEditor.Android.AndroidExternalToolsSettings.jdkRootPath=Path.Combine(tools,"JDK");
+            ProjectTools.Prepare(); Verify(); BuildEnvironment.ConfigureAndroid();
+            if(separateDebugApp)
+            {
+                PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android,"org.cellgarden.macdebug");
+                PlayerSettings.productName="Cell Garden Debug";
+                PlayerSettings.Android.useCustomKeystore=false;
+            }
+            else
+            {
+                if(Ball.Runtime.DevelopmentServer.PackagedEndpoint!="http://ball.714217.xyz:7080")
+                    throw new UnityEditor.Build.BuildFailedException("Release APK must use the user's production business endpoint.");
+                PlayerSettings.productName="球";
+                // The user-selected production host currently uses HTTP.
+                PlayerSettings.insecureHttpOption=InsecureHttpOption.AlwaysAllowed;
+                AndroidReleaseSigning.Apply();
+            }
+            EditorUserBuildSettings.development=separateDebugApp;
+            EditorUserBuildSettings.allowDebugging=false;EditorUserBuildSettings.connectProfiler=false;
+            PlayerSettings.SetIl2CppCompilerConfiguration(UnityEditor.Build.NamedBuildTarget.Android,Il2CppCompilerConfiguration.Release);
             EditorUserBuildSettings.buildAppBundle=false;
             Directory.CreateDirectory("Builds/Android");
-            var report=BuildPipeline.BuildPlayer(EditorBuildSettings.scenes,"Builds/Android/CellGardenNetwork.apk",
-                BuildTarget.Android,BuildOptions.Development);
-            if(report.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded) throw new Exception("Network Android build failed");
-            Debug.Log("BALL_NETWORK_ANDROID_BUILD PASSED bytes="+report.summary.totalSize);
+            string path=separateDebugApp?"Builds/Android/CellGardenNetworkDebug.apk":"Builds/Android/CellGardenNetwork.apk";
+            try
+            {
+                var options=separateDebugApp?BuildOptions.Development:BuildOptions.None;
+                var report=BuildPipeline.BuildPlayer(EditorBuildSettings.scenes,path,BuildTarget.Android,options);
+                if(report.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded) throw new Exception("Network Android build failed");
+                File.WriteAllText(Path.ChangeExtension(path,"build.json"),JsonUtility.ToJson(new AndroidBuildReceipt {
+                    development=(report.summary.options&BuildOptions.Development)!=0,
+                    unitySplash=PlayerSettings.SplashScreen.show,unityLogo=PlayerSettings.SplashScreen.showUnityLogo,
+                    customSigning=PlayerSettings.Android.useCustomKeystore,packageId=PlayerSettings.GetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android),
+                    displayName=PlayerSettings.productName,version=PlayerSettings.bundleVersion,versionCode=PlayerSettings.Android.bundleVersionCode,
+                    endpoint=Ball.Runtime.DevelopmentServer.PackagedEndpoint,httpPolicy=PlayerSettings.insecureHttpOption.ToString(),bytes=(long)report.summary.totalSize
+                },true));
+                Debug.Log("BALL_NETWORK_ANDROID_BUILD PASSED development="+separateDebugApp+" path="+path+" bytes="+report.summary.totalSize);
+            }
+            finally{AndroidReleaseSigning.ClearPasswords();}
         }
+        [Serializable] private sealed class AndroidBuildReceipt
+        {public bool development,unitySplash,unityLogo,customSigning;public string packageId,displayName,version,endpoint,httpPolicy;public int versionCode;public long bytes;}
         public static void Verify()
         {
+            TeamPresentationVerification.Verify();
+            VerifyBusinessMutationGuard();
+            VerifyProfileInput();
             float oneTick = NetworkInterpolation.SmoothSpan(MatchConfig.Step, 1, false);
             float burst = NetworkInterpolation.SmoothSpan(MatchConfig.Step, 8, false);
             float recovered = NetworkInterpolation.SmoothSpan(burst, 1, false);
@@ -60,7 +106,7 @@ namespace Ball.Editor
                 SubscriptionGeneration = 1, BaselineId = 1, ServerTick = 10,
                 Baseline = new SceneBaseline { StateId = 1, PlayersCount = 1, Mode = "free", DurationTicks = 22500,
                     WorldSize = 256000, StepMillis = 40, CoordinateScale = 1024, MassScale = 1024,
-                    SimulationVersion = "ball-domain-network-1", View = view, StateSha256 = hash } };
+                    SimulationVersion = MatchSimulation.SimulationVersion, View = view, StateSha256 = hash } };
             envelope.Baseline.Entities.Add(entity); envelope.Baseline.Players.Add(player);
             var parsed=Envelope.Parser.ParseFrom(envelope.ToByteArray());
             var scene=new ReplicatedScene(); var committed=scene.Apply(parsed);
@@ -74,6 +120,55 @@ namespace Ball.Editor
             VerifySceneReuse(parsed);
             VerifyPresentationMotion(parsed);
             VerifyNetworkPrediction();
+        }
+
+        private static void VerifyBusinessMutationGuard()
+        {
+            var guard=new Ball.Runtime.BusinessMutationGuard();
+            if(!Ball.Runtime.BusinessMutationGuard.Protects("POST","/v1/rooms") ||
+                !Ball.Runtime.BusinessMutationGuard.Protects("POST","/v1/matches/test/cancel") ||
+                !Ball.Runtime.BusinessMutationGuard.Protects("POST","/v1/party/ai-difficulty") ||
+                !Ball.Runtime.BusinessMutationGuard.Protects("POST","/v1/room-invites/test/accept") ||
+                Ball.Runtime.BusinessMutationGuard.Protects("POST","/v1/presence/heartbeat") ||
+                Ball.Runtime.BusinessMutationGuard.Protects("POST","/v1/rooms/test/ticket"))
+                throw new Exception("Business membership mutation classification failed");
+            long staleRead=guard.ReadRevision;
+            long first=guard.Begin();
+            try { guard.Begin(); throw new Exception("Concurrent membership mutation allowed"); }
+            catch(Ball.Runtime.BusinessException error) when(error.Message=="operation_in_progress") { }
+            guard.Complete(first,new Ball.Runtime.BusinessException("lobby_persistence_unavailable",503));
+            guard.ConfirmRead(staleRead);
+            try { guard.Begin(); throw new Exception("Uncertain mutation was replayed"); }
+            catch(Ball.Runtime.BusinessException error) when(error.Message=="operation_needs_reconciliation") { }
+            long currentRead=guard.ReadRevision;
+            guard.ConfirmRead(currentRead);
+            if(guard.NeedsReconciliation) throw new Exception("Successful /me did not resolve pending result");
+            long second=guard.Begin(); guard.Complete(second,new Ball.Runtime.BusinessException("members_not_ready",409));
+            if(guard.NeedsReconciliation) throw new Exception("Known rejection became uncertain");
+            long third=guard.Begin(); guard.Complete(third,new OperationCanceledException());
+            guard.ConfirmRead(currentRead);
+            if(!guard.NeedsReconciliation) throw new Exception("Stale /me cleared later cancellation");
+            guard.Reset(); long fourth=guard.Begin(); guard.Complete(third,new Exception("old session"));
+            guard.Complete(fourth);
+            if(guard.NeedsReconciliation) throw new Exception("Old session contaminated new mutation");
+            Debug.Log("BALL_BUSINESS_MUTATION_GUARD PASSED no_replay stale_read known_rejection cancellation session_reset");
+        }
+
+        private static void VerifyProfileInput()
+        {
+            var input=new Ball.Runtime.GameInput();
+            input.SetProfileCommand(new PlayerCommand { Direction=new V2(1,0),TargetRelativeFeed=true });
+            input.SetTouchDirection(new V2(-1,0),false); input.FeedHeld=true; input.QueueSplit();
+            var command=input.Consume(null,new V2());
+            if(command.Direction.X!=1||command.Direction.Y!=0||command.Feed||command.Split||!command.TargetRelativeFeed)
+                throw new Exception("Profile input leaked normal UI controls");
+            input.QueueProfileSplit();
+            if(!input.Consume(null,new V2()).Split||input.Consume(null,new V2()).Split)
+                throw new Exception("Profile split did not consume exactly once");
+            input.Clear(); command=input.Consume(null,new V2());
+            if(command.Direction.LengthSquared!=0||command.Feed||command.Split)
+                throw new Exception("Clearing profile input retained an action");
+            Debug.Log("BALL_PROFILE_INPUT PASSED isolated_command split_once clear");
         }
 
         private static void VerifyNetworkPrediction()

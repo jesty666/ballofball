@@ -1,3 +1,4 @@
+import { RankService } from '../src/player-rank.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -9,10 +10,11 @@ import protobuf from 'protobufjs';
 import WebSocket from 'ws';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { openDatabase } from '../src/database.js';
 import { createApp } from '../src/app.js';
-import { HttpRoomHost } from '../src/lobby.js';
+import { HttpRoomHost, Lobby } from '../src/lobby.js';
 
 const root = await protobuf.load(resolve('../protocol/room.proto'));
 const Envelope = root.lookupType('ball.network.v1.Envelope'), Canonical = root.lookupType('ball.network.v1.CanonicalState');
@@ -124,14 +126,18 @@ class Client {
   close() { this.socket?.terminate(); }
 }
 
-test('Real C# room process: canonical baselines/deltas, inputs, actions, watch, rejoin and HTTP admission', { timeout: 30000 }, async () => {
+test('Real C# room process: canonical baselines/deltas, inputs, actions, watch, rejoin and HTTP admission', { timeout: 60000 }, async () => {
   const number = await port(), base = `http://127.0.0.1:${number}`, wsBase = `ws://127.0.0.1:${number}`;
   const internalKey = randomBytes(32).toString('hex'), ticketKey = randomBytes(32).toString('hex');
   const checkpointDir = await mkdtemp(resolve(tmpdir(), 'ball-room-test-'));
   const roomDll = resolve(globalThis.process.env.BALL_ROOM_SERVER_DLL ?? '../room/bin/Release/net10.0/Ball.RoomServer.dll');
-  const dotnet = resolve('../../tools/dotnet/dotnet.exe');
+  const localDotnet = resolve('../../tools/dotnet', globalThis.process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
+  const userDotnet = resolve(homedir(), '.dotnet', globalThis.process.platform === 'win32' ? 'dotnet.exe' : 'dotnet');
+  const dotnet = globalThis.process.env.BALL_DOTNET ??
+    (existsSync(localDotnet) ? localDotnet : existsSync(userDotnet) ? userDotnet : 'dotnet');
   const process: ChildProcess = spawn(dotnet, [roomDll, '--urls', base], { env: { ...globalThis.process.env,
-    BALL_INTERNAL_KEY: internalKey, BALL_TICKET_KEY: ticketKey, BALL_UDP_PORT: '0', BALL_CHECKPOINT_DIR: checkpointDir }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    BALL_INTERNAL_KEY: internalKey, BALL_TICKET_KEY: ticketKey, BALL_UDP_PORT: '0', BALL_BIND_HOST: '127.0.0.1',
+    BALL_CHECKPOINT_DIR: checkpointDir }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let logs = ''; process.stdout!.on('data', chunk => { logs += chunk; }); process.stderr!.on('data', chunk => { logs += chunk; });
   const clients: Client[] = [];
   let business: Awaited<ReturnType<typeof createApp>> | undefined;
@@ -151,8 +157,14 @@ test('Real C# room process: canonical baselines/deltas, inputs, actions, watch, 
     const actualRetryMetrics = await retryMetrics.json() as any;
     assert.equal(actualRetryMetrics.retryPumpMillis, 10);
     assert.ok(actualRetryMetrics.processCpuMillis >= 0 && actualRetryMetrics.processAllocatedBytes >= 0);
-    const provision = async (specification: object) => fetch(`${base}/internal/rooms`, { method: 'POST', headers: {
-      'content-type': 'application/json', 'x-ball-internal-key': internalKey }, body: JSON.stringify(specification) });
+    const provision = async (specification: object) => {
+      const prepared = await fetch(`${base}/internal/rooms/prepare`, { method: 'POST', headers: {
+        'content-type': 'application/json', 'x-ball-internal-key': internalKey }, body: JSON.stringify(specification) });
+      if (!prepared.ok) return prepared;
+      const { permit } = await prepared.json() as any;
+      return fetch(`${base}/internal/rooms`, { method: 'POST', headers: {
+        'content-type': 'application/json', 'x-ball-internal-key': internalKey }, body: JSON.stringify({ spec: specification, permit }) });
+    };
     const specification = { requestId: randomUUID(), roomId: 'REALTEST', roomGeneration: 1, mode: 'free',
       players: 2, foodCount: 20, playerStartMass: 1000, allowSpectators: true,
       members: [{ accountId: 'player-a', playerSlot: 0, nickname: '指南针' }, { accountId: 'player-b', playerSlot: 1, nickname: '西红柿' }] };
@@ -160,7 +172,7 @@ test('Real C# room process: canonical baselines/deltas, inputs, actions, watch, 
     assert.equal((await provision(specification)).status, 200);
     assert.equal((await provision({ ...specification, players: 3 })).status, 409);
     const claims = (accountId: string, playerSlot: number, role = 'player') => ({ roomId: 'REALTEST', roomGeneration: 1,
-      accountId, playerSlot, role, expiresAt: Math.floor(Date.now() / 1000) + 30, ticketId: randomUUID() });
+      accountId, playerSlot, role, watchAccountId:role==='watch'?'player-a':undefined, expiresAt: Math.floor(Date.now() / 1000) + 30, ticketId: randomUUID() });
     const a = new Client(), b = new Client(); clients.push(a, b);
     b.compactDeltas = false;
     await a.connect(`${wsBase}/rooms/REALTEST`, claims('player-a', 0), ticketKey);
@@ -172,7 +184,11 @@ test('Real C# room process: canonical baselines/deltas, inputs, actions, watch, 
     b.send({ input: { inputSeq: 2, steering: 2, splitActionSeq: 1, feedHeld: true, targetRelativeFeed: true } });
     await b.wait(message => message.inputResult?.inputSeq === 2);
     await b.wait(message => message.delta && [...b.entities.values()].filter(entity => entity.kind === 0 && entity.ownerSlot === 1).length === 2);
-    assert.ok([...b.entities.values()].some(entity => entity.kind === 2));
+    // Socket callbacks can advance the live map beyond the split frame before
+    // this polling continuation runs; a newborn can consume feed on a later
+    // tick. Require a committed feed birth, rather than its continued presence
+    // in the newest map. Held feed also retries on its 120ms gameplay cooldown.
+    await b.wait(message => message.delta?.upserts.some((entity: any) => entity.kind === 2));
     b.send({ input: { inputSeq: 2, steering: 2, splitActionSeq: 1 } });
     const duplicate = await b.wait(message => message.inputResult?.inputSeq === 2);
     assert.equal(duplicate.inputResult.splitActionSeq, 1);
@@ -186,17 +202,18 @@ test('Real C# room process: canonical baselines/deltas, inputs, actions, watch, 
     watch.send({ input: { inputSeq: 1, steering: 0 } });
     assert.equal((await watch.wait(message => message.error?.code === 'spectator_input')).error.code, 'spectator_input');
     await delay(220); watch.send({ watch: { playerSlot: 1, requestId: 1 } });
-    const switched = await watch.wait(message => message.baseline?.observedSlot === 1);
-    assert.equal(switched.subscriptionGeneration, 2); assert.equal(switched.baseline.controlledSlot, -1);
+    assert.equal((await watch.wait(message=>message.error?.code==='watch_target_locked')).error.code,'watch_target_locked');
+    assert.equal(watch.observedSlot,0);
     const rejoined = new Client(); clients.push(rejoined);
     const oldGeneration = b.header.sessionGeneration;
     await rejoined.connect(`${wsBase}/rooms/REALTEST`, claims('player-b', 1), ticketKey);
     assert.equal(rejoined.header.sessionGeneration, oldGeneration + 1);
     await delay(100); assert.notEqual(b.socket.readyState, WebSocket.OPEN);
+    const priorRejoinedBaseline=rejoined.header.baselineId;
     rejoined.messages = []; rejoined.autoAck = false;
     await rejoined.wait(message => message.delta);
     const recovered = await rejoined.wait(message => message.baseline, 2500);
-    assert.ok(recovered.baselineId > switched.baselineId); rejoined.autoAck = true;
+    assert.ok(recovered.baselineId > priorRejoinedBaseline); rejoined.autoAck = true;
     rejoined.send({ committed: { stateId: rejoined.stateId, stateSha256: recovered.baseline.stateSha256 } });
     // Established session inputs remain authoritative while its view is replaced.
     a.send({ input: { inputSeq: 1, steering: 1, directionX: 32767 } });
@@ -262,27 +279,100 @@ test('Real C# room process: canonical baselines/deltas, inputs, actions, watch, 
     assert.equal(windowed.errors.length, 0);
     console.log('ROOM_STATE_WINDOW_CHECKS PASS capped_states=8 cumulative_ack late_ack bad_hash_rebaseline chain_recovery');
 
-    business = await createApp({ database: await openDatabase(undefined, 'memory://'), roomHost: new HttpRoomHost(base, internalKey),
+    const businessDatabase = await openDatabase(undefined, 'memory://');
+    const httpRoomHost = new HttpRoomHost(base, internalKey);
+    business = await createApp({ database: businessDatabase, roomHost: httpRoomHost,
       ticketKey, publicRoomUrl: wsBase, maintenance: false, logger: false });
     const credentials = { username: 'real_http_user', nickname: '指南针', password: 'correct-password' };
     assert.equal((await business.app.inject({ method: 'POST', url: '/v1/auth/register', payload: credentials })).statusCode, 200);
     const logged = (await business.app.inject({ method: 'POST', url: '/v1/auth/login', payload: credentials })).json();
     const headers = { authorization: `Bearer ${logged.accessToken}` };
     const room = (await business.app.inject({ method: 'POST', url: '/v1/rooms', headers, payload: { mode: 'teams', name: '实际开局' } })).json();
+    const guestCredentials = { username: 'restore_guest', nickname: '退房玩家', password: 'correct-password' };
+    assert.equal((await business.app.inject({ method: 'POST', url: '/v1/auth/register', payload: guestCredentials })).statusCode, 200);
+    const guest = (await business.app.inject({ method: 'POST', url: '/v1/auth/login', payload: guestCredentials })).json();
+    const guestHeaders = { authorization: `Bearer ${guest.accessToken}` };
+    assert.equal((await business.app.inject({ method: 'POST', url: `/v1/rooms/${room.id}/join`, headers: guestHeaders, payload: { team: 1 } })).statusCode, 200);
+    await business.app.inject({ method: 'POST', url: `/v1/rooms/${room.id}/ready`, headers: guestHeaders, payload: { ready: true } });
     await business.app.inject({ method: 'POST', url: `/v1/rooms/${room.id}/ready`, headers, payload: { ready: true } });
     assert.equal((await business.app.inject({ method: 'POST', url: `/v1/rooms/${room.id}/start`, headers })).json().state, 'running');
     const issued = (await business.app.inject({ method: 'POST', url: `/v1/rooms/${room.id}/ticket`, headers, payload: { role: 'player' } })).json();
     const real = new Client(); clients.push(real);
     await real.connectSigned(issued.endpoint, issued.ticket, issued.roomId, issued.roomGeneration);
-    assert.equal(real.players.get(0).nickname, '指南针'); assert.equal(real.players.size, 50);
+    assert.equal(real.players.get(0).nickname, '指南针'); assert.equal(real.players.size, 40);
     const csharpTicket = (await business.app.inject({ method: 'POST', url: `/v1/rooms/${room.id}/ticket`, headers, payload: { role: 'player' } })).json();
     const csharp = spawn(dotnet, [resolve(globalThis.process.env.BALL_CLIENT_SMOKE_DLL ?? '../client-smoke/bin/Release/net10.0/Ball.ClientSmoke.dll'), csharpTicket.endpoint,
       csharpTicket.ticket, csharpTicket.roomId, String(csharpTicket.roomGeneration)], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let smokeOutput = ''; csharp.stdout!.on('data', bytes => { smokeOutput += bytes; }); csharp.stderr!.on('data', bytes => { smokeOutput += bytes; });
     const [smokeExit] = await once(csharp, 'exit');
     assert.equal(smokeExit, 0, smokeOutput); assert.match(smokeOutput, /CSHARP_ROOM_CLIENT PASS/);
+    assert.equal((await business.app.inject({ method: 'POST', url: `/v1/rooms/${room.id}/leave`, headers: guestHeaders })).statusCode, 204);
+    const restored = new Lobby(httpRoomHost, ticketKey, wsBase, Date.now, '', businessDatabase);
+    await restored.restore();
+    assert.equal(restored.get(room.id).state, 'running');
+    assert.equal(restored.get(room.id).members.length, 1);
+    const restoredProvision = (await businessDatabase.query<{ request_id: string }>('SELECT request_id FROM lobby_rooms WHERE id=$1', [room.id])).rows[0];
+    assert.equal(await httpRoomHost.exists(room.id, issued.roomGeneration, restoredProvision.request_id), true);
+    assert.equal(await httpRoomHost.exists(room.id, issued.roomGeneration + 1, restoredProvision.request_id), false);
+    assert.equal(await httpRoomHost.exists(room.id, issued.roomGeneration, 'other-request'), false);
+    const restoredTicket = restored.ticket(logged.account, room.id, 'player');
+    const restoredClient = new Client(); clients.push(restoredClient);
+    await restoredClient.connectSigned(restoredTicket.endpoint, restoredTicket.ticket, restoredTicket.roomId, restoredTicket.roomGeneration);
+    assert.equal(restoredClient.players.get(0).nickname, '指南针');
+    // Old databases lack the frozen roster but may still have the authoritative
+    // room alive. They must preserve that room without sending a partial spec.
+    await businessDatabase.query('UPDATE lobby_rooms SET provision_spec=NULL WHERE id=$1', [room.id]);
+    const legacyRestored = new Lobby(httpRoomHost, ticketKey, wsBase, Date.now, '', businessDatabase);
+    await legacyRestored.restore();
+    assert.equal(legacyRestored.get(room.id).state, 'running');
+    console.log('ROOM_BUSINESS_RESTORE_CHECKS PASS immutable_roster legacy_live exact_provision_identity');
     const leaving = await business.app.inject({ method: 'POST', url: `/v1/rooms/${room.id}/leave`, headers });
     assert.equal(leaving.statusCode, 204);
+
+    // Exercise automatic rank assignment through the real C# provisioner,
+    // canonical scene and shared game client. These accounts/database and the
+    // room process are isolated fixtures, never production users.
+    const aiHeaders=[headers,guestHeaders],attempts:any[]=[];
+    for(const account of [logged.account,guest.account]) {
+      await new RankService(businessDatabase).get(account.id);
+      await businessDatabase.query('UPDATE player_rank_seasons SET points=61,peak_points=61 WHERE account_id=$1',[account.id]);
+    }
+    for(const auth of aiHeaders) {
+      const party=(await business.app.inject({method:'POST',url:'/v1/party',headers:auth})).json();
+      assert.equal(party.aiDifficulty,3);
+      const changed=await business.app.inject({method:'POST',url:'/v1/party/ai-difficulty',headers:auth,
+        payload:{aiDifficulty:3,expectedVersion:party.version}});
+      assert.equal(changed.statusCode,409);assert.equal(changed.json().code,'ai_difficulty_automatic');
+      const queued=await business.app.inject({method:'POST',url:'/v1/party/match',headers:auth});
+      assert.equal(queued.statusCode,200);assert.equal(queued.json().aiDifficulty,3);attempts.push(queued.json());
+    }
+    let assigned:any;const assignmentDeadline=Date.now()+15000;
+    while(Date.now()<assignmentDeadline) {
+      for(const auth of aiHeaders)await business.app.inject({method:'POST',url:'/v1/presence/heartbeat',headers:auth});
+      await business.lobby.maintain();
+      assigned=(await business.app.inject({method:'GET',url:`/v1/matches/${attempts[0].id}`,headers})).json();
+      if(assigned.state==='assigned')break;
+      assert.equal(assigned.state,'queued');await delay(150);
+    }
+    assert.equal(assigned.state,'assigned');assert.equal(assigned.aiDifficulty,3);
+    const aiRoomId=assigned.roomId;
+    const authority=(await (await fetch(`${base}/internal/rooms`,{headers:{'x-ball-internal-key':internalKey}})).json() as any[])
+      .find(value=>value.roomId===aiRoomId);
+    assert.equal(authority.spec.aiDifficulty,3);assert.equal(authority.spec.players,40);
+    const aiTicket=(await business.app.inject({method:'POST',url:`/v1/rooms/${aiRoomId}/ticket`,headers,payload:{role:'player'}})).json();
+    const aiClient=new Client();clients.push(aiClient);
+    await aiClient.connectSigned(aiTicket.endpoint,aiTicket.ticket,aiTicket.roomId,aiTicket.roomGeneration);
+    await aiClient.wait(message=>message.delta);assert.equal(aiClient.players.size,40);assert.equal(aiClient.errors.length,0);
+    aiClient.send({input:{inputSeq:1,steering:1,directionX:32767}});
+    assert.equal((await aiClient.wait(message=>message.inputResult?.inputSeq===1)).inputResult.result,'processed');
+    const aiCsharpTicket=(await business.app.inject({method:'POST',url:`/v1/rooms/${aiRoomId}/ticket`,headers:guestHeaders,payload:{role:'player'}})).json();
+    const aiCsharp=spawn(dotnet,[resolve(globalThis.process.env.BALL_CLIENT_SMOKE_DLL??'../client-smoke/bin/Release/net10.0/Ball.ClientSmoke.dll'),
+      aiCsharpTicket.endpoint,aiCsharpTicket.ticket,aiCsharpTicket.roomId,String(aiCsharpTicket.roomGeneration)],
+      {windowsHide:true,stdio:['ignore','pipe','pipe']});
+    let aiSmokeOutput='';aiCsharp.stdout!.on('data',bytes=>{aiSmokeOutput+=bytes;});aiCsharp.stderr!.on('data',bytes=>{aiSmokeOutput+=bytes;});
+    const [aiSmokeExit]=await once(aiCsharp,'exit');assert.equal(aiSmokeExit,0,aiSmokeOutput);
+    assert.match(aiSmokeOutput,/CSHARP_ROOM_CLIENT PASS/);
+    console.log('TEAM_AI_REAL_SERVICE_CHECKS PASS rank_king_auto_high manual_override_rejected real10s_match room_spec3 canonical40 shared_client_input');
   } finally {
     clients.forEach(client => client.close());
     if (business) await business.app.close();

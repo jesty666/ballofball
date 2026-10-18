@@ -1,0 +1,223 @@
+{
+  "source": "analysis_libscene_user.so SHA9296df84e00317fcdd953aa1c08c3e4eca8779ce66f2f5d123c62d3cb4a5160e",
+  "initialWindow": 1000,
+  "cases": [
+    {
+      "nowMs": 1000,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1060
+      ],
+      "tapWindow": 1000,
+      "tapCount": 1,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1060,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [],
+      "deadlines": [
+        0,
+        0,
+        1060
+      ],
+      "tapWindow": 1000,
+      "tapCount": 1,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1061,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1121
+      ],
+      "tapWindow": 1000,
+      "tapCount": 2,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1122,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1182
+      ],
+      "tapWindow": 1000,
+      "tapCount": 3,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1183,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1243
+      ],
+      "tapWindow": 1000,
+      "tapCount": 4,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1244,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1304
+      ],
+      "tapWindow": 1000,
+      "tapCount": 5,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1305,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1365
+      ],
+      "tapWindow": 1000,
+      "tapCount": 6,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1366,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1426
+      ],
+      "tapWindow": 1000,
+      "tapCount": 7,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1427,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1487
+      ],
+      "tapWindow": 1000,
+      "tapCount": 8,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1488,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1548
+      ],
+      "tapWindow": 1000,
+      "tapCount": 9,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1549,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [
+        1
+      ],
+      "deadlines": [
+        0,
+        0,
+        1609
+      ],
+      "tapWindow": 1000,
+      "tapCount": 10,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 1610,
+      "type": 0,
+      "flag": 0,
+      "emittedKinds": [],
+      "deadlines": [
+        0,
+        0,
+        1670
+      ],
+      "tapWindow": 1000,
+      "tapCount": 10,
+      "storedType": 0,
+      "storedFlag": 0
+    },
+    {
+      "nowMs": 2000,
+      "type": 0,
+      "flag": 1,
+      "emittedKinds": [
+        3
+      ],
+      "deadlines": [
+        0,
+        0,
+        2060
+      ],
+      "tapWindow": 2000,
+      "tapCount": 1,
+      "storedType": 0,
+      "storedFlag": 1
+    }
+  ]
+}

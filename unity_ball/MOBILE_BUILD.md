@@ -1,5 +1,10 @@
 # 手机优先构建说明
 
+当前正式包为“球”1.0.1（版本号 3），使用正式签名、ARM64 / IL2CPP，约 51.2 MiB；
+默认连接域名服务器，关闭 Unity 启动标识和开发标记，保留独立调试入口。签名备份、
+启动素材与本轮实际验证范围见[正式包说明](../docs/2026-10-16_production-launch.md)。
+以下旧容量、时间和 Windows 工具链描述仅按其原版本理解。
+
 这个工程的目标平台是 Android/iOS 横屏手机。单机规则运行在固定 25 Hz，渲染目标 60 FPS；模拟和渲染分开，所以手机掉帧时不会改变游戏规则。
 
 ## 操作
@@ -17,6 +22,12 @@
 - 编辑器 `Ball/Verify Domain` 会运行 40 人、2850 食物、15 分钟的三种模式回放，并检查确定性、边界、暂停和结算。
 
 ## 当前本机验证边界
+
+当前开发机已迁至 Apple Silicon Mac，编辑器版本为 Unity 6.3 LTS `6000.3.26f1`。SDK 复用 `~/Library/Android/sdk`，NDK r27c 和 JDK 17 跟随 Unity 编辑器；构建入口统一调用 `BuildEnvironment.ConfigureAndroid`。根目录 `Build Android.command` 使用独立副本构建，输出 `Builds/Android/CellGardenNetwork.apk`。下列 Windows 路径和旧工具链记录保留作历史验证依据。
+
+在 Mac 上实际构建成功，最新 APK 约 77.5 MiB，签名验证通过；ABI 为 ARM64，最低 Android 7.1（API 25）、目标 API 35。Mac 客户端的单机和完整联机流程测试均通过；后续联机与全局 IPv6 双手机测试见 `docs/2026-10-14_network-mac-review.md`。日常操作见根目录 `MAC_SETUP.md`。
+
+### 旧 Windows 配置记录
 
 已安装与编辑器 `2022.3.62f3c1` 匹配的官方 Android Build Support。独立工具链在 `E:/ballofball/tools/android`：JDK 11.0.14.1、NDK r23b、SDK API 35、Build Tools 34.0.0。构建入口 `Ball.Editor.ProjectTools.BuildAndroid` 设置这些路径并输出 `Builds/Android/CellGarden.apk`，使用 IL2CPP 和 ARM64。
 

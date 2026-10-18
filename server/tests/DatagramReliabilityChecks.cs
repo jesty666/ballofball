@@ -125,8 +125,7 @@ internal static class DatagramReliabilityChecks
 
     private static void RetryPolicyChecks()
     {
-        string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
-        using var native = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "server/tests/Fixtures/official-retry-policy.json")));
+        using var native = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures/official-retry-policy.json")));
         Check(native.RootElement.GetProperty("status").GetString() == "PASS", "Native retry policy fixture failed");
         Check(native.RootElement.GetProperty("source_sha256").GetString() == "9296df84e00317fcdd953aa1c08c3e4eca8779ce66f2f5d123c62d3cb4a5160e",
             "Native retry policy fixture source identity changed");
@@ -332,18 +331,24 @@ internal static class DatagramReliabilityChecks
         await using var proxy = new LossProxy(host.Port);
         using var connection = new RoomConnection();
         var errors = new List<string>(); var results = new List<InputResult>();
+        var controlResults = new List<ControlResult>();
         var splitInputs = new Dictionary<uint, uint>();
         uint lastSubmittedSplit = 0;
+        uint stopControlSequence = 0;
         connection.InputSubmitted += input => {
             if (input.SplitActionSeq > lastSubmittedSplit)
             { splitInputs.Add(input.InputSeq, input.SplitActionSeq); lastSubmittedSplit = input.SplitActionSeq; }
         };
         connection.ProtocolError += errors.Add; connection.InputProcessed += result => results.Add(result.Clone());
+        connection.ControlSubmitted += control => { if (stopControlSequence == 0 && control.Steering == SteeringIntent.Stop &&
+            !control.FeedHeld) stopControlSequence = control.ControlSeq; };
+        connection.ControlProcessed += result => controlResults.Add(result.Clone());
         await connection.ConnectAsync($"udp://127.0.0.1:{proxy.Port}", Ticket(room.Spec.RoomId, "loss-player"), room.Spec.RoomId, 1, CancellationToken.None);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (!connection.Scene.Ready && clock.Elapsed.TotalSeconds < 4)
         { connection.Pump(); await Task.Delay(10); }
         Check(connection.Scene.Ready && connection.Failure == null, "Lossy UDP baseline not ready: " + connection.Failure);
+        Check(connection.IndependentControlsEnabled, "Lossy UDP did not negotiate independent controls");
         // Complete baseline commit before submitting actions.
         for (int i = 0; i < 40; i++) { connection.Pump(); await Task.Delay(10); }
         for (int i = 0; i < 30; i++)
@@ -354,19 +359,25 @@ internal static class DatagramReliabilityChecks
         }
         connection.Submit(new PlayerCommand());
         clock.Restart();
-        while ((connection.InFlightInputCount != 0 || connection.PendingSplitActionCount != 0 || results.Count < 2) && clock.Elapsed.TotalSeconds < 5)
+        while ((connection.InFlightInputCount != 0 || connection.PendingSplitActionCount != 0 || results.Count < 2 ||
+                stopControlSequence == 0 || !controlResults.Any(result => result.ControlSeq == stopControlSequence && result.Result == "processed")) && clock.Elapsed.TotalSeconds < 5)
         { connection.Pump(); await Task.Delay(10); }
         Check(connection.Failure == null && errors.Count == 0, "Lossy UDP protocol failure: " + connection.Failure + "/" + string.Join(',', errors));
         Check(connection.LastAcknowledgedInputSequence == connection.LastSubmittedInputSequence && results.Count == connection.LastSubmittedInputSequence,
             "Lossy UDP left unconfirmed inputs");
-        Check(results.All(result => result.Result is "processed" or "superseded") && splitInputs.Count == 2 &&
+        Check(results.Count == 2 && results.All(result => result.Result == "processed") && splitInputs.Count == 2 &&
             splitInputs.All(split => results.Any(result => result.InputSeq == split.Key && result.SplitActionSeq == split.Value && result.Result == "processed")),
             "Split actions not processed");
-        Check(results.Last().Result == "processed", "Final Stop/feed release was superseded");
+        Check(stopControlSequence > 0 && controlResults.Any(result => result.ControlSeq == stopControlSequence && result.Result == "processed" && result.AppliedTick > 0) &&
+            connection.LastAcknowledgedControlSequence >= stopControlSequence,
+            "Final Stop/feed release did not receive its own authority execution confirmation");
+        Check(controlResults.All(result => result.Result == "processed"), "Lossy UDP rejected a continuous control");
+        Check(connection.LastSubmittedInputSequence == 2 && connection.LastAcknowledgedInputSequence == 2,
+            "Continuous controls entered the reliable split sequence");
         Check(results.Select(result => result.InputSeq).Distinct().Count() == results.Count, "Input action acknowledged twice");
         Check(proxy.Drops > 0 && proxy.Duplicates > 0 && proxy.Reordered > 0 && connection.UdpRetransmissions > 0,
             "Loss proxy did not exercise recovery");
-        Console.WriteLine($"UDP_LOSS_SOCKET_CHECKS PASS processed={results.Count(result => result.Result == "processed")} superseded={results.Count(result => result.Result == "superseded")} split_actions=2 drops={proxy.Drops} duplicates={proxy.Duplicates} reordered={proxy.Reordered} client_retries={connection.UdpRetransmissions}");
+        Console.WriteLine($"UDP_LOSS_SOCKET_CHECKS PASS processed_splits={results.Count} processed_controls={controlResults.Count} stop_control_seq={stopControlSequence} split_actions=2 drops={proxy.Drops} duplicates={proxy.Duplicates} reordered={proxy.Reordered} client_retries={connection.UdpRetransmissions}");
         uint oldSession = connection.Scene.SessionGeneration;
         connection.Dispose();
         using var replacement = new RoomConnection();
@@ -378,7 +389,8 @@ internal static class DatagramReliabilityChecks
         await proxy.ReplayPreviousServerPacket();
         for (int i = 0; i < 30; i++) { replacement.Pump(); await Task.Delay(10); }
         Check(replacement.Failure == null && replacement.LastAcknowledgedInputSequence == 0 &&
-            replacement.LastSubmittedInputSequence == 0, "Old UDP connection replay contaminated replacement");
+            replacement.LastSubmittedInputSequence == 0 && replacement.LastSubmittedControlSequence == 0 &&
+            replacement.LastAcknowledgedControlSequence == 0, "Old UDP connection replay contaminated replacement");
         Console.WriteLine("UDP_RECONNECT_CHECKS PASS new_ticket session_increment stale_datagram_ignored no_action_replay");
 
         var chunkRoom = registry.Provision(new RoomSpec("UDP-CHUNKS", "UDP-CHUNKS", 1, "free", 1, 2850, 16000, [new("chunk-player", 0, "指南针")]));
@@ -407,11 +419,18 @@ internal static class DatagramReliabilityChecks
                 0, 0, 0, hello.ToByteArray());
             await malformed.SendAsync(packet, new IPEndPoint(IPAddress.Loopback, host.Port));
         }
+        var replacementControls = new HashSet<uint>();
+        uint survivorControlSequence = 0;
+        replacement.ControlSubmitted += control => { if (survivorControlSequence == 0 && control.Steering == SteeringIntent.SetDirection &&
+            control.DirectionX == 32767 && control.DirectionY == 0 && !control.FeedHeld) survivorControlSequence = control.ControlSeq; };
+        replacement.ControlProcessed += result => { if (result.Result == "processed") replacementControls.Add(result.ControlSeq); };
         replacement.Submit(new PlayerCommand { Direction = new V2(1, 0) });
         clock.Restart();
         while (clock.Elapsed.TotalSeconds < 2)
         { replacement.Pump(); await Task.Delay(10); }
-        Check(replacement.Failure == null && replacement.Scene.ServerTick > liveTick && replacement.LastAcknowledgedInputSequence > 0,
+        Check(replacement.Failure == null && replacement.Scene.ServerTick > liveTick && survivorControlSequence > 0 &&
+            replacementControls.Contains(survivorControlSequence) && replacement.LastAcknowledgedControlSequence >= survivorControlSequence &&
+            replacement.LastSubmittedInputSequence == 0 && replacement.LastAcknowledgedInputSequence == 0,
             "Abrupt UDP endpoint closure stopped reception for another player");
         Console.WriteLine($"UDP_ENDPOINT_ISOLATION_CHECKS PASS survivor_input_processed malformed_handshake_ignored recovered_socket_errors={host.RecoverableSocketErrors}");
     }

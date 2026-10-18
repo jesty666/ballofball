@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Ball.Network.V1;
@@ -15,6 +16,7 @@ builder.Services.AddSingleton(new Admission(ticketKey));
 var checkpointDirectory = builder.Configuration["BALL_CHECKPOINT_DIR"] ??
     Path.Combine(AppContext.BaseDirectory, "checkpoints");
 builder.Services.AddSingleton(new RoomCheckpointStore(checkpointDirectory));
+builder.Services.AddSingleton(new RoomCreationPermitStore(Path.Combine(checkpointDirectory, "creation-operations")));
 builder.Services.AddSingleton<RoomRegistry>();
 var app = builder.Build();
 var roomRegistry = app.Services.GetRequiredService<RoomRegistry>();
@@ -22,7 +24,15 @@ var admission = app.Services.GetRequiredService<Admission>();
 var udpPort = int.TryParse(builder.Configuration["BALL_UDP_PORT"], out var configuredUdpPort) ? configuredUdpPort : 7082;
 var udpTrace = builder.Configuration["BALL_UDP_TRACE"] == "1" ? new UdpTraceBuffer() : null;
 var retryPumpMillis = int.Parse(builder.Configuration["BALL_UDP_RETRY_PUMP_MS"] ?? UdpRoomHost.DefaultRetryPumpMillis.ToString());
-await using var udpHost = new UdpRoomHost(udpPort, roomRegistry, admission, app.Logger, udpTrace, retryPumpMillis);
+var runtimeTransports = new RuntimeTransportRegistry();
+var bindHost = builder.Configuration["BALL_BIND_HOST"] ?? "127.0.0.1";
+// Bind public IPv6 UDP to the advertised local address. A wildcard UDP
+// socket can otherwise reply from a temporary address that connected clients reject.
+var udpBindHost = builder.Configuration["BALL_UDP_BIND_HOST"] ?? bindHost;
+if (!IPAddress.TryParse(udpBindHost, out var bindAddress))
+    throw new InvalidOperationException("BALL_UDP_BIND_HOST (or BALL_BIND_HOST fallback) must be an IPv4 or IPv6 address");
+await using var udpHost = new UdpRoomHost(udpPort, roomRegistry, admission, app.Logger, udpTrace, retryPumpMillis,
+    bindAddress, runtimeTransports);
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(10) });
 app.Use(async (context, next) =>
 {
@@ -34,24 +44,72 @@ app.Use(async (context, next) =>
     }
     await next();
 });
-app.MapGet("/health", () => new { status = "ok", protocolVersion = 1, udpPort = udpHost.Port, simulationVersion = SceneReplication.SimulationVersion });
+app.MapRoomVoice();
+app.MapGet("/health", () => new { status = "ok", protocolVersion = 1, udpPort = udpHost.Port,
+    udpBindHost = udpHost.BindHost, udpDualMode = udpHost.DualMode, simulationVersion = SceneReplication.SimulationVersion });
 app.MapGet("/internal/rooms", (RoomRegistry registry) => registry.Status());
-app.MapGet("/internal/udp-metrics", () => udpHost.RetryMetrics);
-if (udpTrace != null) app.MapGet("/internal/udp-trace", () => udpTrace.Snapshot());
-app.MapPost("/internal/rooms", (RoomSpec specification, RoomRegistry registry) =>
+app.MapGet("/internal/spectating", (RoomRegistry registry) => registry.Spectating());
+app.MapGet("/internal/rooms/{id}/{generation:int}/participants", async Task<IResult>
+    (string id, uint generation, RoomRegistry registry, HttpContext context) =>
 {
-    try { return Results.Ok(registry.Provision(specification).Status); }
-    catch (ArgumentException error) { return Results.BadRequest(new { code = "invalid_room", message = error.Message }); }
-    catch (InvalidOperationException error) { return Results.Conflict(new { code = "room_conflict", message = error.Message }); }
+    var actor = registry.Find(id);
+    if (actor is null || actor.Spec.RoomGeneration != generation) return Results.NotFound();
+    return Results.Ok(await actor.ParticipantsAsync(context.RequestAborted));
 });
+app.MapPost("/internal/rooms/{id}/{generation:int}/participants", async Task<IResult>
+    (string id, uint generation, RoomLateJoinRequest request, RoomRegistry registry, HttpContext context) =>
+{
+    var actor = registry.Find(id);
+    if (actor is null || actor.Spec.RoomGeneration != generation) return Results.NotFound(new { code = "room_not_running" });
+    try { return Results.Ok(await actor.AdmitLatePlayerAsync(request.AccountId, request.Nickname, request.TargetAccountId, context.RequestAborted)); }
+    catch (ArgumentException) { return Results.BadRequest(new { code = "invalid_participant" }); }
+    catch (InvalidOperationException error) { return Results.Conflict(new { code = error.Message }); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Threading.Channels.ChannelClosedException)
+    { return Results.Json(new { code = "participant_persistence_unavailable" }, statusCode: 503); }
+});
+app.MapGet("/internal/room-history/{id}/{generation:int}", (string id, uint generation, string requestId, RoomCheckpointStore store) =>
+{
+    var snapshot = store.PlayerHistory.Read(id, generation, requestId);
+    return snapshot is null ? Results.NotFound() : Results.Ok(snapshot);
+});
+app.MapGet("/internal/room-history", (int? offset, int? limit, RoomCheckpointStore store) =>
+    Operation(() => store.PlayerHistory.List(offset ?? 0, limit ?? 50)));
+app.MapGet("/internal/udp-metrics", () => udpHost.RetryMetrics);
+app.MapGet("/internal/runtime-metrics", () => new { schemaVersion = 1, sampledAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+    process = RuntimeTransportRegistry.ProcessSnapshot(), rooms = roomRegistry.RuntimeMetrics(), transport = runtimeTransports.Snapshot(),
+    checkpoint = app.Services.GetRequiredService<RoomCheckpointStore>().RuntimeMetrics });
+if (udpTrace != null) app.MapGet("/internal/udp-trace", () => udpTrace.Snapshot());
+IResult Operation(Func<object> work)
+{
+    try { return Results.Ok(work()); }
+    catch (ArgumentException error) { return Results.BadRequest(new { code = "invalid_room", message = error.Message }); }
+    catch (RoomOperationFencedException) { return Results.Conflict(new { code = "operation_fenced" }); }
+    catch (RoomCreationCapacityException) { return Results.Json(new { code = "creation_capacity" }, statusCode: 503); }
+    catch (RoomClosingException) { return Results.Json(new { code = "room_closing" }, statusCode: 503); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    { return Results.Json(new { code = "room_persistence_unavailable" }, statusCode: 503); }
+    catch (InvalidOperationException error) { return Results.Conflict(new { code = "room_conflict", message = error.Message }); }
+}
+app.MapPost("/internal/rooms/prepare", (RoomSpec specification, RoomRegistry registry) =>
+    Operation(() => new { permit = registry.Prepare(specification) }));
+app.MapPost("/internal/rooms/reconcile-or-fence", (RoomReconcileRequest expected, RoomRegistry registry) =>
+    Operation(() => registry.ReconcileOrFence(expected)));
+app.MapPost("/internal/rooms", (RoomCreationRequest request, RoomRegistry registry) =>
+    Operation(() => registry.Provision(request).Status));
 app.MapDelete("/internal/rooms/{id}/{generation:int}", async (string id, uint generation, RoomRegistry registry) =>
-    await registry.RemoveAsync(id, generation) ? Results.NoContent() : Results.NotFound());
+{
+    try { return await registry.RemoveAsync(id, generation) ? Results.NoContent() : Results.NotFound(); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    { return Results.Json(new { code = "room_persistence_unavailable" }, statusCode: 503); }
+});
 app.MapPost("/internal/rooms/{id}/retire", async (string id, Dictionary<string, string> body,
     HttpContext context, RoomRegistry registry) =>
 {
     var room = registry.Find(id);
     if (room is null || !body.TryGetValue("accountId", out var accountId)) return Results.NotFound();
-    return await room.RetireAsync(accountId, context.RequestAborted) ? Results.NoContent() : Results.NotFound();
+    try { return await room.RetireAsync(accountId, context.RequestAborted) ? Results.NoContent() : Results.NotFound(); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    { return Results.Json(new { code = "room_persistence_unavailable" }, statusCode: 503); }
 });
 app.MapGet("/rooms/{id}", async (string id, HttpContext context, RoomRegistry registry, Admission admission) =>
 {
@@ -59,7 +117,7 @@ app.MapGet("/rooms/{id}", async (string id, HttpContext context, RoomRegistry re
     if (room is null) { context.Response.StatusCode = 404; return; }
     if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = 400; return; }
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
-    var peer = new Peer(socket);
+    var peer = new Peer(socket, runtimeTransports);
     var sendTask = peer.RunSendAsync();
     try
     {
@@ -72,7 +130,26 @@ app.MapGet("/rooms/{id}", async (string id, HttpContext context, RoomRegistry re
             hello.PayloadCase != Envelope.PayloadOneofCase.Hello) throw new InvalidDataException("RoomHello required");
         var claims = admission.Verify(hello.Hello.Ticket);
         peer.SupportsCompactDeltas = hello.Hello.CompactDeltas;
-        if (!await room.AttachAsync(peer, claims, helloTimeout.Token)) throw new InvalidDataException("Admission rejected");
+        peer.SupportsMatchFeedback = hello.Hello.MatchFeedback;
+        peer.SupportsTeamLocations = hello.Hello.TeamLocations;
+        peer.SupportsSocialNotices = hello.Hello.MatchFeedback && hello.Hello.SocialNotices;
+        peer.SupportsRoomVoice = hello.Hello.RoomVoice;
+        peer.SupportsVoiceFloor = hello.Hello.RoomVoice && hello.Hello.VoiceFloorControl;
+        peer.SupportsSpectatorCounts = hello.Hello.MatchFeedback && hello.Hello.SpectatorCounts;
+        peer.SupportsIndependentControls = hello.Hello.IndependentControls;
+        peer.SupportsFeedClicks=hello.Hello.FeedClicks&&hello.Hello.IndependentControls;
+        peer.SupportsHeldFeed80=hello.Hello.HeldFeed80&&hello.Hello.IndependentControls;
+        peer.SupportsOwnedPrediction = hello.Hello.OwnedPrediction;
+        peer.SupportsEnemyBodyIngestions = hello.Hello.EnemyBodyIngestions &&
+            hello.Hello.OwnedPrediction && hello.Hello.IndependentControls;
+        peer.SupportsActionBirths = hello.Hello.ActionBirths;
+        peer.SupportsPackedOwnedPhysics = hello.Hello.PackedOwnedPhysics &&
+            hello.Hello.OwnedPrediction && hello.Hello.IndependentControls;
+        try
+        {
+            if (!await room.AttachAsync(peer, claims, helloTimeout.Token)) throw new InvalidDataException("Admission rejected");
+        }
+        catch (IOException) { peer.Stop("admission_persistence_unavailable"); return; }
         while (!peer.Lifetime.IsCancellationRequested)
         {
             var bytes = await peer.ReceiveAsync(context.RequestAborted);

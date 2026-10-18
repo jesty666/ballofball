@@ -25,12 +25,13 @@ namespace Ball.Editor
             PlayerSettings.allowedAutorotateToPortraitUpsideDown=false;
             PlayerSettings.allowedAutorotateToLandscapeLeft=true;
             PlayerSettings.allowedAutorotateToLandscapeRight=true;
-            PlayerSettings.Android.minSdkVersion=AndroidSdkVersions.AndroidApiLevel24;
+            PlayerSettings.Android.minSdkVersion=AndroidSdkVersions.AndroidApiLevel25;
             PlayerSettings.Android.targetSdkVersion=AndroidSdkVersions.AndroidApiLevelAuto;
             PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android,ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures=AndroidArchitecture.ARM64;
             PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android,"org.cellgarden.offline");
             PlayerSettings.Android.targetSdkVersion=AndroidSdkVersions.AndroidApiLevel35;
+            LaunchBuildConfiguration.Apply();
             AssetDatabase.SaveAssets();
         }
         private static void Assert(bool value,string message) { if(!value) throw new Exception(message); }
@@ -62,17 +63,17 @@ namespace Ball.Editor
             paused.SetPaused(false); paused.Step(new PlayerCommand()); Assert(paused.Tick==1,"Resume failed");
             paused.Finish(true); Assert(paused.Result.Abandoned,"Abandon flag missing");
             VerifyFragmentStress(40);
-            VerifyFragmentStress(50);
+            VerifyFragmentStress(60);
             GameplayRegression.Verify();
             UnityEngine.Debug.Log("BALL_VERIFY PASSED");
         }
         private static void VerifyFragmentStress(int players)
         {
-            var simulation=new MatchSimulation(new MatchConfig(GameMode.Teams,players:players));
+            var simulation=new MatchSimulation(new MatchConfig(players<=TeamRules.TeamCount*TeamRules.MaxMembersPerTeam?GameMode.Teams:GameMode.Free,players:players));
             for(int owner=0;owner<players;owner++) for(int fragment=0;fragment<16;fragment++)
             {
                 int id=owner*16+fragment;
-                V2 position=players==40?new V2(10+(id%25)*9,10+(id/25)*9):new V2(8+(id%32)*7.5f,8+(id/32)*9);
+                V2 position=players==40?new V2(10+(id%25)*9,10+(id/25)*9):new V2(8+(id%32)*7.5f,8+(id/32)*7.8f);
                 simulation.Bodies[id]=new Body { Active=true,Owner=owner,Mass=64,Position=position,Previous=position,MergeAt=1000 };
             }
             double[] times=new double[1500]; Stopwatch watch=new Stopwatch(); int peakCount=0;
@@ -88,19 +89,20 @@ namespace Ball.Editor
             Assert(peakCount==players*16,"Stress scenario did not exercise full fragment population");
             UnityEngine.Debug.Log("BALL_STRESS bodies="+peakCount+" p50_ms="+times[750].ToString("F3")+" p95_ms="+times[1425].ToString("F3")+" p99_ms="+times[1485].ToString("F3")+" max_ms="+times[1499].ToString("F3"));
         }
+        [MenuItem("Ball/Build/This Computer")]
         public static void Build()
         {
-            Prepare(); Verify(); Directory.CreateDirectory("Builds/Windows");
-            var report=BuildPipeline.BuildPlayer(EditorBuildSettings.scenes,"Builds/Windows/CellGarden.exe",BuildTarget.StandaloneWindows64,BuildOptions.Development);
+            Prepare(); Verify(); BuildEnvironment.ConfigureDesktop();
+            string path=BuildEnvironment.DesktopPath(); Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var report=BuildPipeline.BuildPlayer(EditorBuildSettings.scenes,path,BuildEnvironment.DesktopTarget,BuildOptions.Development);
             if(report.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded) throw new Exception("Player build failed");
+            UnityEngine.Debug.Log("BALL_DESKTOP_BUILD PASSED target="+BuildEnvironment.DesktopTarget+" path="+path);
         }
+        [MenuItem("Ball/Build/Android APK")]
         public static void BuildAndroid()
         {
             Prepare(); Verify();
-            string tools=Path.GetFullPath(Path.Combine(Application.dataPath,"../../tools/android"));
-            UnityEditor.Android.AndroidExternalToolsSettings.sdkRootPath=Path.Combine(tools,"SDK");
-            UnityEditor.Android.AndroidExternalToolsSettings.ndkRootPath=Path.Combine(tools,"android-ndk-r23b");
-            UnityEditor.Android.AndroidExternalToolsSettings.jdkRootPath=Path.Combine(tools,"JDK");
+            BuildEnvironment.ConfigureAndroid();
             EditorUserBuildSettings.buildAppBundle=false;
             Directory.CreateDirectory("Builds/Android");
             var report=BuildPipeline.BuildPlayer(EditorBuildSettings.scenes,"Builds/Android/CellGarden.apk",BuildTarget.Android,BuildOptions.Development);

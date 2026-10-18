@@ -5,6 +5,7 @@ namespace Ball.Runtime
 {
     public static class PlayerIdentity
     {
+        public const int MaxNameLength=14;
         private static readonly string[] Names={"番茄","青蛙","塔坦","咯洛洛","希哩哩","咕噜","菲露露","指南针","足球","西瓜","南瓜","狗"};
         private static readonly string[] Cached=CreateNames();
         private static readonly int[] CachedSkins=CreateSkinIds();
@@ -14,10 +15,18 @@ namespace Ball.Runtime
         private static string[] networkNames;
         private static int[] networkSkins;
         private static int playerSkinId,selectedSkinId;
+        private static readonly bool[] MutualSlots=new bool[64];
+        public static bool IsMutual(int owner) { return owner>=0&&owner<MutualSlots.Length&&MutualSlots[owner]; }
+        public static void SetMutualSlots(int[] slots)
+        {
+            Array.Clear(MutualSlots,0,MutualSlots.Length);
+            if(slots!=null) foreach(int slot in slots) if(slot>=0&&slot<MutualSlots.Length) MutualSlots[slot]=true;
+        }
         static PlayerIdentity()
         {
-            playerName=PlayerPrefs.GetString(PlayerNameKey,"你").Trim();
-            if(string.IsNullOrEmpty(playerName)) playerName="你";
+            string savedName=PlayerPrefs.GetString(PlayerNameKey,"你");
+            playerName=NormalizePlayerName(savedName);
+            if(playerName!=savedName){PlayerPrefs.SetString(PlayerNameKey,playerName);PlayerPrefs.Save();}
             selectedSkinId=PlayerPrefs.GetInt(PlayerSkinKey,-1);
             OfficialSkinCatalog.Skin skin;
             if(!OfficialSkinCatalog.TryGet(selectedSkinId,out skin)) selectedSkinId=-1;
@@ -36,7 +45,9 @@ namespace Ball.Runtime
         }
         public static void SetNetworkNames(string[] names)
         {
-            if(names==null) { networkNames=null; networkSkins=null; return; }
+            // A room roster belongs to that match. It never changes the
+            // independently editable next-round nickname or its PlayerPrefs.
+            if(names==null) { networkNames=null; networkSkins=null; SetMutualSlots(null); SporeAppearance.ResetRoom(); return; }
             if(networkNames!=null&&networkNames.Length==names.Length)
             {
                 bool equal=true; for(int i=0;i<names.Length;i++) if(networkNames[i]!=names[i]) { equal=false; break; }
@@ -51,6 +62,7 @@ namespace Ball.Runtime
             for(int owner=1;owner<ids.Length;owner++) ids[owner]=OfficialSkinCatalog.TextureId(OfficialSkinCatalog.MatchName(Cached[owner]));
             return ids;
         }
+        // Home's 本轮昵称 is independent of the login/account display name.
         public static string PlayerName { get { return playerName; } }
         public static int SelectedSkinId { get { return selectedSkinId; } }
         public static int SkinId(int owner)
@@ -68,11 +80,19 @@ namespace Ball.Runtime
         { playerSkinId=selectedSkinId>=0?selectedSkinId:OfficialSkinCatalog.TextureId(OfficialSkinCatalog.MatchName(playerName)); }
         public static void SetPlayerName(string value)
         {
-            value=(value??string.Empty).Trim();
-            if(value.Length>12) value=value.Substring(0,12);
-            if(string.IsNullOrEmpty(value)) value="你";
-            playerName=value; UpdateSkin();
+            playerName=NormalizePlayerName(value); UpdateSkin();
             PlayerPrefs.SetString(PlayerNameKey,playerName); PlayerPrefs.Save();
+        }
+        public static string NormalizePlayerName(string value)
+        {
+            value=(value??string.Empty).Trim();
+            if(value.Length>MaxNameLength)
+            {
+                int end=MaxNameLength;
+                if(char.IsHighSurrogate(value[end-1])&&char.IsLowSurrogate(value[end]))end--;
+                value=value.Substring(0,end);
+            }
+            return string.IsNullOrEmpty(value)?"你":value;
         }
     }
 }

@@ -10,9 +10,13 @@ using Ball.Domain;
 using Ball.Network;
 using Ball.Network.V1;
 
+// Capacity coverage keeps fifty real clients in a free room. Team rooms use
+// the production eight-team/five-member policy and do not admit fifty players.
+const string roomMode = "free";
+const int roomPlayers = 50;
 int duration = args.Length > 0 ? int.Parse(args[0]) : 60;
-int count = args.Length > 1 ? int.Parse(args[1]) : 50;
-if (duration < 20 || duration > 900 || count < 2 || count > 50) throw new ArgumentOutOfRangeException(nameof(args));
+int count = args.Length > 1 ? int.Parse(args[1]) : roomPlayers;
+if (duration < 20 || duration > 900 || count < 2 || count > roomPlayers) throw new ArgumentOutOfRangeException(nameof(args));
 string reportPath = Path.GetFullPath(args.Length > 2 ? args[2] : "room-load.json");
 bool weakNetwork = args.Contains("weak",StringComparer.OrdinalIgnoreCase);
 bool mobileProfile = args.Contains("mobile",StringComparer.OrdinalIgnoreCase);
@@ -21,6 +25,9 @@ bool mobileWifiOff = args.Contains("mobile-wifi-off",StringComparer.OrdinalIgnor
 bool compactDeltas = !args.Contains("compact-off",StringComparer.OrdinalIgnoreCase);
 bool timedDatagrams = !args.Contains("timing-off",StringComparer.OrdinalIgnoreCase);
 bool gapReports = args.Contains("gap-reports",StringComparer.OrdinalIgnoreCase);
+// Explicit comparison mode; production clients request the independent lane.
+bool independentControls = !args.Contains("legacy-input",StringComparer.OrdinalIgnoreCase);
+if (mobileProfile && !independentControls) throw new ArgumentException("legacy-input is a desktop comparison; the mobile profile uses production independent controls");
 string? hostRetryArgument = args.FirstOrDefault(value => value.StartsWith("host-retry-pump-ms=", StringComparison.OrdinalIgnoreCase));
 int hostRetryPumpMillis = hostRetryArgument == null ? 10 :
     int.Parse(hostRetryArgument.Substring("host-retry-pump-ms=".Length));
@@ -44,6 +51,19 @@ if (mobileProfile && (count != 50 || duration < 50)) throw new ArgumentException
 if (weakNetwork && duration < 30) throw new ArgumentException("Weak-network verification requires at least 30 seconds");
 if (actionStress && duration < 25) throw new ArgumentException("Action stress requires at least 25 seconds");
 string project = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
+string dotnetName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+string localDotnet = Path.Combine(project, "tools/dotnet", dotnetName);
+string userDotnet = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", dotnetName);
+string dotnet = Environment.GetEnvironmentVariable("BALL_DOTNET") ?? Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ??
+    (File.Exists(localDotnet) ? localDotnet : File.Exists(userDotnet) ? userDotnet : dotnetName);
+string adbName = OperatingSystem.IsWindows() ? "adb.exe" : "adb";
+string defaultAndroidSdk = OperatingSystem.IsWindows()
+    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Android/Sdk")
+    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library/Android/sdk");
+string androidSdk = Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT") ?? Environment.GetEnvironmentVariable("ANDROID_HOME") ?? defaultAndroidSdk;
+string sdkAdb = Path.Combine(androidSdk, "platform-tools", adbName);
+string adb = Environment.GetEnvironmentVariable("BALL_ADB") ?? (File.Exists(sdkAdb) ? sdkAdb : adbName);
+string? adbSerial = Environment.GetEnvironmentVariable("BALL_ADB_SERIAL") ?? Environment.GetEnvironmentVariable("ANDROID_SERIAL");
 string internalKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 string ticketKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 using var portReservation = new TcpListener(IPAddress.Loopback, 0);
@@ -56,7 +76,7 @@ if (weakNetwork) proxy.Start();
 using var http = new HttpClient { BaseAddress = new Uri(endpoint), Timeout = TimeSpan.FromSeconds(5) };
 http.DefaultRequestHeaders.Add("X-Ball-Internal-Key", internalKey);
 string checkpointDirectory = Path.Combine(Path.GetTempPath(), "ball-room-load-" + Guid.NewGuid().ToString("N"));
-var start = new ProcessStartInfo(Path.Combine(project, "tools/dotnet/dotnet.exe")) {
+var start = new ProcessStartInfo(dotnet) {
     UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
 };
 string roomServerDll = Environment.GetEnvironmentVariable("BALL_ROOM_SERVER_DLL") ??
@@ -65,6 +85,7 @@ start.ArgumentList.Add(Path.GetFullPath(roomServerDll));
 start.ArgumentList.Add("--urls"); start.ArgumentList.Add(endpoint);
 start.Environment["BALL_INTERNAL_KEY"] = internalKey; start.Environment["BALL_TICKET_KEY"] = ticketKey;
 start.Environment["BALL_UDP_PORT"] = udpPort.ToString();
+start.Environment["BALL_BIND_HOST"] = mobileProfile && udpTransport ? "0.0.0.0" : "127.0.0.1";
 start.Environment["BALL_UDP_RETRY_PUMP_MS"] = hostRetryPumpMillis.ToString();
 start.Environment["BALL_CHECKPOINT_DIR"] = checkpointDirectory;
 if (mobileCapture) start.Environment["BALL_UDP_TRACE"] = "1";
@@ -83,6 +104,7 @@ var udpProxies = udpLoss ? clients.ToDictionary(p => p.Slot, _ => new DatagramLo
 var failures = new List<string>();
 var pumpTimes = new List<double>();
 long processed = 0, rejected = 0, superseded = 0, states = 0, peakBodies = 0, peakFeeds = 0;
+long processedControls = 0, rejectedControls = 0, supersededControls = 0;
 bool rebaselineRecovered = false, reconnected = false;
 bool shortStallRecovered = false;
 double shortStallRecoveryMillis = 0, longStallRecoveryMillis = 0;
@@ -103,12 +125,18 @@ Process? deviceCapture = null;
 Task<string>? captureOutput = null, captureErrors = null;
 string? capturePath = null;
 string deviceCapturePath = "/data/local/tmp/ball-room-" + udpPort + ".pcap";
-async Task<string> Adb(params string[] arguments) {
-    var invocation = new ProcessStartInfo("C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe") {
+ProcessStartInfo AdbInvocation(params string[] arguments) {
+    var invocation = new ProcessStartInfo(adb) {
         UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true
     };
-    invocation.ArgumentList.Add("-s"); invocation.ArgumentList.Add("a402ea77");
+    if (!string.IsNullOrWhiteSpace(adbSerial)) {
+        invocation.ArgumentList.Add("-s"); invocation.ArgumentList.Add(adbSerial);
+    }
     foreach (string argument in arguments) invocation.ArgumentList.Add(argument);
+    return invocation;
+}
+async Task<string> Adb(params string[] arguments) {
+    var invocation = AdbInvocation(arguments);
     using var process=Process.Start(invocation) ?? throw new IOException("ADB unavailable");
     var output=process.StandardOutput.ReadToEndAsync(); var error=process.StandardError.ReadToEndAsync();
     await process.WaitForExitAsync(); string result=await output; await error;
@@ -133,12 +161,15 @@ async Task Connect(Participant player) {
     player.PreviousSkippedStates += player.Connection.Scene.SkippedStates;
     player.PreviousBaselineCommits += player.Connection.BaselineCommits;
     player.PreviousCompactUpdates += player.Connection.CompactEntityUpdates;
-    player.Connection.Dispose(); player.Connection = new RoomConnection { CompactDeltas = compactDeltas, TimedDatagrams = timedDatagrams, GapReports = gapReports }; player.LastInput = 0; player.LastState = 0;
+    player.Connection.Dispose(); player.Connection = new RoomConnection { CompactDeltas = compactDeltas, TimedDatagrams = timedDatagrams,
+        GapReports = gapReports, IndependentControls = independentControls }; player.LastInput = 0; player.LastControl = 0; player.LastState = 0;
     int sessionNumber=++player.SessionNumber;
     uint lastSubmittedSplit=0;
     var submittedSplits=new Dictionary<uint,uint>();
+    var weakStopControls=new HashSet<uint>();
     player.Connection.InputProcessed += result => {
-        if (player.Slot == 0 && weakStopSentSequence != 0 && result.InputSeq == weakStopSentSequence && result.Result == "processed") weakStopRecovered = true;
+        if (!player.Connection.IndependentControlsEnabled && player.Slot == 0 && weakStopSentSequence != 0 &&
+            result.InputSeq == weakStopSentSequence && result.Result == "processed") weakStopRecovered = true;
         player.Results++;
         player.ResultLatencies.Add(player.Connection.LastInputResultLatencyMillis);
         if(result.Result=="processed")
@@ -159,7 +190,10 @@ async Task Connect(Participant player) {
         if (submittedSplits.Remove(result.InputSeq,out uint actionSequence))
         {
             ulong action=((ulong)sessionNumber<<32)|actionSequence;
-            if (result.Result == "processed") { player.AcknowledgedSplits.Add(action); player.SplitResultLatencies.Add(player.Connection.LastInputResultLatencyMillis); }
+            if (result.Result == "processed") {
+                if (!player.AcknowledgedSplits.Add(action)) failures.Add("duplicate_split_result slot="+player.Slot);
+                player.SplitResultLatencies.Add(player.Connection.LastInputResultLatencyMillis);
+            }
             else if (result.Result == "resync_rejected") player.ResyncRejectedSplits.Add(action);
             else player.FailedSplits.Add(action);
         }
@@ -171,10 +205,45 @@ async Task Connect(Participant player) {
         else rejected++;
     };
     player.Connection.InputSubmitted += input => {
+        if (player.Connection.IndependentControlsEnabled && (input.InputSeq == 0 || input.InputSeq != input.SplitActionSeq || input.SplitActionSeq <= lastSubmittedSplit))
+            failures.Add("split_submission_sequence slot="+player.Slot);
         if(input.SplitActionSeq>lastSubmittedSplit)
         { submittedSplits.Add(input.InputSeq,input.SplitActionSeq); lastSubmittedSplit=input.SplitActionSeq; }
-        if (weakNetwork && player.Slot == 0 && clock.Elapsed.TotalSeconds >= 6.7 && clock.Elapsed.TotalSeconds < 9.5 &&
+        if (!player.Connection.IndependentControlsEnabled && weakNetwork && player.Slot == 0 && clock.Elapsed.TotalSeconds >= 6.7 && clock.Elapsed.TotalSeconds < 9.5 &&
             input.Steering == SteeringIntent.Stop && !input.FeedHeld) weakStopSentSequence = input.InputSeq;
+    };
+    player.Connection.ControlSubmitted += control => {
+        player.SubmittedControls++;
+        if (weakNetwork && player.Slot == 0 && clock.Elapsed.TotalSeconds >= 6.7 && clock.Elapsed.TotalSeconds < 9.5 &&
+            control.Steering == SteeringIntent.Stop && !control.FeedHeld) {
+            weakStopControls.Add(control.ControlSeq);
+            if (weakStopSentSequence == 0) weakStopSentSequence = control.ControlSeq;
+        }
+    };
+    player.Connection.ControlProcessed += result => {
+        player.ControlResults++;
+        // Confirmation can skip superseded/lost control sequences. It never
+        // acknowledges or drains a reliable split action.
+        if (result.ControlSeq <= player.LastControl) failures.Add("control_order slot="+player.Slot);
+        player.LastControl = result.ControlSeq;
+        if (result.Result == "processed") {
+            processedControls++; player.ProcessedControls++;
+            if (player.Slot == 0 && weakStopControls.Contains(result.ControlSeq)) weakStopRecovered = true;
+            if (player.Connection.LastControlTimingAvailable) {
+                double total = player.Connection.LastControlResultLatencyMillis;
+                double authority = player.Connection.LastControlQueueMillis;
+                double mailbox = player.Connection.LastControlMailboxMillis;
+                double sendQueue = player.Connection.LastControlSendQueueMillis;
+                double receiveQueue = player.Connection.LastControlReceiveQueueMillis;
+                double transport = Math.Max(0, total - authority - mailbox - sendQueue - receiveQueue);
+                player.ControlResultLatencies.Add(total); player.ControlAuthorityQueueLatencies.Add(authority);
+                player.ControlMailboxLatencies.Add(mailbox); player.ControlSimulationLatencies.Add(player.Connection.LastControlSimulationMillis);
+                player.ControlSendQueueLatencies.Add(sendQueue); player.ControlReceiveQueueLatencies.Add(receiveQueue);
+                player.ControlTransportLatencies.Add(transport);
+                player.ControlTimings.Add(new Participant.InputTiming(total, mailbox, authority, sendQueue, receiveQueue, transport));
+            } else player.MissingControlTimings++;
+        } else if (result.Result == "superseded") { supersededControls++; player.SupersededControls++; }
+        else { rejectedControls++; player.RejectedControls++; }
     };
     player.Connection.ProtocolError += code => { failures.Add("protocol slot="+player.Slot+" code="+code); };
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -190,11 +259,17 @@ try {
         await Task.Delay(50);
     }
     if(!ready) throw new TimeoutException("Host readiness timed out");
-    using var provision=await http.PostAsJsonAsync("/internal/rooms",new {
-        requestId=Guid.NewGuid().ToString(), roomId="LOAD", roomGeneration=1, mode="teams", players=50,
+    var specification=new {
+        requestId=Guid.NewGuid().ToString(), roomId="LOAD", roomGeneration=1, mode=roomMode, players=roomPlayers,
         foodCount=2850, playerStartMass=startMass, allowSpectators=true,
         members=Enumerable.Range(0,count).Select(slot=>new { accountId="load-"+slot,playerSlot=slot,
             nickname=mobileProfile ? skinNames[slot%skinNames.Length]+" "+slot : "Load "+slot }).ToArray()
+    };
+    using var prepared=await http.PostAsJsonAsync("/internal/rooms/prepare",specification);
+    prepared.EnsureSuccessStatusCode();
+    var prepareResponse=await prepared.Content.ReadFromJsonAsync<JsonElement>();
+    using var provision=await http.PostAsJsonAsync("/internal/rooms",new {
+        spec=specification, permit=prepareResponse.GetProperty("permit")
     });
     provision.EnsureSuccessStatusCode();
     // Join together so later clients do not leave early baselines unpumped
@@ -202,12 +277,8 @@ try {
     await Task.WhenAll(clients.Select(Connect));
     if (mobileProfile) {
         if (mobileCapture) {
-            var captureStart = new ProcessStartInfo("C:/Users/Administrator/AppData/Local/Android/Sdk/platform-tools/adb.exe") {
-                UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true, RedirectStandardError=true
-            };
-            foreach (string argument in new[] { "-s", "a402ea77", "shell",
-                "su -c 'timeout " + (duration + 10) + " tcpdump -i any -n -s 0 -U -w " + deviceCapturePath + " udp port " + udpPort + "'" })
-                captureStart.ArgumentList.Add(argument);
+            var captureStart = AdbInvocation("shell",
+                "su -c 'timeout " + (duration + 10) + " tcpdump -i any -n -s 0 -U -w " + deviceCapturePath + " udp port " + udpPort + "'");
             deviceCapture = Process.Start(captureStart) ?? throw new IOException("Mobile packet capture did not start");
             captureOutput = deviceCapture.StandardOutput.ReadToEndAsync();
             captureErrors = deviceCapture.StandardError.ReadToEndAsync();
@@ -270,6 +341,8 @@ try {
                 (udpLoss ? " fixture="+udpProxies[player.Slot].Failure : ""));
             var scene=player.Connection.Scene;
             if(!scene.Ready) continue;
+            if(player.Connection.IndependentControlsEnabled != independentControls)
+                throw new InvalidOperationException("Independent-control negotiation differs from request slot="+player.Slot);
             finalTick=Math.Max(finalTick,scene.ServerTick);
             if(scene.StateId!=player.LastState) { states++;player.Committed++;player.LastState=scene.StateId; }
             if(player.Slot==(mobileProfile?2:0) && !player.Connection.Resynchronizing) {
@@ -307,22 +380,31 @@ try {
                     split=splitStage>player.SplitStage;
                 }
                 if(split) player.SplitStage=splitStage;
+                int splitRequests = split ? 1 : 0;
                 if (weakNetwork && player.Slot == 0 && seconds >= 6.1 && seconds < 6.8) {
-                    int stage = Math.Min(3, 1 + (int)((seconds - 6.1) / .2));
-                    if (stage > player.WeakSplitStage) { split = true; player.WeakSplitStage = stage; }
+                    // Ordinary controls no longer fill the six action slots.
+                    // A synthetic ten-click burst deliberately fills them and
+                    // leaves four reliable splits pending before the new Stop.
+                    int stage = independentControls ? 10 : Math.Min(3, 1 + (int)((seconds - 6.1) / .2));
+                    if (stage > player.WeakSplitStage) {
+                        splitRequests += stage - player.WeakSplitStage;
+                        player.WeakSplitStage = stage;
+                    }
                 }
-                if (split) { player.ExpectedSplits++; player.SplitCommands++; }
+                player.ExpectedSplits += splitRequests; player.SplitCommands += splitRequests;
                 double angle=seconds*.11+player.Slot*.37;
-                // Stop is submitted once while the uplink is held; then no fresh
-                // input is provided until 9.5s, so only the pending sample can stop it.
+                // Stop is submitted once while the uplink is held. The new
+                // control lane may reaffirm it, but later movement cannot
+                // provide a false positive for this specific Stop receipt.
                 bool feed = actionStress ? seconds >= 2 && seconds < duration - 2 : seconds>=5 && !(weakNetwork && seconds>=6.7 && seconds<8);
                 if(weakStop) feed=false;
                 if (feed) player.FeedCommands++;
-                player.Connection.Submit(new PlayerCommand {
-                    Direction=weakStop ? new V2() : new V2((float)Math.Cos(angle),(float)Math.Sin(angle)),
-                    Split=split, SplitRatio=.5f, Feed=feed,
-                    TargetRelativeFeed=true, CenteredFeed=false
-                });
+                for (int request = 0; request < Math.Max(1, splitRequests); request++)
+                    player.Connection.Submit(new PlayerCommand {
+                        Direction=weakStop ? new V2() : new V2((float)Math.Cos(angle),(float)Math.Sin(angle)),
+                        Split=request < splitRequests, SplitRatio=.5f, Feed=feed,
+                        TargetRelativeFeed=true, CenteredFeed=false
+                    });
                 if (weakStop) {
                     player.StopSubmitted = true;
                 }
@@ -333,13 +415,16 @@ try {
         pumpTimes.Add(Stopwatch.GetElapsedTime(before).TotalMilliseconds);
         if(clock.ElapsedMilliseconds>=nextProgress) {
             nextProgress=clock.ElapsedMilliseconds+10000;
-            Console.WriteLine("LOAD_PROGRESS seconds="+seconds.ToString("F1")+" tick="+finalTick+" processed="+processed+" states="+states+" peak_visible_bodies="+peakBodies);
+            Console.WriteLine("LOAD_PROGRESS seconds="+seconds.ToString("F1")+" tick="+finalTick+" processed_inputs="+processed+
+                " processed_controls="+processedControls+" states="+states+" peak_visible_bodies="+peakBodies);
         }
         await Task.Delay(5);
     }
     elapsed=clock.Elapsed.TotalSeconds; allocated=GC.GetTotalAllocatedBytes()-allocatedStart;
     tickRate=(finalTick-firstTick)/elapsed;
-    if(clients.Any(p=>p.Processed<100||p.Committed<100)) failures.Add("Client failed to sustain inputs and commits");
+    if(clients.Any(p=>(independentControls ? p.ProcessedControls : p.Processed)<100||p.Committed<100))
+        failures.Add("Client failed to sustain "+(independentControls ? "independent controls" : "legacy inputs")+" and commits");
+    if(rejectedControls != 0) failures.Add("Authority rejected independent controls");
     if(clients.Any(p=>p.PresentationChecks==0)) failures.Add("Owned fragment presentation continuity was not exercised");
     if(!rebaselineRecovered) failures.Add("Stalled client did not recover with a new baseline");
     if(!shortStallRecovered) failures.Add("Short pump stall did not recover to within 8 authority ticks in 3 seconds");
@@ -349,10 +434,16 @@ try {
     if (weakNetwork) {
         var weak = clients[0];
         if (weak.PeakInFlight != 6 || weak.PeakPendingSplits == 0) failures.Add("Input flow-control saturation and queued split actions were not exercised");
-        if ((!actionStress && weak.ExpectedSplits != 7) || weak.AcknowledgedSplits.Count != weak.ExpectedSplits) failures.Add("Split actions lost while flow-controlled");
+        int weakBurstCount = independentControls ? 10 : 3;
+        if (weak.WeakSplitStage != weakBurstCount || (!actionStress && weak.ExpectedSplits != 4 + weakBurstCount) ||
+            weak.AcknowledgedSplits.Count != weak.ExpectedSplits) failures.Add("Split actions lost while flow-controlled");
         if (!weak.DownlinkRecovered) failures.Add("Downlink stall did not recover through a replacement baseline");
         if (!weakStopRecovered) failures.Add("Pending Stop/feed release did not receive authority execution result after uplink recovery");
     }
+    if (clients.Any(player=>player.ExpectedSplits != player.AcknowledgedSplits.Count + player.ResyncRejectedSplits.Count + player.FailedSplits.Count))
+        failures.Add("A reliable split action has no accounted result");
+    if (clients.Any(player=>player.FailedSplits.Count != 0)) failures.Add("A reliable split action failed or was superseded");
+    if (clients.Any(player=>player.ResyncRejectedSplits.Count != 0)) failures.Add("An established-session split action was rejected during resync");
     if (actionStress)
     {
         if (clients.Sum(player=>player.SplitCommands) < count * 4L)
@@ -361,12 +452,6 @@ try {
             failures.Add("Action stress did not submit sustained feed commands");
         if (clients.Sum(player=>player.BodyBirths) == 0 || clients.Sum(player=>player.FeedBirths) == 0)
             failures.Add("Action stress did not observe replicated entity births");
-        if (clients.Any(player=>player.ExpectedSplits != player.AcknowledgedSplits.Count + player.ResyncRejectedSplits.Count + player.FailedSplits.Count))
-            failures.Add("Action stress contains an unaccounted split result");
-        if (clients.Any(player=>player.FailedSplits.Count != 0))
-            failures.Add("Action stress contains a failed or superseded split action");
-        if (clients.Any(player=>player.ResyncRejectedSplits.Count != 0))
-            failures.Add("Established-session action stress contains a resync-rejected split action");
     }
     var roomStatuses=await http.GetFromJsonAsync<JsonElement>("/internal/rooms");
     replicationWindow=roomStatuses.EnumerateArray().Single(room=>room.GetProperty("roomId").GetString()=="LOAD").Clone();
@@ -396,6 +481,10 @@ try {
         using var mobileJson=JsonDocument.Parse(await File.ReadAllTextAsync(mobilePath));
         mobileReport=mobileJson.RootElement.Clone();
         if(!mobileReport.Value.GetProperty("passed").GetBoolean()) failures.Add("Mobile render profile failed");
+        if(!mobileReport.Value.TryGetProperty("independentControls", out var mobileIndependent) || !mobileIndependent.GetBoolean() ||
+            !mobileReport.Value.TryGetProperty("processedControls", out var mobileControls) || mobileControls.GetInt64() < 100 ||
+            mobileReport.Value.GetProperty("rejectedControls").GetInt64() != 0)
+            failures.Add("Mobile independent controls were not negotiated or sustained without rejection");
         if(udpTransport && (!mobileReport.Value.GetProperty("usesUdp").GetBoolean() || mobileReport.Value.GetProperty("udpReceivedFragments").GetInt64() == 0))
             failures.Add("Mobile profile did not use fragmented UDP transport");
         if(udpTransport && mobileReport.Value.GetProperty("latestStatesReceived").GetInt64() == 0)
@@ -445,8 +534,12 @@ finally {
     pumpTimes.Sort();
     double Percentile(double p)=>pumpTimes.Count==0?0:pumpTimes[(int)Math.Min(pumpTimes.Count-1,Math.Floor(pumpTimes.Count*p))];
     var report=new {
-        passed=failures.Count==0, durationSeconds=elapsed, clients=count, desktopClients=clients.Length,playerStartMass=startMass,targetStepMillis=40, tickRate,
+        passed=failures.Count==0, durationSeconds=elapsed, mode=roomMode, capacityPlayers=roomPlayers,
+        clients=count, desktopClients=clients.Length, unconnectedAiSlots=roomPlayers-count, playerStartMass=startMass,targetStepMillis=40, tickRate,
         processedInputs=processed,rejectedInputs=rejected,supersededInputs=superseded,committedStates=states,peakVisibleBodies=peakBodies,peakVisibleFeeds=peakFeeds,
+        independentControls, processedControls, rejectedControls, supersededControls,
+        inputResultScope=independentControls ? "reliable_split_actions_only" : "legacy_combined_movement_feed_split",
+        controlResultScope="independent_latest_held_state; cumulative control sequence is separate from FIFO split acknowledgement",
         presentationHistoryChecks=clients.Sum(p=>p.PresentationChecks),
         udpTransport,udpRetransmissions=clients.Sum(p=>p.PreviousUdpRetries+p.Connection.UdpRetransmissions),
         udpReceivedFragments=clients.Sum(p=>p.PreviousUdpFragments+p.Connection.UdpReceivedFragments),
@@ -466,6 +559,17 @@ finally {
         pumpLoopP50Millis=Percentile(.5),pumpLoopP95Millis=Percentile(.95),pumpLoopP99Millis=Percentile(.99),
         recentServerLog=failures.Count == 0 ? null : serverLog.ToArray(),
         perClient=clients.Select(p=>new {slot=p.Slot,processed=p.Processed,superseded=p.Superseded,states=p.Committed,results=p.Results,
+            independentControls=p.Connection.IndependentControlsEnabled,
+            controls=new {submitted=p.SubmittedControls,processed=p.ProcessedControls,rejected=p.RejectedControls,
+                superseded=p.SupersededControls,results=p.ControlResults,missingTimingSamples=p.MissingControlTimings,
+                timingSamples=p.ControlResultLatencies.Count,
+                lastSubmittedSequence=p.Connection.LastSubmittedControlSequence,lastAcknowledgedSequence=p.Connection.LastAcknowledgedControlSequence,
+                resultP50Millis=Participant.TimingPercentile(p.ControlResultLatencies,.5),resultP95Millis=Participant.TimingPercentile(p.ControlResultLatencies,.95),
+                resultMaxMillis=Participant.TimingPercentile(p.ControlResultLatencies,1),
+                authorityQueueP95Millis=Participant.TimingPercentile(p.ControlAuthorityQueueLatencies,.95),mailboxP95Millis=Participant.TimingPercentile(p.ControlMailboxLatencies,.95),
+                simulationP95Millis=Participant.TimingPercentile(p.ControlSimulationLatencies,.95),sendQueueP95Millis=Participant.TimingPercentile(p.ControlSendQueueLatencies,.95),
+                receiveQueueP95Millis=Participant.TimingPercentile(p.ControlReceiveQueueLatencies,.95),transportAndHostSendP95Millis=Participant.TimingPercentile(p.ControlTransportLatencies,.95),
+                slowProcessedControlTiming=p.ControlTimings.Count==0 ? null : Participant.SlowTiming(p.ControlTimings)},
             expectedSplits=p.ExpectedSplits,acknowledgedSplitActions=p.AcknowledgedSplits.Order().Select(action=>new {session=action>>32,sequence=(uint)action}).ToArray(),
             resyncRejectedSplitActions=p.ResyncRejectedSplits.Order().Select(action=>new {session=action>>32,sequence=(uint)action}).ToArray(),
             failedSplitActions=p.FailedSplits.Order().Select(action=>new {session=action>>32,sequence=(uint)action}).ToArray(),
@@ -500,7 +604,7 @@ finally {
             bodyBirths=clients.Sum(p=>p.BodyBirths),bodyRemovals=clients.Sum(p=>p.BodyRemovals),
             feedBirths=clients.Sum(p=>p.FeedBirths),feedRemovals=clients.Sum(p=>p.FeedRemovals),
             peakOwnedBodies=clients.Max(p=>p.PeakOwnedBodies)},
-        scope="Windows loopback, one process driving real shared clients; pump timing includes all desktop clients and is not mobile frame time. udpLoss describes injected datagram impairment; mobile UDP uses LAN."
+        scope="Host loopback, one process driving real shared clients; pump timing includes all desktop clients and is not mobile frame time. udpLoss describes injected datagram impairment; mobile UDP uses LAN. Independent controls and reliable split results are measured separately. WebSocket controls remain subject to TCP head-of-line stalls."
         ,weakNetwork,actionStress, compactDeltas, timedDatagrams, gapReports, hostRetryPumpMillis, hostRetryMetrics, weakStopRecovered, impairment = weakNetwork ? proxy.Measurements : null, mobileProfile,mobileReport,mobileCapture,capturePath,replicationWindow
     };
     Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
@@ -514,7 +618,9 @@ sealed class Participant(int slot) {
     public readonly int Slot=slot;
     public RoomConnection Connection=new();
     public uint LastInput,LastState,ExpectedGeneration;
+    public uint LastControl;
     public long Processed,Committed,Superseded;
+    public long SubmittedControls,ProcessedControls,RejectedControls,SupersededControls,ControlResults,MissingControlTimings;
     public int SplitStage;
     public int SessionNumber;
     public int WeakSplitStage,ExpectedSplits,PeakInFlight,PeakPendingSplits;
@@ -600,14 +706,19 @@ sealed class Participant(int slot) {
     public readonly List<double> AuthorityQueueLatencies = new(), SplitResultLatencies = new();
     public readonly List<double> MailboxLatencies = new(), SimulationLatencies = new(), SendQueueLatencies = new(),
         ReceiveQueueLatencies = new(), TransportLatencies = new();
+    public readonly List<double> ControlResultLatencies = new(), ControlAuthorityQueueLatencies = new(),
+        ControlMailboxLatencies = new(), ControlSimulationLatencies = new(), ControlSendQueueLatencies = new(),
+        ControlReceiveQueueLatencies = new(), ControlTransportLatencies = new();
     public static double P95(List<double> values) => values.Count == 0 ? 0 :
         values.Order().ElementAt((int)((values.Count - 1) * .95));
     public readonly record struct InputTiming(double Total, double Mailbox, double Authority, double SendQueue,
         double ReceiveQueue, double TransportAndHostSend);
     public readonly List<InputTiming> InputTimings = new();
-    public object SlowInputTiming()
+    public readonly List<InputTiming> ControlTimings = new();
+    public object SlowInputTiming() => SlowTiming(InputTimings);
+    public static object SlowTiming(List<InputTiming> timings)
     {
-        var slow = InputTimings.OrderByDescending(item => item.Total).Take(Math.Max(1, (InputTimings.Count + 19) / 20)).ToArray();
+        var slow = timings.OrderByDescending(item => item.Total).Take(Math.Max(1, (timings.Count + 19) / 20)).ToArray();
         return new { samples = slow.Length, totalMeanMillis = slow.Length == 0 ? 0 : slow.Average(item => item.Total),
             mailboxMeanMillis = slow.Length == 0 ? 0 : slow.Average(item => item.Mailbox),
             authorityMeanMillis = slow.Length == 0 ? 0 : slow.Average(item => item.Authority),
@@ -615,9 +726,11 @@ sealed class Participant(int slot) {
             receiveQueueMeanMillis = slow.Length == 0 ? 0 : slow.Average(item => item.ReceiveQueue),
             transportAndHostSendMeanMillis = slow.Length == 0 ? 0 : slow.Average(item => item.TransportAndHostSend) };
     }
-    public double Percentile(double p) {
-        if (ResultLatencies.Count == 0) return 0;
-        var ordered = ResultLatencies.Order().ToArray();
+    public double Percentile(double p) => Percentile(ResultLatencies,p);
+    public static double? TimingPercentile(List<double> values,double p) => values.Count==0 ? null : Percentile(values,p);
+    public static double Percentile(List<double> values,double p) {
+        if (values.Count == 0) return 0;
+        var ordered = values.Order().ToArray();
         return ordered[(int)Math.Min(ordered.Length - 1, Math.Floor(ordered.Length * p))];
     }
 }

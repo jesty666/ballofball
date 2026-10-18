@@ -10,8 +10,10 @@ namespace Ball.Runtime
         private RectTransform content;
         private Action closed;
         private Func<string,Sprite> art;
-        private Button graphicsTab,controlsTab,cameraTab,audioTab,otherTab;
-        public void Close() { closed(); Destroy(gameObject); }
+        private Button graphicsTab,controlsTab,cameraTab,audioTab,otherTab,exitTab;
+        private Action exitGame;
+        private bool closing;
+        public void Close() { if(closing) return; closing=true; closed?.Invoke(); Destroy(gameObject); }
         private static readonly Color Ink=new Color(.43f,.51f,.34f);
         private static readonly Color Wash=new Color(.96f,.99f,.87f);
         private static readonly Color Green=new Color(.48f,.78f,.36f);
@@ -70,9 +72,9 @@ namespace Ball.Runtime
             }
             image.sprite=Rounded; image.type=Image.Type.Sliced;
         }
-        public void Initialize(Font textFont,Func<string,Sprite> art,Action onClose)
+        public void Initialize(Font textFont,Func<string,Sprite> art,Action onClose,Action onExit=null)
         {
-            font=textFont; closed=onClose; this.art=art;
+            font=textFont; closed=onClose; this.art=art; exitGame=onExit;
             var background=Panel(transform,Vector2.zero,new Vector2(1120,630),Wash);
             background.SetAsFirstSibling();
             TextAt(transform,"游戏设置",new Vector2(-360,263),new Vector2(310,58),34);
@@ -88,6 +90,7 @@ namespace Ball.Runtime
             cameraTab=Command(tabStrip,"镜头",new Vector2(-90,0),new Vector2(178,56),ShowCamera);
             audioTab=Command(tabStrip,"音效",new Vector2(90,0),new Vector2(178,56),ShowAudio);
             otherTab=Command(tabStrip,"其他",new Vector2(270,0),new Vector2(178,56),ShowOther);
+            if(exitGame!=null) exitTab=Command(tabStrip,"退出游戏",new Vector2(450,0),new Vector2(178,56),ShowExit);
             content=Panel(transform,new Vector2(0,-67),new Vector2(1080,432),Color.clear);
             content.GetComponent<Image>().raycastTarget=false;
             ShowGraphics();
@@ -115,9 +118,9 @@ namespace Ball.Runtime
         }
         private void ClearContent()
         { for(int i=content.childCount-1;i>=0;i--) { var child=content.GetChild(i).gameObject; child.SetActive(false); Destroy(child); } }
-        private void Options(string title,float row,string[] names,int chosen,Action<int> select)
+        private Button[] Options(string title,float row,string[] names,int chosen,Action<int> select,float rowHeight=99)
         {
-            Row(title,row);
+            Row(title,row,rowHeight);
             var buttons=new Button[names.Length];
             float spacing=names.Length==4?154:190;
             for(int i=0;i<names.Length;i++)
@@ -143,13 +146,14 @@ namespace Ball.Runtime
                 shortStroke.GetComponent<Image>().raycastTarget=longStroke.GetComponent<Image>().raycastTarget=false;
                 MarkOption(buttons[i],i==chosen);
             }
+            return buttons;
         }
-        private void Row(string title,float row)
+        private void Row(string title,float row,float height=99)
         {
-            var border=Panel(content,new Vector2(0,row),new Vector2(1074,99),Color.white);
+            var border=Panel(content,new Vector2(0,row),new Vector2(1074,height),Color.white);
             border.GetComponent<Image>().raycastTarget=false;
             border.GetComponent<Image>().sprite=art("settings_row_bg"); border.GetComponent<Image>().type=Image.Type.Sliced;
-            TextAt(content,title,new Vector2(-357,row),new Vector2(252,62),24);
+            TextAt(content,title,new Vector2(-357,row),new Vector2(252,62),title.Contains("\n")?20:24);
         }
         private void MarkOption(Button button,bool selected)
         {
@@ -169,7 +173,17 @@ namespace Ball.Runtime
         {
             MarkTab(graphicsTab,graphicsTab==selected); MarkTab(controlsTab,controlsTab==selected); MarkTab(cameraTab,cameraTab==selected);
             MarkTab(audioTab,audioTab==selected); MarkTab(otherTab,otherTab==selected);
+            if(exitTab!=null) MarkTab(exitTab,exitTab==selected);
             ClearContent();
+        }
+        private void ShowExit()
+        {
+            SelectTab(exitTab);
+            var message=TextAt(content,"退出当前对局并返回大厅",new Vector2(0,65),new Vector2(850,70),28);
+            message.alignment=TextAnchor.MiddleCenter;
+            var exit=Command(content,"退出游戏",new Vector2(0,-55),new Vector2(340,76),()=>{ if(closing) return; var action=exitGame; Close(); action?.Invoke(); });
+            exit.gameObject.name="ExitCurrentGame";
+            exit.GetComponent<Image>().color=Green; exit.GetComponentInChildren<Text>().color=Color.white;
         }
         private void ShowGraphics()
         {
@@ -179,20 +193,19 @@ namespace Ball.Runtime
             Options("材质风格",50,new[]{"2D","3D"},AppearanceSettings.ThreeDimensional?1:0,i=>AppearanceSettings.ThreeDimensional=i==1);
             int[] levels={0,2,4,8}; int current=Array.IndexOf(levels,AppearanceSettings.AntiAliasing);
             Options("抗锯齿",-50,new[]{"关闭","2×","4×","8×"},current,i=>AppearanceSettings.AntiAliasing=levels[i]);
-            Options("显示性能",-150,new[]{"关闭","开启"},PlayerPrefs.GetInt("appearance.showPerformance",0),i=>{ PlayerPrefs.SetInt("appearance.showPerformance",i); PlayerPrefs.Save(); });
+            Options("显示性能",-150,new[]{"关闭","开启"},AppearanceSettings.ShowPerformance?1:0,i=>AppearanceSettings.ShowPerformance=i==1);
         }
         private void ShowControls()
         {
             SelectTab(controlsTab);
             Options("轮盘模式",150,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1);
             Row("按键布局",-28);
-            string[] assets={"joystick_ring","split_button","feed_button"},names={"轮盘","分身","吐球"};
+            string[] assets={"joystick_ring","split_button","feed_button"};
             for(int i=0;i<3;i++)
             {
                 var preview=Panel(content,new Vector2(-100+i*190,-20),new Vector2(78,78),Color.white);
                 preview.GetComponent<Image>().sprite=art(assets[i]); preview.GetComponent<Image>().type=Image.Type.Simple;
                 preview.GetComponent<Image>().raycastTarget=false;
-                var caption=TextAt(content,names[i],new Vector2(-100+i*190,-83),new Vector2(150,35)); caption.alignment=TextAnchor.MiddleCenter;
             }
             var customize=Command(content,"自定义布局",new Vector2(0,-166),new Vector2(300,62),()=>ControlLayoutEditor.Open((RectTransform)transform,font,art));
             customize.GetComponent<Image>().color=Green; customize.GetComponentInChildren<Text>().color=Color.white;
@@ -209,14 +222,17 @@ namespace Ball.Runtime
             SelectTab(audioTab);
             Options("背景音乐",150,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.music",1),i=>{ PlayerPrefs.SetInt("audio.music",i); PlayerPrefs.Save(); });
             Options("游戏音效",50,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.effects",1),i=>{ PlayerPrefs.SetInt("audio.effects",i); PlayerPrefs.Save(); });
-            Options("语音播报",-50,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.voice",1),i=>{ PlayerPrefs.SetInt("audio.voice",i); PlayerPrefs.Save(); });
+            Options("局内语音",-50,new[]{"关闭","开启"},MatchVoiceSettings.ReceiveEnabled?1:0,i=>MatchVoiceSettings.ReceiveEnabled=i==1);
         }
         private void ShowOther()
         {
             SelectTab(otherTab);
-            Options("球球名字",150,new[]{"隐藏","显示"},PlayerPrefs.GetInt("appearance.showNames",1),i=>{ PlayerPrefs.SetInt("appearance.showNames",i); PlayerPrefs.Save(); });
-            Options("触感反馈",50,new[]{"关闭","开启"},PlayerPrefs.GetInt("input.haptics",1),i=>{ PlayerPrefs.SetInt("input.haptics",i); PlayerPrefs.Save(); });
-            Options("省电模式",-50,new[]{"关闭","开启"},PlayerPrefs.GetInt("power.saver",0),i=>{ PlayerPrefs.SetInt("power.saver",i); PlayerPrefs.Save(); });
+            Options("球球名字",172,new[]{"隐藏","显示"},PlayerPrefs.GetInt("appearance.showNames",1),i=>{ PlayerPrefs.SetInt("appearance.showNames",i); PlayerPrefs.Save(); },80);
+            Options("触感反馈",88,new[]{"关闭","开启"},PlayerPrefs.GetInt("input.haptics",1),i=>{ PlayerPrefs.SetInt("input.haptics",i); PlayerPrefs.Save(); },80);
+            Options("省电模式",4,new[]{"关闭","开启"},PlayerPrefs.GetInt("power.saver",0),i=>{ PlayerPrefs.SetInt("power.saver",i); PlayerPrefs.Save(); },80);
+            Options("吞噬广播",-80,new[]{"关闭","开启"},AppearanceSettings.ShowIngestionBanners?1:0,i=>AppearanceSettings.ShowIngestionBanners=i==1,80);
+            var personalSkin=Options("团战个人皮肤\n仅改变自己的显示",-164,new[]{"关闭","开启"},AppearanceSettings.ShowPersonalTeamSkin?1:0,i=>AppearanceSettings.ShowPersonalTeamSkin=i==1,80);
+            for(int i=0;i<personalSkin.Length;i++)personalSkin[i].name="PersonalTeamSkinOption"+i;
         }
     }
 }

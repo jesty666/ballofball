@@ -8,13 +8,16 @@ namespace Ball.Runtime
     {
         public float Radius { get; private set; }
         private float score, target, elapsed;
-        private int generation;
+        private ulong generation;
         private bool initialized, animating;
 
         public static float DisplayRadius(float mass)
         { return (int)(Mathf.Sqrt(mass*.165f+.6f)*50f)*.01f; }
 
         public float Advance(int identity,float mass,float delta)
+        { return Advance((ulong)(uint)identity,mass,delta); }
+
+        public float Advance(ulong identity,float mass,float delta)
         {
             float next=DisplayRadius(mass);
             if(!initialized||generation!=identity)

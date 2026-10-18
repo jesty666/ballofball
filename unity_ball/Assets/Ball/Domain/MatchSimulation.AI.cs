@@ -3,6 +3,7 @@ using System;
 namespace Ball.Domain
 {
     public enum BotIntent { Grow, Pursue, Retreat, Regroup, Support, SplitAttack }
+    public enum BotSupportPhase { None, Deliver, Grow }
 
     public sealed partial class MatchSimulation
     {
@@ -10,6 +11,8 @@ namespace Ball.Domain
         private int[] aiTargets, aiTargetGenerations, aiLeaders, aiTeamTargets;
         private float[] aiActionAt;
         private BotIntent[] aiIntents;
+        private BotSupportPhase[] aiSupportPhases;
+        private bool[] aiTeamHasHumans;
         private float aiLargestRadius;
         public int AISplitActions { get; private set; }
         public int AISupportFeeds { get; private set; }
@@ -21,7 +24,10 @@ namespace Ball.Domain
             aiTargets = new int[Bodies.Length]; aiTargetGenerations = new int[Bodies.Length];
             aiLeaders = new int[Config.TeamCount]; aiTeamTargets = new int[Config.TeamCount];
             aiActionAt = new float[Config.Players]; aiIntents = new BotIntent[Config.Players];
+            aiSupportPhases = new BotSupportPhase[Config.Players];
+            aiTeamHasHumans = new bool[Config.TeamCount];
             for (int i = 0; i < aiTargets.Length; i++) aiTargets[i] = -1;
+            InitializeDifficultyAI();
         }
 
         private bool Allied(int first, int second)
@@ -32,6 +38,12 @@ namespace Ball.Domain
 
         private void UpdateAI()
         {
+            // Reconstruct this derived index at its query boundary. Food may
+            // have respawned after last tick's collision index was built, and
+            // human commands may have emitted new feeds in this very tick.
+            // Checkpoint restore rebuilds it too: both paths must query the
+            // same active positions, not stale buckets from the prior frame.
+            RebuildFoodGrid();
             // Snapshot perception before actions. Planning is staggered over five
             // ticks; every bot still refreshes at 5 Hz without a single heavy frame.
             UpdateMass(); aiGrid.Clear(); aiLargestRadius = 0;
@@ -40,12 +52,19 @@ namespace Ball.Domain
                 aiGrid.Insert(i, Bodies[i].Position);
                 aiLargestRadius = Math.Max(aiLargestRadius, Bodies[i].Radius);
             }
+            if(Config.AIDifficulty!=BotDifficulty.Legacy) {UpdateDifficultyAI();return;}
             for (int team = 0; team < aiLeaders.Length; team++) { aiLeaders[team] = -1; aiTeamTargets[team] = -1; }
             if (Config.Mode == GameMode.Teams)
             {
+                Array.Clear(aiTeamHasHumans,0,aiTeamHasHumans.Length);
+                for(int owner=0;owner<Config.Players;owner++)
+                    if(humanControlled[owner]&&Config.ExternalTeamId(owner)>0)aiTeamHasHumans[Team(owner)]=true;
                 for (int i = 0; i < Bodies.Length; i++) if (Bodies[i].Active && Config.ExternalTeamId(Bodies[i].Owner) > 0)
                 {
                     int team = Team(Bodies[i].Owner), leader = aiLeaders[team];
+                    // Pure bot teams farm and fight independently. Do not run
+                    // the old leader-pooling/feeding policy without a human.
+                    if(Config.IndependentBotTeams&&!aiTeamHasHumans[team])continue;
                     if (leader < 0 || Bodies[i].Mass > Bodies[leader].Mass) aiLeaders[team] = i;
                 }
                 for (int team = 0; team < aiLeaders.Length; team++) if (aiLeaders[team] >= 0)
@@ -62,6 +81,8 @@ namespace Ball.Domain
         {
             Body self = Bodies[id]; danger = new V2(); int best = -1; float bestScore = 0;
             float sight = Math.Max(55, self.Radius + aiLargestRadius + 30);
+            bool relaxedFreeAI=Config.Mode==GameMode.Free;
+            if(relaxedFreeAI)sight=Math.Max(48,sight*.82f);
             int x0 = aiGrid.Cell(self.Position.X - sight), x1 = aiGrid.Cell(self.Position.X + sight);
             int y0 = aiGrid.Cell(self.Position.Y - sight), y1 = aiGrid.Cell(self.Position.Y + sight);
             for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
@@ -72,19 +93,20 @@ namespace Ball.Domain
                 float distance = delta.Length;
                 if (distance > sight) continue;
                 float gap = Math.Max(0, distance - self.Radius - other.Radius);
-                bool canEat = other.Mass > self.Mass * 1.3f;
-                bool splitThreat = other.Mass * .5f > self.Mass * 1.3f && fragmentCounts[other.Owner] < 16;
-                float dangerRange = splitThreat ? 26 : 12;
+                float eatMargin=relaxedFreeAI ? 1.4f : 1.3f;
+                bool canEat = other.Mass > self.Mass * eatMargin;
+                bool splitThreat = other.Mass * .5f > self.Mass * eatMargin && fragmentCounts[other.Owner] < 16;
+                float dangerRange = (splitThreat ? 26 : 12)*(relaxedFreeAI ? .84f : 1f);
                 if (canEat && gap < dangerRange)
                 {
                     V2 away = delta.LengthSquared > .0001f ? delta * -1f / Math.Max(.01f, distance) : new V2(1, 0);
                     danger += away * (1 + (dangerRange - gap) / dangerRange * 3);
                 }
-                if (self.Mass <= other.Mass * 1.3f) continue;
+                if (self.Mass <= other.Mass * (relaxedFreeAI ? 1.42f : 1.3f)) continue;
                 // Smaller prey outrun big balls. Value nearby intercepts, not an
                 // endless straight chase of a faster target far across the map.
                 float score = other.Mass / (8 + gap * gap);
-                if (j == aiTargets[id] && other.Generation == aiTargetGenerations[id]) score *= 1.3f;
+                if (j == aiTargets[id] && other.Generation == aiTargetGenerations[id]) score *= relaxedFreeAI ? 1.14f : 1.3f;
                 if (Config.Mode == GameMode.Teams && j == aiTeamTargets[Team(self.Owner)]) score *= 1.2f;
                 if (score > bestScore) { bestScore = score; best = j; }
             }
@@ -135,6 +157,23 @@ namespace Ball.Domain
             }
             if (largest < 0) { directions[owner] = new V2(); aiIntents[owner] = BotIntent.Grow; return; }
             Body main = Bodies[largest];
+            V2 offerHeading;
+            if(TryFreeBotOffer(owner,largest,out offerHeading))
+            {
+                directions[owner]=AvoidHazards(main,offerHeading);
+                aiIntents[owner]=BotIntent.Pursue;
+                return;
+            }
+            // This product policy precedes pursuit, pooling with an AI leader
+            // and ordinary regrouping. Human owners still use their inputs.
+            if (Config.HumanTeammateSupport && SupportNearbyHuman(owner, largest)) return;
+            bool growingForHuman=Config.HumanSupportGrowthCycle&&aiSupportPhases[owner]==BotSupportPhase.Grow;
+            int farmingReceiver=growingForHuman?NearestHumanTeammate(owner,largest,float.MaxValue):-1;
+            bool farmingEscape=farmingReceiver>=0&&(main.Position-Bodies[farmingReceiver].Position).Length<
+                main.Radius+Bodies[farmingReceiver].Radius+10;
+            // Farming bots retain threat avoidance and prey pursuit, but must
+            // not be pulled back by ordinary leader pooling/regrouping.
+            if(growingForHuman) leader=-1;
             bool threatened = dangerStrength > .001f;
             V2 desired;
             if (threatened)
@@ -147,18 +186,18 @@ namespace Ball.Domain
                     if (Dot(refuge, desired) > 0) desired = (desired * 2 + refuge).Normalized;
                 }
             }
-            else if (fragmentCounts[owner] > 1 && regroup)
+            else if (fragmentCounts[owner] > 1 && regroup && !farmingEscape)
             {
                 desired = new V2(); intent = BotIntent.Regroup;
             }
-            else if (attackTarget >= 0 && (Bodies[attackTarget].Position - main.Position).Length < 28 + main.Radius)
+            else if (attackTarget >= 0 && (Bodies[attackTarget].Position - main.Position).Length < (Config.Mode==GameMode.Free ? 23 : 28) + main.Radius)
             {
-                desired = (Bodies[attackTarget].Position + Bodies[attackTarget].Velocity * .5f - main.Position).Normalized;
+                desired = (Bodies[attackTarget].Position + Bodies[attackTarget].Velocity * (Config.Mode==GameMode.Free ? .22f : .5f) - main.Position).Normalized;
                 intent = BotIntent.Pursue;
             }
             else
             {
-                desired = FoodDirection(largest);
+                desired = FoodDirection(largest,farmingReceiver);
                 int sharedFocus=Config.Mode==GameMode.Teams?aiTeamTargets[Team(owner)]:-1;
                 if(leader==largest&&sharedFocus>=0&&Bodies[sharedFocus].Mass*1.3f>=main.Mass)
                 {
@@ -185,15 +224,16 @@ namespace Ball.Domain
                 }
             }
             // Center only for a local merge; returning to a teammate still moves.
+            V2 freeHeading=Config.Mode==GameMode.Free ? FreeBotMistake(owner,desired) : desired;
             directions[owner] = intent==BotIntent.Regroup && fragmentCounts[owner]>1 && regroup && !threatened
-                ? new V2() : AvoidHazards(main, desired);
+                ? new V2() : AvoidHazards(main, freeHeading);
             aiIntents[owner] = intent;
             if (largest < 0 || threatened || Elapsed < aiActionAt[owner]) return;
             UpdateMovementTargets();
             if (attackTarget >= 0 && SafeSplit(owner, largest, attackTarget))
             {
                 Split(owner, directions[owner], .5f); AISplitActions++;
-                aiActionAt[owner] = Elapsed + 3; aiIntents[owner] = BotIntent.SplitAttack;
+                aiActionAt[owner] = Elapsed + (Config.Mode==GameMode.Free ? 5.2f : 3f); aiIntents[owner] = BotIntent.SplitAttack;
             }
             else if (leader >= 0 && Bodies[leader].Owner != owner && SafeSupport(owner, largest, leader))
             {
@@ -203,7 +243,51 @@ namespace Ball.Domain
             }
         }
 
-        private V2 FoodDirection(int id)
+        // Free-mode opponents occasionally fumble their steering. The phase is
+        // derived from the authoritative clock and owner, so replay/checkpoint
+        // behavior stays deterministic without adding serialized AI state.
+        private V2 FreeBotMistake(int owner,V2 desired)
+        {
+            if(desired.LengthSquared<.001f)return desired;
+            double phase=(Elapsed+owner*4.17+(Config.Seed&1023)*.013)%31.0;
+            if(phase>=1.15)return desired;
+            float angle=((owner+(int)(Elapsed/31))&1)==0?.68f:-.68f;
+            float cosine=(float)Math.Cos(angle),sine=(float)Math.Sin(angle);
+            return new V2(desired.X*cosine-desired.Y*sine,desired.X*sine+desired.Y*cosine);
+        }
+
+        // One bot per short round window may deliberately approach a nearby
+        // human who can eat it. This is a rare, readable blunder, not a global
+        // behavior shared by every bot or a free-mode rule change.
+        private bool TryFreeBotOffer(int owner,int largest,out V2 heading)
+        {
+            heading=new V2();
+            if(Config.Mode!=GameMode.Free)return false;
+            int window=(int)(Elapsed/45f),first=(int)(((uint)Config.Seed+(uint)window*17u)%((uint)Config.Players));
+            int selected=-1;
+            for(int offset=0;offset<Config.Players;offset++)
+            {
+                int candidate=(first+offset)%Config.Players;
+                if(!humanControlled[candidate]&&fragmentCounts[candidate]>0){selected=candidate;break;}
+            }
+            if(owner!=selected||Elapsed-window*45f>=2.2f)return false;
+            Body main=Bodies[largest];int target=-1;float nearest=float.MaxValue;
+            for(int id=0;id<Bodies.Length;id++)
+            {
+                Body human=Bodies[id];
+                if(!human.Active||!humanControlled[human.Owner]||human.Mass<=main.Mass*1.4f||
+                    SpawnProtectionRemaining(human.Owner)>0)continue;
+                float gap=Math.Max(0,(human.Position-main.Position).Length-human.Radius-main.Radius);
+                float range=Math.Max(42,main.Radius+human.Radius+24);
+                if(gap<=range&&gap<nearest){nearest=gap;target=id;}
+            }
+            if(target<0)return false;
+            Body prey=Bodies[target];
+            heading=(prey.Position+prey.Velocity*.18f-main.Position).Normalized;
+            return heading.LengthSquared>.001f;
+        }
+
+        private V2 FoodDirection(int id,int farmingReceiver=-1)
         {
             Body b = Bodies[id]; float best = float.MaxValue; V2 target = b.Position;
             int x0 = foodGrid.Cell(b.Position.X - 20), x1 = foodGrid.Cell(b.Position.X + 20);
@@ -212,9 +296,25 @@ namespace Ball.Domain
             for (int p = foodGrid.First(x, y); p >= 0; p = foodGrid.Next(p))
             {
                 if (!Pellets[p].Active) continue;
+                if(farmingReceiver>=0)
+                {
+                    Body human=Bodies[farmingReceiver];
+                    float clearance=human.Radius+b.Radius+10;
+                    if((Pellets[p].Position-human.Position).LengthSquared<clearance*clearance||
+                        (p>=Config.FoodCount&&FeedProducerSlots[p-Config.FoodCount]==b.Owner)) continue;
+                }
                 V2 delta = Pellets[p].Position - b.Position;
                 float score = delta.LengthSquared / Math.Max(1, Pellets[p].Mass);
                 if (score < best) { best = score; target = Pellets[p].Position; }
+            }
+            if(farmingReceiver>=0)
+            {
+                Body human=Bodies[farmingReceiver]; V2 away=b.Position-human.Position;
+                if(away.Length<human.Radius+b.Radius+10)
+                {
+                    if(away.LengthSquared<.001f) away=new V2(1,0);
+                    return away.Normalized;
+                }
             }
             if (best < float.MaxValue) return (target - b.Position).Normalized;
             double phase = b.Owner * 2.399963 + Math.Floor(Elapsed / 8) * .9;

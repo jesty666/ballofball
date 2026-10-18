@@ -6,32 +6,39 @@ using UnityEngine.Rendering;
 
 namespace Ball.Runtime
 {
-    public sealed class WorldRenderer : System.IDisposable
+    public sealed partial class WorldRenderer : System.IDisposable
     {
         public readonly Camera Camera;
         private readonly GameObject root;
         private readonly Mesh foodMesh, bodyMesh, groundMesh, virusMesh,sporeMesh,officialSkinMesh,nameMesh;
+        private readonly Mesh mutualMesh;
+        private readonly Material mutualMaterial;
+        private readonly Material sporeSkinMaterial;
+        private readonly Material[] sporeMaterials;
+        private readonly float mutualAspect;
         private readonly List<int>[] skinTriangles;
         private readonly Material[] skinMaterials;
         private bool skinsHaveGeometry;
         private int[] nameOwner;
         private string[] nameText;
+        private readonly string[] ownerDisplayNames=new string[64],ownerRawNames=new string[64],ownerTeamPrefixes=new string[64];
         // The native scene uses one NGUI UILabel/UIFont draw path. Keep one
         // bounded shared mesh here as the equivalent UIDrawCall batch.
         private const int MaxVisibleNames = 16;
+        private readonly int[] visibleNameSlots=new int[MaxVisibleNames],visibleNamePrefixes=new int[MaxVisibleNames];
         // The supplied official yuehei asset records m_FontSize=16 and
         // line spacing 18.4375. Requesting a larger atlas raster keeps the
         // same metrics while avoiding blurry glyphs on high-density phones.
         private const int NameFontSize = 64;
         // NGUI UILabel uses ResizeFreely with no max line width. Let the
-        // label scale with the ball and extend beyond it for long names,
+        // label scale with the ball up to its screen cap, and extend beyond it for long names,
         // instead of shrinking the text to an invented per-ball box.
         private const float NameMinDiameterPixels = 8f;
         private const float NameScreenRatio = .30f;
         private readonly Font nameFont;
-        // The gameplay name label uses the neutral white variant for every
-        // owner; team/player color is already communicated by the ball.
+        // Keep nicknames white; only the observer's allied team prefix is green.
         private static readonly Color NameColor = Color.white;
+        private static readonly Color TeamPrefixColor = new Color(.40f,1f,.30f);
         private readonly Material material;
         private readonly Material ballMaterial,virusMaterial,foodMaterial;
         private readonly Material food3DMaterial;
@@ -51,8 +58,17 @@ namespace Ball.Runtime
         private readonly List<int> cachedFoodIds=new List<int>(10000);
         private readonly List<V2> cachedFoodPositions=new List<V2>(10000);
         private V2[] positions;
+        private Body[] presentedBodies;
+        private int[] presentedSpawnVersions;
+        private double[] presentedBirthTimes;
+        private bool[] drawnBodies;
         private float[] radii,bodyDepths;
+        private float[] virusDepths;
+        private int[] virusOrder;
         private BodyVisualState[] visualStates;
+        private ulong[] renderedStableIdentities;
+        private readonly BodyVisualState[] previousOwnedVisualStates=new BodyVisualState[16];
+        private readonly ulong[] previousOwnedStableIdentities=new ulong[16];
         private int[] order;
         private bool cameraInitialized;
         private bool playerWasAlive;
@@ -64,10 +80,18 @@ namespace Ball.Runtime
         private Rect respawnFoodBounds;
         private readonly BodyOrder bodyOrder;
         private Rect foodBounds;
+        private Rect arenaGridBounds;
+        private float arenaWorldSize;
+        private int arenaRebuilds;
+        private const float ArenaGridSpacing=2f, ArenaCachePadding=64f;
         private bool threeDimensional;
         // Geometry is depth-tested by mass so every body's base, skin and
         // label occlude consistently when circles overlap.
         private float drawZ;
+        // Leave a full decoration band between adjacent bodies, including a
+        // 16-bit mobile depth buffer. The old .0005 step let a small body's
+        // text/ring/handshake pierce a larger body and could quantize to a tie.
+        private const float BodyDepthStep=.006f;
         private sealed class BodyOrder : IComparer<int>
         {
             public Body[] Bodies;
@@ -80,6 +104,11 @@ namespace Ball.Runtime
         public int ActiveBodies { get; private set; }
         public int VisibleSkinBodies { get; private set; }
         public int FoodMeshRebuilds { get; private set; }
+        public int VisibleMutualMarkers { get; private set; }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        public int ArenaRebuilds { get { return arenaRebuilds; } }
+        public Rect ArenaGridBounds { get { return arenaGridBounds; } }
+#endif
         public WorldRenderer()
         {
             bodyOrder=new BodyOrder();
@@ -92,9 +121,11 @@ namespace Ball.Runtime
             Camera.allowMSAA=true;
             material = new Material(Shader.Find("Ball/VertexColor"));
             foodMesh = CreateLayer("FoodBatch", 1); bodyMesh = CreateLayer("BodyBatch", 0); groundMesh = CreateLayer("Arena", 2);
-            virusMesh=CreateLayer("VirusBatch",.5f);
+            virusMesh=CreateLayer("VirusBatch",0);
             sporeMesh=CreateLayer("SporeBatch",.75f);
             officialSkinMesh=CreateLayer("OfficialSkins",0);
+            protectionMesh=CreateLayer("SpawnProtectionBatch",-.002f);
+            root.transform.Find("SpawnProtectionBatch").GetComponent<MeshRenderer>().sortingOrder=4;
             var skinRenderer=root.transform.Find("OfficialSkins").GetComponent<MeshRenderer>();
             skinRenderer.sortingOrder=3;
             skinTriangles=new List<int>[OfficialSkinCatalog.PageCount];
@@ -104,22 +135,20 @@ namespace Ball.Runtime
             nameFont=Resources.Load<Font>("Fonts/yuehei");
             if (nameFont == null) nameFont=Resources.Load<Font>("Fonts/NotoSansSC-Regular");
             if (nameFont == null) nameFont=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            if (nameFont != null)
-            {
-                for (int owner = 0; owner < 64; owner++)
-                    nameFont.RequestCharactersInTexture(PlayerIdentity.Name(owner), NameFontSize, FontStyle.Normal);
-            }
+            if (nameFont != null) Font.textureRebuilt += OnNameTextureRebuilt;
             ballMaterial=new Material(Shader.Find("Ball/Textured")); ballMaterial.mainTexture=Resources.Load<Texture2D>("Art/ball_huihui_1");
             virusMaterial=new Material(Shader.Find("Ball/Textured")); virusMaterial.mainTexture=Resources.Load<Texture2D>("Art/virus");
             foodMaterial=new Material(Shader.Find("Ball/Textured")); foodMaterial.mainTexture=Resources.Load<Texture2D>("Art/food_gradient");
             food3DMaterial=new Material(Shader.Find("Ball/Textured")); food3DMaterial.mainTexture=Resources.Load<Texture2D>("Art/food_star_atlas");
             root.transform.Find("FoodBatch").GetComponent<MeshRenderer>().sharedMaterial=foodMaterial;
-            root.transform.Find("SporeBatch").GetComponent<MeshRenderer>().sharedMaterial=ballMaterial;
+            sporeSkinMaterial=new Material(Shader.Find("Ball/Textured"));sporeSkinMaterial.mainTexture=SporeCatalog.Atlas;
+            sporeMaterials=new[]{sporeSkinMaterial,sporeSkinMaterial};
+            root.transform.Find("SporeBatch").GetComponent<MeshRenderer>().sharedMaterials=sporeMaterials;
             root.transform.Find("BodyBatch").GetComponent<MeshRenderer>().sharedMaterial=ballMaterial;
             root.transform.Find("VirusBatch").GetComponent<MeshRenderer>().sharedMaterial=virusMaterial;
             root.transform.Find("FoodBatch").GetComponent<MeshRenderer>().sortingOrder=0;
             root.transform.Find("SporeBatch").GetComponent<MeshRenderer>().sortingOrder=1;
-            root.transform.Find("VirusBatch").GetComponent<MeshRenderer>().sortingOrder=2;
+            root.transform.Find("VirusBatch").GetComponent<MeshRenderer>().sortingOrder=7;
             root.transform.Find("BodyBatch").GetComponent<MeshRenderer>().sortingOrder=3;
             nameMesh=CreateLayer("NameBatch",-.0002f);
             MeshRenderer nameRenderer=root.transform.Find("NameBatch").GetComponent<MeshRenderer>();
@@ -127,6 +156,15 @@ namespace Ball.Runtime
             if(nameFont!=null&&nameFont.material!=null) nameMaterial.mainTexture=nameFont.material.mainTexture;
             nameRenderer.sharedMaterial=nameFont!=null?nameMaterial:material;
             nameRenderer.sortingOrder=5;
+            directionMesh=CreateLayer("MovementDirectionBatch",0);
+            root.transform.Find("MovementDirectionBatch").GetComponent<MeshRenderer>().sortingOrder=6;
+            mutualMesh=CreateLayer("MutualFriendBatch",-.001f);
+            var mutualRenderer=root.transform.Find("MutualFriendBatch").GetComponent<MeshRenderer>();
+            mutualRenderer.sortingOrder=6;
+            var mutualTexture=Resources.Load<Texture2D>("Art/mutual_handshake");
+            mutualMaterial=new Material(Shader.Find("Ball/Textured")); mutualMaterial.mainTexture=mutualTexture;
+            mutualRenderer.sharedMaterial=mutualMaterial;
+            mutualAspect=mutualTexture!=null?(float)mutualTexture.width/Mathf.Max(1,mutualTexture.height):2f;
             for (int i = 0; i <= 128; i++) { float a = i * Mathf.PI * 2 / 128; circle[i] = new Vector2(Mathf.Cos(a),Mathf.Sin(a)); }
             for(int shape=0;shape<4;shape++)
             {
@@ -138,12 +176,36 @@ namespace Ball.Runtime
                 }
             }
             ApplyAppearance();
-            Clear(); Color line = new Color(.12f,.12f,.14f,.42f);
-            // A tighter static grid matches the reference while remaining a
-            // one-time mesh build, so it does not add per-frame allocations.
-            for (float i = 0; i <= 250; i += 2.0f) { Rect(i-.012f,0,.024f,250,line); Rect(0,i-.012f,250,.024f,line); }
-            Color border = new Color(.24f,.40f,.44f); Rect(0,0,250,.2f,border); Rect(0,250,250,.2f,border); Rect(0,0,.2f,250,border); Rect(250,0,.2f,250,border);
-            Commit(groundMesh);
+            RebuildArena(new Rect(-ArenaCachePadding,-ArenaCachePadding,250+ArenaCachePadding*2,250+ArenaCachePadding*2),250);
+        }
+        private void EnsureArena(float worldSize)
+        {
+            Vector3 center=Camera.transform.position;
+            float halfY=Camera.orthographicSize,halfX=halfY*Camera.aspect;
+            float left=center.x-halfX,right=center.x+halfX,bottom=center.y-halfY,top=center.y+halfY;
+            if(arenaWorldSize==worldSize&&left>=arenaGridBounds.xMin&&right<=arenaGridBounds.xMax&&
+                bottom>=arenaGridBounds.yMin&&top<=arenaGridBounds.yMax) return;
+            // Decorations follow the real camera, including map exterior.
+            // Cache whole grid cells so normal movement never rebuilds it.
+            float x=Mathf.Floor(left/ArenaGridSpacing)*ArenaGridSpacing-ArenaCachePadding;
+            float y=Mathf.Floor(bottom/ArenaGridSpacing)*ArenaGridSpacing-ArenaCachePadding;
+            float maxX=Mathf.Ceil(right/ArenaGridSpacing)*ArenaGridSpacing+ArenaCachePadding;
+            float maxY=Mathf.Ceil(top/ArenaGridSpacing)*ArenaGridSpacing+ArenaCachePadding;
+            RebuildArena(new Rect(x,y,maxX-x,maxY-y),worldSize);
+        }
+        private void RebuildArena(Rect bounds,float worldSize)
+        {
+            Clear(); Color line=new Color(.12f,.12f,.14f,.42f);
+            for(float x=bounds.xMin;x<=bounds.xMax;x+=ArenaGridSpacing)
+                Rect(x-.012f,bounds.yMin,.024f,bounds.height,line);
+            for(float y=bounds.yMin;y<=bounds.yMax;y+=ArenaGridSpacing)
+                Rect(bounds.xMin,y-.012f,bounds.width,.024f,line);
+            // These four lines still mark the physical map. Extending the
+            // decorative grid never changes its playable bounds.
+            Color border=new Color(.24f,.40f,.44f);
+            Rect(0,0,worldSize,.2f,border); Rect(0,worldSize,worldSize,.2f,border);
+            Rect(0,0,.2f,worldSize,border); Rect(worldSize,0,.2f,worldSize,border);
+            Commit(groundMesh);arenaGridBounds=bounds;arenaWorldSize=worldSize;arenaRebuilds++;
         }
         private Mesh CreateLayer(string name, float z)
         {
@@ -157,7 +219,7 @@ namespace Ball.Runtime
         {
             threeDimensional=AppearanceSettings.ThreeDimensional;
             root.transform.Find("BodyBatch").GetComponent<MeshRenderer>().sharedMaterial=threeDimensional?ballMaterial:material;
-            root.transform.Find("SporeBatch").GetComponent<MeshRenderer>().sharedMaterial=threeDimensional?ballMaterial:material;
+            root.transform.Find("SporeBatch").GetComponent<MeshRenderer>().sharedMaterials=sporeMaterials;
             root.transform.Find("FoodBatch").GetComponent<MeshRenderer>().sharedMaterial=threeDimensional?food3DMaterial:foodMaterial;
             foodVersion=-1; cachedFoodIds.Clear(); cachedFoodPositions.Clear();
         }
@@ -251,7 +313,7 @@ namespace Ball.Runtime
         { mesh.Clear(); mesh.SetVertices(vertices); mesh.SetColors(colors); mesh.SetUVs(0,uvs); mesh.SetTriangles(triangles,0,false); mesh.RecalculateBounds(); }
         private void CommitNames()
         { nameMesh.Clear(); nameMesh.SetVertices(nameVertices); nameMesh.SetColors(nameColors); nameMesh.SetUVs(0,nameUvs); nameMesh.SetTriangles(nameTriangles,0,false); nameMesh.RecalculateBounds(); }
-        private void AddName(string text, V2 center, float worldFontSize, Color tint, float z)
+        private void AddName(string text, V2 center, float worldFontSize, Color tint, float z, int greenPrefixLength=0)
         {
             if (nameFont == null || string.IsNullOrEmpty(text)) return;
             float scale = worldFontSize / NameFontSize;
@@ -280,7 +342,8 @@ namespace Ball.Runtime
                 int start=nameVertices.Count;
                 nameVertices.Add(new Vector3(x0,y0,z)); nameVertices.Add(new Vector3(x1,y0,z));
                 nameVertices.Add(new Vector3(x1,y1,z)); nameVertices.Add(new Vector3(x0,y1,z));
-                for(int q=0;q<4;q++) nameColors.Add(tint);
+                Color glyphColor=i<greenPrefixLength?TeamPrefixColor:tint;
+                for(int q=0;q<4;q++) nameColors.Add(glyphColor);
                 nameUvs.Add(glyph.uvBottomLeft); nameUvs.Add(glyph.uvBottomRight);
                 nameUvs.Add(glyph.uvTopRight); nameUvs.Add(glyph.uvTopLeft);
                 nameTriangles.Add(start); nameTriangles.Add(start+1); nameTriangles.Add(start+2);
@@ -288,6 +351,30 @@ namespace Ball.Runtime
                 x += glyph.advance * scale;
             }
         }
+        private static int PresentedSkinId(IMatchReadModel simulation,int owner)
+        {
+            if(simulation.Config.Mode!=GameMode.Teams)return PlayerIdentity.SkinId(owner);
+            // Only this client's controlled player may opt out. ObservedSlot is
+            // someone else's identity when spectating; never override that skin.
+            var scene=simulation as ReplicatedScene;
+            int localOwner=scene==null?0:scene.ControlledSlot;
+            if(localOwner>=0&&owner==localOwner&&AppearanceSettings.ShowPersonalTeamSkin)
+                return PlayerIdentity.SkinId(owner);
+            return TeamPresentation.SkinId(simulation.Team(owner));
+        }
+
+        private string PresentedName(IMatchReadModel simulation,int owner,out int prefixLength)
+        {
+            string raw=PlayerIdentity.Name(owner);
+            string prefix=simulation.Config.Mode==GameMode.Teams?TeamPresentation.Prefix(simulation.Team(owner)):string.Empty;
+            if(ownerRawNames[owner]!=raw||ownerTeamPrefixes[owner]!=prefix||ownerDisplayNames[owner]==null)
+            {
+                ownerRawNames[owner]=raw;ownerTeamPrefixes[owner]=prefix;
+                ownerDisplayNames[owner]=string.IsNullOrEmpty(prefix)?raw:prefix+raw;
+            }
+            prefixLength=prefix.Length;return ownerDisplayNames[owner];
+        }
+
         private bool CachedFoodChanged(IMatchReadModel simulation)
         {
             int index=0;
@@ -305,11 +392,78 @@ namespace Ball.Runtime
             Render(simulation, alpha, delta, 0, null);
         }
         private int observedOwner;
+        private int[] renderedGenerations;
+        private uint[] renderedPresentationEpochs;
+        private V2 networkCameraVelocity;
+        private V2[] renderedFeedPositions;
+        private int[] renderedFeedLives;
+        private bool[] renderedOwnedFeeds;
+        private readonly V2[] previousFeedPositions=new V2[1024];
+        private readonly int[] previousFeedLives=new int[1024];
+        private readonly bool[] previousOwnedFeeds=new bool[1024];
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        public bool TryGetFeedPosition(int index,out int life,out V2 position)
+        {
+            life=0; position=new V2();
+            if(renderedFeedLives==null||index<0||index>=renderedFeedLives.Length||renderedFeedLives[index]==0) return false;
+            life=renderedFeedLives[index]; position=renderedFeedPositions[index]; return true;
+        }
+#endif
+        public bool TryGetBodyPosition(int index, out V2 position)
+        {
+            position = new V2();
+            if (positions == null || index < 0 || index >= positions.Length || !drawnBodies[index]) return false;
+            position = positions[index]; return true;
+        }
+        public bool TryGetCompassBody(int index,out V2 position,out float radius)
+        {
+            position=new V2();radius=0;
+            if(presentedBodies==null||index<0||index>=presentedBodies.Length||!presentedBodies[index].Active) return false;
+            position=positions[index];radius=radii[index];return true;
+        }
+        private NetworkPresentation compassPresentation;
+        public bool TryGetCompassPlayer(IMatchReadModel model,int owner,out V2 position)
+        {
+            position=default;
+            var scene=model as ReplicatedScene;
+            if(scene!=null&&scene.TeamLocationsEnabled)
+            {
+                if(!scene.TryGetTeamLocation(owner,out position))return false;
+                V2 displayed;
+                if(compassPresentation!=null&&compassPresentation.TryTeamLocation(owner,out displayed))position=displayed;
+                return true;
+            }
+            bool found=false;Vector2 min=new Vector2(float.MaxValue,float.MaxValue),max=new Vector2(float.MinValue,float.MinValue);
+            for(int id=owner*16;id<(owner+1)*16;id++)
+            {
+                V2 point;float radius;if(!TryGetCompassBody(id,out point,out radius))continue;
+                min=Vector2.Min(min,new Vector2(point.X-radius,point.Y-radius));
+                max=Vector2.Max(max,new Vector2(point.X+radius,point.Y+radius));found=true;
+            }
+            if(found)position=new V2((min.x+max.x)*.5f,(min.y+max.y)*.5f);
+            return found;
+        }
+        public bool TryGetBodyVisual(int index,out NetworkPresentation.BodyPresentationSample sample,out float radius)
+        {
+            sample=new NetworkPresentation.BodyPresentationSample(); radius=0; V2 position;
+            if(!TryGetBodyPosition(index,out position)) return false;
+            sample=new NetworkPresentation.BodyPresentationSample { Position=position,Velocity=presentedBodies[index].Velocity,
+                LifeGeneration=renderedGenerations[index],Epoch=renderedPresentationEpochs[index],Mass=presentedBodies[index].Mass,
+                Owner=presentedBodies[index].Owner,SpawnVersion=presentedSpawnVersions[index],BornAt=presentedBirthTimes[index] };
+            sample.VisualIdentity=renderedStableIdentities[index];
+            radius=radii[index];
+            return true;
+        }
         public void Render(IMatchReadModel simulation, float alpha, float delta, int owner)
         { Render(simulation, alpha, delta, owner, null); }
         public void Render(IMatchReadModel simulation, float alpha, float delta, int owner, NetworkPrediction prediction)
+        { Render(simulation, alpha, delta, owner, prediction, null); }
+        public void Render(IMatchReadModel simulation, float alpha, float delta, int owner, NetworkPrediction prediction,
+            NetworkPresentation presentation)
         {
             if(owner<0||owner>=simulation.Config.Players) throw new System.ArgumentOutOfRangeException("owner");
+            compassPresentation=presentation;
+            TeamPresentation.Bind(simulation);
             if(observedOwner!=owner) { observedOwner=owner; playerWasAlive=false; }
             if(threeDimensional!=AppearanceSettings.ThreeDimensional) ApplyAppearance();
             alpha=Mathf.Clamp01(alpha); delta=Mathf.Clamp(delta,0,.1f);
@@ -318,39 +472,108 @@ namespace Ball.Runtime
             {
                 int count=simulation.Bodies.Length;
                 positions=new V2[count]; radii=new float[count]; bodyDepths=new float[count]; visualStates=new BodyVisualState[count]; order=new int[count];
+                presentedBodies=new Body[count]; presentedSpawnVersions=new int[count]; presentedBirthTimes=new double[count]; drawnBodies=new bool[count];
+                renderedGenerations=new int[count];
+                renderedPresentationEpochs=new uint[count];
+                renderedStableIdentities=new ulong[count];
                 nameOwner=new int[count];
                 nameText=new string[count];
                 for(int i=0;i<count;i++) nameOwner[i]=-1;
-                bodyOrder.Bodies=simulation.Bodies;
             }
             int bodyCount=0;
-            bool spawned=spawnVersion!=simulation.SpawnVersions[owner]||!playerWasAlive;
-            for(int i=0;i<simulation.Bodies.Length;i++) if(simulation.Bodies[i].Active)
+            System.Array.Copy(visualStates,owner*16,previousOwnedVisualStates,0,16);
+            System.Array.Copy(renderedStableIdentities,owner*16,previousOwnedStableIdentities,0,16);
+            bool offlineSpawned=spawnVersion!=simulation.SpawnVersions[owner]||!playerWasAlive;
+            bool networkRelocated=false;
+            for(int i=0;i<simulation.Bodies.Length;i++)
             {
+                drawnBodies[i]=false;
+                renderedStableIdentities[i]=0;
                 Body body=simulation.Bodies[i];
+                uint presentationEpoch=0; int presentedSpawn=body.Active?simulation.SpawnVersions[body.Owner]:0; double bornAt=-1;
+                V2 point;
+                bool bridgedOwnedTransition=false;
+                if(presentation!=null)
+                {
+                    NetworkPresentation.BodyPresentationSample sample;
+                    Body ownedBody;
+                    if(prediction!=null && prediction.Owned.ControlsSlot(i))
+                    {
+                        if(!prediction.Owned.TryBodySample(i,out ownedBody))
+                        { presentedBodies[i]=new Body(); renderedGenerations[i]=0; renderedPresentationEpochs[i]=0; continue; }
+                        if(renderedPresentationEpochs[i]!=0 && renderedPresentationEpochs[i]!=prediction.Owned.PresentationEpoch &&
+                            presentedBodies[i].Active && presentedBodies[i].Generation==ownedBody.Generation &&
+                            prediction.Owned.BridgeFromRendered(i,ownedBody.Generation,positions[i]))
+                        { prediction.Owned.TryBodySample(i,out ownedBody); bridgedOwnedTransition=true; }
+                        // Local births retain their scoped visual identity
+                        // when the receipt assigns a different canonical slot.
+                        // Shared physics also predicts same-owner merges.
+                        sample=new NetworkPresentation.BodyPresentationSample { Owner=ownedBody.Owner,
+                            Position=ownedBody.Position,Velocity=ownedBody.Velocity,Mass=ownedBody.Mass,
+                            LifeGeneration=ownedBody.Generation,SpawnVersion=simulation.SpawnVersions[owner],Epoch=prediction.Owned.PresentationEpoch,
+                            BornAt=prediction.Owned.BodyBirthTime(i) };
+                        sample.VisualIdentity=prediction.Owned.BodyVisualIdentity(i);
+                    }
+                    else
+                    {
+                        if(prediction!=null && i/16==owner && renderedPresentationEpochs[i]==prediction.Owned.PresentationEpoch &&
+                            presentedBodies[i].Active && presentation.BridgeOwnedFromRendered(i,presentedBodies[i].Generation,positions[i]))
+                            bridgedOwnedTransition=true;
+                        if(!presentation.TryBodySample(i,i/16==owner,out sample))
+                        { presentedBodies[i]=new Body(); renderedGenerations[i]=0; renderedPresentationEpochs[i]=0; continue; }
+                        if(prediction!=null && i/16==owner)
+                            sample.VisualIdentity=prediction.Owned.CanonicalBodyVisualIdentity(i,sample.LifeGeneration);
+                    }
+                    body=new Body { Active=true,Owner=sample.Owner,ExternalId=i,Generation=sample.LifeGeneration,Mass=sample.Mass,Position=sample.Position,Velocity=sample.Velocity };
+                    presentationEpoch=sample.Epoch; presentedSpawn=sample.SpawnVersion; bornAt=sample.BornAt; point=sample.Position;
+                    renderedStableIdentities[i]=sample.VisualIdentity;
+                }
+                else
+                {
+                    if(!body.Active) { presentedBodies[i]=new Body(); renderedGenerations[i]=0; renderedPresentationEpochs[i]=0; continue; }
+                    bool newLife=renderedGenerations[i]!=body.Generation||(body.Owner==owner&&offlineSpawned);
+                    point=NetworkPrediction.PresentationPosition(body,alpha,body.Owner==owner?prediction:null,newLife);
+                }
                 // A new life has no position history in the old camera space.
-                positions[i]=body.Owner==owner&&spawned?body.Position:body.Previous+(body.Position-body.Previous)*alpha;
-                if(body.Owner==owner&&!spawned&&prediction!=null) positions[i]+=prediction.Offset(body);
-                radii[i]=visualStates[i].Advance(body.Generation,body.Mass,delta);
+                if(presentation!=null && !bridgedOwnedTransition && body.Owner==owner && renderedGenerations[i]==body.Generation &&
+                    renderedPresentationEpochs[i]!=0 && renderedPresentationEpochs[i]!=presentationEpoch)
+                    networkRelocated=true;
+                positions[i]=point; presentedBodies[i]=body;
+                presentedSpawnVersions[i]=presentedSpawn; presentedBirthTimes[i]=bornAt;
+                renderedGenerations[i]=body.Generation;
+                renderedPresentationEpochs[i]=presentationEpoch;
+                if(renderedStableIdentities[i]!=0)
+                {
+                    visualStates[i]=new BodyVisualState();
+                    for(int old=0;old<16;old++) if(previousOwnedStableIdentities[old]==renderedStableIdentities[i])
+                    { visualStates[i]=previousOwnedVisualStates[old]; break; }
+                    radii[i]=visualStates[i].Advance(renderedStableIdentities[i],body.Mass,delta);
+                }
+                else radii[i]=visualStates[i].Advance(body.Generation,body.Mass,delta);
                 order[bodyCount++]=i;
             }
             // Stable layer order prevents slot reuse from shuffling transparent overlap.
+            // A baseline can replace Bodies without changing its capacity.
+            bodyOrder.Bodies=presentedBodies;
             System.Array.Sort(order,0,bodyCount,bodyOrder);
             // Reserve room for a body's skin and text before the next larger
             // body. Mass-based depths could be closer than the layer offsets.
-            for(int n=0;n<bodyCount;n++) bodyDepths[order[n]]=-.002f-n*.0005f;
+            AssignWorldDepths(simulation,bodyCount);
             ActiveBodies=bodyCount;
             V2 center = new V2(); float mass = 0;
             float minX=float.PositiveInfinity,minY=float.PositiveInfinity,maxX=float.NegativeInfinity,maxY=float.NegativeInfinity;
             bool hasPlayerBody = false;
-            for (int i=owner*16;i<(owner+1)*16;i++) if(simulation.Bodies[i].Active)
+            int visibleSpawnVersion=spawnVersion;
+            for (int i=owner*16;i<(owner+1)*16;i++) if(presentedBodies[i].Active)
             {
-                Body b = simulation.Bodies[i]; V2 p=positions[i]; float r=radii[i]; hasPlayerBody=true; center += p * b.Mass; mass += b.Mass;
+                Body b = presentedBodies[i]; V2 p=positions[i]; float r=radii[i]; hasPlayerBody=true; center += p * b.Mass; mass += b.Mass;
+                visibleSpawnVersion=presentedSpawnVersions[i];
                 minX=Mathf.Min(minX,p.X-r); minY=Mathf.Min(minY,p.Y-r);
                 maxX=Mathf.Max(maxX,p.X+r); maxY=Mathf.Max(maxY,p.Y+r);
             }
             if (hasPlayerBody && mass > 0)
             {
+                bool spawned=!playerWasAlive||spawnVersion!=visibleSpawnVersion;
                 center /= mass; PlayerCenter = center;
                 // PlayerBase.GetPlayerView centers the view on the enclosing
                 // rectangle, independent of the mass-weighted steering center.
@@ -362,7 +585,8 @@ namespace Ball.Runtime
                 Vector3 target=new Vector3((minX+maxX)*.5f,(minY+maxY)*.5f,-10);
                 if(spawned)
                 {
-                    spawnVersion=simulation.SpawnVersions[owner];
+                    networkCameraVelocity=new V2();
+                    spawnVersion=visibleSpawnVersion;
                     // Re-anchor immediately; only the new spawn's local zoom
                     // eases. Neither position nor size inherits the death view.
                     respawnDuration=.85f;
@@ -393,30 +617,97 @@ namespace Ball.Runtime
                     // threshold or retained maximum from previous snapshots.
                     if(Mathf.Abs(size-Camera.orthographicSize)>.01f)
                         Camera.orthographicSize=Mathf.Lerp(Camera.orthographicSize,size,Mathf.Clamp01(delta*5f));
-                    Camera.transform.position=target;
+                    if(presentation!=null && !networkRelocated)
+                    {
+                        var current=Camera.transform.position;
+                        V2 followed=NetworkPresentation.SmoothCamera(new V2(current.x,current.y),new V2(target.x,target.y),ref networkCameraVelocity,delta);
+                        Camera.transform.position=new Vector3(followed.X,followed.Y,-10);
+                    }
+                    else { networkCameraVelocity=new V2(); Camera.transform.position=target; }
                 }
                 // Only a genuinely out-of-view fragment requires an immediate
                 // containment correction (e.g. a new split), not the padded
                 // target exceeding an arbitrary growth threshold.
+                if(presentation!=null)
+                {
+                    var cameraPosition=Camera.transform.position;
+                    float requiredY=Mathf.Max(maxY-cameraPosition.y,cameraPosition.y-minY);
+                    float requiredX=Mathf.Max(maxX-cameraPosition.x,cameraPosition.x-minX)/aspect;
+                    extent=Mathf.Max(extent,Mathf.Max(requiredY,requiredX));
+                }
                 Camera.orthographicSize=Mathf.Max(Camera.orthographicSize,extent);
             }
             playerWasAlive=hasPlayerBody;
+            // No current entity geometry is pending here: all body work
+            // above only populated presentation arrays. Arena may safely use
+            // the shared mesh lists before the virus/spore/body batches.
+            EnsureArena(simulation.Config.WorldSize);
             Clear();
             for(int i=0;i<simulation.Viruses.Length;i++) if(simulation.VirusActive[i])
-                SpriteQuad(simulation.VirusPrevious[i]+(simulation.Viruses[i]-simulation.VirusPrevious[i])*alpha,BodyVisualState.DisplayRadius(simulation.VirusMass[i])*1.17f,Color.white);
-            Commit(virusMesh); Clear();
+            {
+                var replicated=simulation as ReplicatedScene;
+                V2 position=presentation==null || replicated==null
+                    ? simulation.VirusPrevious[i]+(simulation.Viruses[i]-simulation.VirusPrevious[i])*alpha
+                    : presentation.VirusPosition(i,simulation.Viruses[i],replicated.VirusLifeGeneration(i),true);
+                drawZ=virusDepths[i];SpriteQuad(position,BodyVisualState.DisplayRadius(simulation.VirusMass[i])*1.17f,Color.white);
+            }
+            Commit(virusMesh); Clear();BeginSporeBatch();
             // Render only visible bodies; simulation continues for the entire arena.
             Vector3 view=Camera.transform.position; float halfY=Camera.orthographicSize,halfX=halfY*Camera.aspect;
             Rect visible=new Rect(view.x-halfX-.8f,view.y-halfY-.8f,halfX*2+1.6f,halfY*2+1.6f);
-            for(int i=simulation.Config.FoodCount;i<simulation.Pellets.Length;i++) if(simulation.Pellets[i].Active)
+            int dynamicCount=simulation.Pellets.Length-simulation.Config.FoodCount;
+            if(renderedFeedLives==null||renderedFeedLives.Length!=dynamicCount)
+            { renderedFeedLives=new int[dynamicCount]; renderedFeedPositions=new V2[dynamicCount]; renderedOwnedFeeds=new bool[dynamicCount]; }
+            System.Array.Copy(renderedFeedPositions,previousFeedPositions,dynamicCount);
+            System.Array.Copy(renderedFeedLives,previousFeedLives,dynamicCount);
+            System.Array.Copy(renderedOwnedFeeds,previousOwnedFeeds,dynamicCount);
+            for(int i=simulation.Config.FoodCount;i<simulation.Pellets.Length;i++)
             {
-                Pellet p=simulation.Pellets[i]; V2 position=p.Previous+(p.Position-p.Previous)*alpha;
-                float radius=BodyVisualState.DisplayRadius(p.Mass);
+                V2 position; float feedMass; int feedColor,feedLife,feedProducer=-1;
+                int dynamicIndex=i-simulation.Config.FoodCount;
+                bool wasOwnedFeed=renderedOwnedFeeds[dynamicIndex];
+                int previousLife=renderedFeedLives[dynamicIndex]; V2 previousPoint=renderedFeedPositions[dynamicIndex];
+                renderedFeedLives[dynamicIndex]=0; renderedOwnedFeeds[dynamicIndex]=false;
+                if(presentation!=null) {
+                    if(wasOwnedFeed && (prediction==null || !prediction.Owned.ActionPredictionActive))
+                        presentation.BridgeFeedFromRendered(dynamicIndex,previousLife,previousPoint);
+                    NetworkPresentation.FeedPresentationSample sample;
+                    if(!presentation.TryFeedSample(i-simulation.Config.FoodCount,out sample)) continue;
+                    if(prediction!=null && prediction.Owned.SuppressesBufferedFeed(i,sample.LifeGeneration)) continue;
+                    position=sample.Position; feedMass=sample.Mass; feedColor=sample.Color; feedLife=sample.LifeGeneration;
+                    feedProducer=sample.ProducerSlot;
+                } else {
+                    Pellet p=simulation.Pellets[i]; if(!p.Active) continue;
+                    position=p.Previous+(p.Position-p.Previous)*alpha; feedMass=p.Mass; feedColor=p.Color; feedLife=p.LifeGeneration;
+                }
+                float radius=BodyVisualState.DisplayRadius(feedMass);
                 if(Mathf.Abs(position.X-view.x)>halfX+radius||Mathf.Abs(position.Y-view.y)>halfY+radius) continue;
-                if(threeDimensional) SpriteQuad(position,radius,Palette[p.Color%6]);
-                else Disc(position,radius,Palette[p.Color%6],CircleSides(radius));
+                renderedFeedLives[i-simulation.Config.FoodCount]=feedLife;
+                renderedFeedPositions[i-simulation.Config.FoodCount]=position;
+                DrawSpore(position,radius,FeedSporeSkin(simulation,i,feedLife,feedProducer));
             }
-            Commit(sporeMesh);
+            if(prediction!=null && prediction.Owned.ActionPredictionActive)
+                for(int n=0;n<prediction.Owned.PredictedActionFeedCount;n++)
+                {
+                    var sample=prediction.Owned.ActionFeedSample(n); V2 position=sample.Position;
+                    float radius=BodyVisualState.DisplayRadius(sample.Mass);
+                    if(Mathf.Abs(position.X-view.x)>halfX+radius||Mathf.Abs(position.Y-view.y)>halfY+radius) continue;
+                    if(sample.EntityId!=0)
+                    {
+                        int slot=(int)(uint)sample.EntityId-1-simulation.Config.FoodCount;
+                        if(slot>=0&&slot<dynamicCount)
+                        {
+                            if(!previousOwnedFeeds[slot] && previousFeedLives[slot]==sample.LifeGeneration &&
+                                prediction.Owned.BridgeActionFeedFromRendered(sample.VisualIdentity,sample.LifeGeneration,previousFeedPositions[slot]))
+                            { sample=prediction.Owned.ActionFeedSample(n); position=sample.Position; }
+                            renderedFeedLives[slot]=sample.LifeGeneration; renderedFeedPositions[slot]=position; renderedOwnedFeeds[slot]=true;
+                        }
+                    }
+                    var ownerScene=simulation as ReplicatedScene;
+                    int localOwner=ownerScene==null?0:ownerScene.ControlledSlot;
+                    DrawSpore(position,radius,SporeAppearance.ForOwner(localOwner,localOwner));
+                }
+            CommitSpores();
             bool outsideFoodCache=!foodBounds.Contains(visible.min)||!foodBounds.Contains(visible.max);
             bool foodChanged=foodVersion!=simulation.StaticFoodVersion;
             if(outsideFoodCache || (foodChanged&&(foodVersion<0||CachedFoodChanged(simulation))))
@@ -436,65 +727,92 @@ namespace Ball.Runtime
             Clear();
             for(int n=0;n<bodyCount;n++)
             {
-                int i=order[n]; Body b=simulation.Bodies[i]; float r=radii[i];
+                int i=order[n]; Body b=presentedBodies[i]; float r=radii[i];
                 V2 p=positions[i];
                 if(Mathf.Abs(p.X-view.x)>halfX+r||Mathf.Abs(p.Y-view.y)>halfY+r) continue;
+                drawnBodies[i]=true;
                 int team=simulation.Config.Mode==GameMode.Teams?simulation.Team(b.Owner):-1;
                 Color tint=team>=0?TeamPresentation.Color(team):Palette[b.Owner%Palette.Length];
                 OfficialSkinCatalog.Skin skin;
-                if(OfficialSkinCatalog.TryGet(PlayerIdentity.SkinId(b.Owner),out skin)) continue;
+                if(OfficialSkinCatalog.TryGet(PresentedSkinId(simulation,b.Owner),out skin)) continue;
                 drawZ=bodyDepths[i];
                 if(threeDimensional) SpriteQuad(p,r,tint); else Disc(p,r,tint,CircleSides(r));
             }
             Commit(bodyMesh);
-            ClearNameMesh();
-            // Build one shared glyph mesh. Text/name changes request glyphs
-            // from the atlas once; subsequent frames only rewrite the small
-            // visible set's positions, matching NGUI's shared UIDrawCall path.
+            // Resolve the visible set first. The shared dynamic font can be
+            // rebuilt by UI text even when no nickname changes this frame.
             int namesShown=0;
             for(int n=bodyCount-1;n>=0&&namesShown<MaxVisibleNames;n--)
             {
-                int i=order[n]; Body b=simulation.Bodies[i]; float r=radii[i]; V2 p=positions[i];
+                int i=order[n]; Body b=presentedBodies[i]; float r=radii[i]; V2 p=positions[i];
                 if(Mathf.Abs(p.X-view.x)>halfX+r||Mathf.Abs(p.Y-view.y)>halfY+r) continue;
                 float ballPixels=r*Camera.pixelHeight/(2*Camera.orthographicSize);
                 float diameterPixels=ballPixels*2f;
                 if(diameterPixels<NameMinDiameterPixels||nameFont==null) continue;
-                string currentName=PlayerIdentity.Name(b.Owner);
+                int prefixLength;
+                string currentName=PresentedName(simulation,b.Owner,out prefixLength);
+                int observerTeam=simulation.Config.ExternalTeamId(owner);
+                if(observerTeam<=0||simulation.Config.ExternalTeamId(b.Owner)!=observerTeam)prefixLength=0;
                 if(nameOwner[i]!=b.Owner||nameText[i]!=currentName)
                 {
                     nameOwner[i]=b.Owner; nameText[i]=currentName;
-                    nameFont.RequestCharactersInTexture(nameText[i],NameFontSize,FontStyle.Normal);
                 }
-                // The native UILabel is attached to the ball transform, so
-                // its printed size follows the projected ball diameter. It
-                // has no shrink-to-fit/max-width setting in the exported
-                // prefab; long names may therefore cross the rim as in the
-                // reference client.
-                float namePixels=diameterPixels*NameScreenRatio;
-                float targetScale=namePixels*2*Camera.orthographicSize/Mathf.Max(1,Camera.pixelHeight);
-                AddName(nameText[i],p,targetScale,NameColor,bodyDepths[i]); namesShown++;
+                visibleNameSlots[namesShown]=i;visibleNamePrefixes[namesShown]=prefixLength;namesShown++;
             }
-            CommitNames();
+            visibleNameCount=namesShown;RefreshNameMesh(true);
+            Clear();VisibleMutualMarkers=0;
+            for(int n=0;n<bodyCount;n++)
+            {
+                int i=order[n];Body b=presentedBodies[i];V2 p=positions[i];float r=radii[i];
+                if(!PlayerIdentity.IsMutual(b.Owner)||Mathf.Abs(p.X-view.x)>halfX+r||Mathf.Abs(p.Y-view.y)>halfY+r) continue;
+                float diameter=r*Camera.pixelHeight/Camera.orthographicSize;
+                if(diameter<24) continue;
+                float size=Mathf.Min(diameter*.32f,Mathf.Clamp(diameter*.18f,14,22))*2*Camera.orthographicSize/Mathf.Max(1,Camera.pixelHeight);
+                drawZ=bodyDepths[i]-.001f;
+                Handshake(new V2(p.X,p.Y+r*.60f),size);
+                VisibleMutualMarkers++;
+            }
+            Commit(mutualMesh);
             Clear();
             foreach(List<int> indices in skinTriangles) indices.Clear();
             VisibleSkinBodies=0;
             for(int n=0;n<bodyCount;n++)
             {
-                int i=order[n]; Body b=simulation.Bodies[i];
+                int i=order[n]; Body b=presentedBodies[i];
                 float r=radii[i]; V2 p=positions[i];
                 if(Mathf.Abs(p.X-view.x)>halfX+r||Mathf.Abs(p.Y-view.y)>halfY+r) continue;
                 drawZ=bodyDepths[i];
                 OfficialSkinCatalog.Skin skin;
-                if(OfficialSkinCatalog.TryGet(PlayerIdentity.SkinId(b.Owner),out skin)) { DrawSkin(p,r,skin); VisibleSkinBodies++; }
+                if(OfficialSkinCatalog.TryGet(PresentedSkinId(simulation,b.Owner),out skin)) { DrawSkin(p,r,skin); VisibleSkinBodies++; }
             }
             CommitSkins();
+            RenderSpawnProtection(simulation,bodyCount,view,halfX,halfY);
+            RenderMovementIndicators(owner);
         }
         public void Dispose()
         {
+            namesDisposed=true;Font.textureRebuilt-=OnNameTextureRebuilt;
+            Release(mutualMesh);
+            Release(protectionMesh);
+            Release(directionMesh);
             Release(root); Release(foodMesh); Release(sporeMesh); Release(bodyMesh); Release(nameMesh); Release(officialSkinMesh);
             Release(groundMesh); Release(virusMesh); Release(material); Release(ballMaterial); Release(virusMaterial);
-            Release(foodMaterial); Release(food3DMaterial); Release(nameMaterial);
+            Release(foodMaterial); Release(food3DMaterial); Release(nameMaterial); Release(mutualMaterial);
+            Release(sporeSkinMaterial);Release(remoteSporeMaterial);worldSporeAtlas?.Dispose();
             foreach(Material skinMaterial in skinMaterials) if(skinMaterial!=null) Release(skinMaterial);
+        }
+        // One shared textured batch preserves the supplied icon's aspect ratio.
+        private void Handshake(V2 p,float s)
+        {
+            float halfWidth=s*.625f,halfHeight=halfWidth/mutualAspect;
+            int n=vertices.Count;
+            vertices.Add(new Vector3(p.X-halfWidth,p.Y-halfHeight,drawZ));
+            vertices.Add(new Vector3(p.X+halfWidth,p.Y-halfHeight,drawZ));
+            vertices.Add(new Vector3(p.X+halfWidth,p.Y+halfHeight,drawZ));
+            vertices.Add(new Vector3(p.X-halfWidth,p.Y+halfHeight,drawZ));
+            for(int i=0;i<4;i++) colors.Add(Color.white);
+            uvs.Add(Vector2.zero);uvs.Add(Vector2.right);uvs.Add(Vector2.one);uvs.Add(Vector2.up);
+            triangles.Add(n);triangles.Add(n+1);triangles.Add(n+2);triangles.Add(n);triangles.Add(n+2);triangles.Add(n+3);
         }
         private static void Release(Object value)
         { if(Application.isPlaying) Object.Destroy(value); else Object.DestroyImmediate(value); }

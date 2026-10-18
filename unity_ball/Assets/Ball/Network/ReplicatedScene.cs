@@ -8,11 +8,33 @@ using Google.Protobuf;
 
 namespace Ball.Network
 {
-    public sealed class ReplicatedScene : IMatchReadModel
+    public readonly struct ActionBirthReceiptSummary
     {
+        public readonly uint ReceiptSeq;
+        public readonly uint SpawnVersion;
+        public readonly ActionDisposition Disposition;
+        public readonly ActionBirthKind Kind;
+        public readonly int BirthCount;
+
+        internal ActionBirthReceiptSummary(ActionBirthReceipt receipt)
+        {
+            ReceiptSeq = receipt.ReceiptSeq;
+            SpawnVersion = receipt.SpawnVersion;
+            Disposition = receipt.Disposition;
+            Kind = receipt.Kind;
+            BirthCount = receipt.Births.Count;
+        }
+    }
+
+    public sealed class ReplicatedScene : IMatchReadModel, ISpawnProtectionReadModel
+    {
+        public MatchFeedbackState Feedback { get; } = new MatchFeedbackState();
+        public float SpawnProtectionRemaining(int owner)
+        { return Ready&&owner>=0&&owner<SpawnVersions.Length?Feedback.ProtectionRemaining(owner,SpawnVersions[owner],ServerTick):0; }
         public MatchConfig Config { get; private set; }
         public Body[] Bodies { get; private set; }
         public Pellet[] Pellets { get; private set; }
+        public int[] FeedProducerSlots { get; private set; }
         public V2[] Viruses { get; private set; }
         public V2[] VirusPrevious { get; private set; }
         public V2[] VirusVelocity { get; private set; }
@@ -35,8 +57,52 @@ namespace Ball.Network
         public uint SessionGeneration { get; private set; }
         public uint SubscriptionGeneration { get; private set; }
         public uint BaselineId { get; private set; }
+        public OwnedSimulationState OwnedState { get; private set; }
+        public uint ProcessedOwnedControlSequence { get; private set; }
+        public uint ProcessedOwnedSplitSequence { get; private set; }
+        private ActionBirthState actionBirths;
+        public bool ActionBirthsEnabled { get { return actionBirths != null; } }
+        public bool AllowEnemyBodyIngestions { get; set; }
+        public bool HasEnemyBodyIngestions { get; private set; }
+        public uint EnemyBodyIngestions { get; private set; }
+        public bool AllowPackedOwnedPhysics { get; set; }
+        public bool PackedOwnedPhysicsEnabled { get; private set; }
+        public bool AllowTeamLocations { get; set; }
+        public bool TeamLocationsEnabled { get; private set; }
+        public bool TryGetTeamLocation(int owner, out V2 position)
+        {
+            position = default;
+            PlayerView player;
+            if (!Ready || !TeamLocationsEnabled || owner < 0 || !players.TryGetValue((uint)owner, out player) || player.TeamLocation == null) return false;
+            position = new V2(player.TeamLocation.X / (float)coordinateScale, player.TeamLocation.Y / (float)coordinateScale);
+            return true;
+        }
+        public ActionBirthState ActionBirths { get { return actionBirths == null ? null : actionBirths.Clone(); } }
+        // Scalar observation must not clone a cumulative journal or expose the
+        // private protobuf objects used by presentation and validation.
+        public int ActionBirthReceiptCount { get { return actionBirths == null ? 0 : actionBirths.Receipts.Count; } }
+        public bool TryGetActionBirthReceipt(int index, out ActionBirthReceiptSummary value)
+        {
+            if (actionBirths == null || (uint)index >= (uint)actionBirths.Receipts.Count)
+            {
+                value = default;
+                return false;
+            }
+            value = new ActionBirthReceiptSummary(actionBirths.Receipts[index]);
+            return true;
+        }
+        // Only validated copies enter this slot. Network presentation reads
+        // the immutable snapshot; callers outside this assembly receive clones.
+        internal ActionBirthState VerifiedActionBirths { get { return actionBirths; } }
         public ViewRect View { get; private set; }
         public bool Ready { get { return Config != null; } }
+        // Count the complete committed roster, including dead/off-screen or
+        // disconnected human seats. Bodies and AOI are not participant counts.
+        public int HumanPlayerCount
+        {
+            get { int count=0;foreach(var player in players.Values)if(!player.Bot)count++;return count; }
+        }
+        public bool HeldFeed80Enabled {get;private set;}
         public float Remaining { get { return Ready ? Math.Max(0, Config.Duration - ServerTick * MatchConfig.Step) : 0; } }
         private Dictionary<ulong, Entity> entities = new Dictionary<ulong, Entity>();
         private Dictionary<uint, PlayerView> players = new Dictionary<uint, PlayerView>();
@@ -76,12 +142,13 @@ namespace Ball.Network
         private readonly Dictionary<PlayerView, int> retainedPlayers = new Dictionary<PlayerView, int>(new ReferenceComparer<PlayerView>());
         private readonly bool[] virusKnown = new bool[64];
         private readonly uint[] virusGenerations = new uint[64];
+        public uint VirusLifeGeneration(int index) { return virusGenerations[index]; }
         private struct PresentationPoint { public V2 Position; public bool Active; }
         private PresentationPoint[] bodyPresentation, feedPresentation, virusPresentation;
         private bool presentationCaptured;
         private uint presentationState;
 
-        public void BeginPresentationFrame(float alpha)
+        public void BeginPresentationFrame(float alpha, NetworkPrediction prediction = null)
         {
             if (!Ready) return;
             alpha = Math.Max(0, Math.Min(1, alpha));
@@ -91,7 +158,8 @@ namespace Ball.Network
             if (virusPresentation == null) virusPresentation = new PresentationPoint[64];
             for (int i = 0; i < Bodies.Length; i++)
                 bodyPresentation[i] = new PresentationPoint { Active = Bodies[i].Active,
-                    Position = Bodies[i].Previous + (Bodies[i].Position - Bodies[i].Previous) * alpha };
+                    Position = NetworkPrediction.PresentationPosition(Bodies[i], alpha,
+                        Bodies[i].Owner == ControlledSlot ? prediction : null) };
             for (int i = Config.FoodCount; i < Pellets.Length; i++)
                 feedPresentation[i - Config.FoodCount] = new PresentationPoint { Active = Pellets[i].Active,
                     Position = Pellets[i].Previous + (Pellets[i].Position - Pellets[i].Previous) * alpha };
@@ -150,7 +218,11 @@ namespace Ball.Network
             int candidateObserved = ObservedSlot, candidateControlled = ControlledSlot;
             ViewRect candidateView;
             ByteString candidateHash;
+            OwnedPredictionState candidateOwned;
             bool baseline = message.PayloadCase == Envelope.PayloadOneofCase.Baseline;
+            bool candidatePacking = baseline ? message.Baseline.PackedOwnedPhysics : PackedOwnedPhysicsEnabled;
+            bool candidateTeamLocations = baseline ? message.Baseline.TeamLocations : TeamLocationsEnabled;
+            if (candidateTeamLocations && !AllowTeamLocations) throw new InvalidOperationException("Unnegotiated team locations");
             if (Ready && baseline && message.SubscriptionGeneration == SubscriptionGeneration && message.BaselineId == BaselineId &&
                 message.Baseline.StateId <= StateId)
             {
@@ -161,14 +233,18 @@ namespace Ball.Network
             if (baseline)
             {
                 var source = message.Baseline;
+                if(source.HeldFeed80&&!source.IndependentControls)throw new InvalidOperationException("Invalid held feed capability");
                 if (source.StateId == 0 || source.PlayersCount < 1 || source.PlayersCount > 64 || source.StepMillis != 40 ||
                     source.CoordinateScale != 1024 || source.MassScale != 1024 || source.WorldSize != 250 * 1024 ||
                     source.DurationTicks == 0 || source.DurationTicks > 100000 || source.FoodCapacity > 10000 ||
-                    source.Mode != "teams" && source.Mode != "free" || source.SimulationVersion != "ball-domain-network-1" ||
+                    source.Mode != "teams" && source.Mode != "free" ||
+                    source.SimulationVersion != MatchSimulation.SimulationVersion && source.SimulationVersion != MatchSimulation.FeedStopSimulationVersion ||
                     source.ObservedSlot >= source.PlayersCount || source.ControlledSlot < -1 || source.ControlledSlot >= source.PlayersCount)
                     throw new InvalidOperationException("Unsupported baseline configuration");
                 candidateConfig = new MatchConfig(source.Mode == "teams" ? GameMode.Teams : GameMode.Free,
-                    players: (int)source.PlayersCount, foodCount: (int)source.FoodCapacity, duration: source.DurationTicks * MatchConfig.Step);
+                    players: (int)source.PlayersCount, foodCount: (int)source.FoodCapacity, duration: source.DurationTicks * MatchConfig.Step,
+                    allowLegacyTeamCapacity: source.Mode=="teams" && source.PlayersCount>TeamRules.TeamCount*TeamRules.MaxMembersPerTeam,
+                    feedStopsAtBoundary:source.SimulationVersion==MatchSimulation.FeedStopSimulationVersion);
                 candidateEntities = stagingEntities; candidatePlayers = stagingPlayers;
                 ResetStaging();
                 foreach (var entity in source.Entities)
@@ -180,6 +256,10 @@ namespace Ball.Network
                 candidateState = source.StateId; candidateCoordinates = source.CoordinateScale; candidateMass = source.MassScale;
                 candidateObserved = (int)source.ObservedSlot; candidateControlled = source.ControlledSlot;
                 candidateView = source.View; candidateHash = source.StateSha256;
+                candidateOwned = source.OwnedPrediction;
+                if (candidatePacking && (!AllowPackedOwnedPhysics || !source.IndependentControls ||
+                    candidateOwned == null || candidateControlled < 0 || candidateObserved != candidateControlled))
+                    throw new InvalidOperationException("Unnegotiated owned packing");
             }
             else
             {
@@ -239,6 +319,7 @@ namespace Ball.Network
                     candidatePlayers[player.Slot] = Copy(player);
                 }
                 candidateState = source.StateId; candidateView = source.View; candidateHash = source.StateSha256;
+                candidateOwned = source.OwnedPrediction;
             }
             if (candidateView == null || candidateView.MinX < 0 || candidateView.MinY < 0 ||
                 candidateView.MaxX > 250 * 1024 || candidateView.MaxY > 250 * 1024 || candidateView.MinX > candidateView.MaxX ||
@@ -250,16 +331,94 @@ namespace Ball.Network
                 MaxX = candidateView.MaxX, MaxY = candidateView.MaxY };
             if (privateView.CalculateSize() != candidateView.CalculateSize()) throw new InvalidOperationException("Unknown canonical view fields");
             candidateView = privateView;
-            ByteString actual = Hash(message.ServerTick, (uint)candidateObserved, candidateView, candidateEntities, candidatePlayers);
+            foreach (var player in candidatePlayers.Values)
+                if (player.TeamLocation != null && (!candidateTeamLocations || candidateConfig.Mode != GameMode.Teams ||
+                    player.TeamId <= 0 || player.TeamId != candidateConfig.ExternalTeamId(candidateObserved) || player.RespawnTicks != 0 ||
+                    player.TeamLocation.X < 0 || player.TeamLocation.X > 250 * 1024 || player.TeamLocation.Y < 0 || player.TeamLocation.Y > 250 * 1024))
+                    throw new InvalidOperationException("Invalid or private team location");
+            OwnedSimulationState decodedOwned = null;
+            if (candidateOwned != null)
+            {
+                bool packed = !candidateOwned.PackedPhysics.IsEmpty;
+                if ((baseline && !message.Baseline.IndependentControls) || candidateControlled < 0 || candidateObserved != candidateControlled ||
+                    (packed ? !candidatePacking || !candidateOwned.Physics.IsEmpty : candidateOwned.Physics.IsEmpty) ||
+                    candidateOwned.Physics.Length > OwnedSimulationStateCodec.MaxEncodedBytes)
+                    throw new InvalidOperationException("Invalid owned physics identity");
+                // Copy only known fields, just as for canonical entities.
+                var known = new OwnedPredictionState { Physics = candidateOwned.Physics, PackedPhysics = candidateOwned.PackedPhysics,
+                    ProcessedControlSeq = candidateOwned.ProcessedControlSeq, ProcessedSplitSeq = candidateOwned.ProcessedSplitSeq,
+                    ActionBirths = ActionBirthCodec.ValidateCopy(candidateOwned.ActionBirths, candidateControlled, candidateConfig.FoodCount,
+                        message.ServerTick, candidatePlayers[(uint)candidateControlled].SpawnVersion, actionBirths) };
+                if (candidateOwned.HasEnemyBodyIngestions)
+                {
+                    if (!AllowEnemyBodyIngestions || candidateOwned.EnemyBodyIngestions > int.MaxValue)
+                        throw new InvalidOperationException("Unnegotiated or invalid enemy ingestion counter");
+                    known.EnemyBodyIngestions = candidateOwned.EnemyBodyIngestions;
+                    if (Ready && HasEnemyBodyIngestions && known.EnemyBodyIngestions < EnemyBodyIngestions)
+                        throw new InvalidOperationException("Enemy ingestion counter moved backwards");
+                }
+                if (known.CalculateSize() != candidateOwned.CalculateSize())
+                    throw new InvalidOperationException("Unknown owned physics fields");
+                // Expand only a bounded private candidate. Hashing and physics
+                // validation retain the original raw image byte for byte.
+                byte[] physicsBytes = packed ? OwnedPhysicsPacking.Unpack(known.PackedPhysics) : known.Physics.ToByteArray();
+                if (packed)
+                {
+                    known.Physics = ByteString.CopyFrom(physicsBytes);
+                    known.PackedPhysics = ByteString.Empty;
+                }
+                candidateOwned = known;
+                decodedOwned = OwnedSimulationStateCodec.Decode(physicsBytes);
+                if (decodedOwned.FeedStopsAtBoundary!=candidateConfig.FeedStopsAtBoundary ||
+                    decodedOwned.Tick != message.ServerTick || decodedOwned.AuthoritativeTick != message.ServerTick ||
+                    decodedOwned.Owner != candidateControlled || decodedOwned.PlayerCount != candidateConfig.Players ||
+                    decodedOwned.Mode != candidateConfig.Mode || decodedOwned.PredictedFeedCount != 0 ||
+                    decodedOwned.SpawnVersion != candidatePlayers[(uint)candidateControlled].SpawnVersion ||
+                    Math.Abs(decodedOwned.Duration - candidateConfig.Duration) > .001f)
+                    throw new InvalidOperationException("Owned physics and scene disagree");
+                for (int slot = 0; slot < 16; slot++)
+                {
+                    var body = decodedOwned.GetBody(slot);
+                    ulong id = (1ul << 32) | (uint)(candidateControlled * 16 + slot + 1);
+                    bool visible = candidateEntities.TryGetValue(id, out var entity);
+                    if (visible != body.Active || (visible && (entity.LifeGeneration != body.Generation ||
+                        entity.X != QuantizeOwned(body.Position.X) || entity.Y != QuantizeOwned(body.Position.Y) ||
+                        entity.VelocityX != QuantizeOwned(body.Velocity.X) || entity.VelocityY != QuantizeOwned(body.Velocity.Y) ||
+                        entity.Mass != QuantizeOwned(body.Mass))))
+                        throw new InvalidOperationException("Owned body and canonical entity disagree");
+                }
+                if (Ready && (candidateOwned.ProcessedControlSeq < ProcessedOwnedControlSequence ||
+                    candidateOwned.ProcessedSplitSeq < ProcessedOwnedSplitSequence))
+                    throw new InvalidOperationException("Owned input confirmation moved backwards");
+            }
+            if (Ready && (candidateOwned != null) != (OwnedState != null))
+                throw new InvalidOperationException("Owned capability changed inside a session");
+            if (Ready && (candidateOwned != null && candidateOwned.HasEnemyBodyIngestions) != HasEnemyBodyIngestions)
+                throw new InvalidOperationException("Enemy ingestion capability changed inside a session");
+            if (Ready && candidatePacking != PackedOwnedPhysicsEnabled)
+                throw new InvalidOperationException("Owned packing capability changed inside a session");
+            if (Ready && candidateTeamLocations != TeamLocationsEnabled)
+                throw new InvalidOperationException("Team location capability changed inside a session");
+            if (Ready && (candidateOwned != null && candidateOwned.ActionBirths != null) != ActionBirthsEnabled)
+                throw new InvalidOperationException("Action birth capability changed inside a session");
+            ByteString actual = Hash(message.ServerTick, (uint)candidateObserved, candidateView, candidateEntities, candidatePlayers, candidateOwned);
             if (!actual.Equals(candidateHash)) throw new InvalidOperationException("Scene hash mismatch");
 
             // Nothing mutates the committed read model until the complete candidate validates.
-            if (baseline) Allocate(candidateConfig);
+            if (baseline){Allocate(candidateConfig);HeldFeed80Enabled=message.Baseline.HeldFeed80;}
             if (AllowLatestState && !baseline && candidateState > StateId + 1) SkippedStates += candidateState - StateId - 1;
             Config = candidateConfig; coordinateScale = candidateCoordinates; massScale = candidateMass;
             stagingEntities = entities; stagingPlayers = players;
             entities = candidateEntities; players = candidatePlayers; StateId = candidateState; ServerTick = message.ServerTick;
             stateHash = actual;
+            OwnedState = decodedOwned;
+            ProcessedOwnedControlSequence = candidateOwned == null ? 0 : candidateOwned.ProcessedControlSeq;
+            ProcessedOwnedSplitSequence = candidateOwned == null ? 0 : candidateOwned.ProcessedSplitSeq;
+            actionBirths = candidateOwned == null ? null : candidateOwned.ActionBirths;
+            HasEnemyBodyIngestions = candidateOwned != null && candidateOwned.HasEnemyBodyIngestions;
+            EnemyBodyIngestions = HasEnemyBodyIngestions ? candidateOwned.EnemyBodyIngestions : 0;
+            PackedOwnedPhysicsEnabled = candidatePacking;
+            TeamLocationsEnabled = candidateTeamLocations;
             ControlledSlot = candidateControlled; ObservedSlot = candidateObserved; View = candidateView;
             RoomId = message.RoomId; RoomGeneration = message.RoomGeneration; SessionGeneration = message.SessionGeneration;
             SubscriptionGeneration = message.SubscriptionGeneration; BaselineId = message.BaselineId;
@@ -322,6 +481,7 @@ namespace Ball.Network
 
         private static int CompareEntities(Entity a, Entity b) { return a.EntityId.CompareTo(b.EntityId); }
         private static int ComparePlayers(PlayerView a, PlayerView b) { return a.Slot.CompareTo(b.Slot); }
+        private static int QuantizeOwned(float value) { return checked((int)Math.Round(value * 1024, MidpointRounding.AwayFromZero)); }
 
         private void Release(RetainedState retained)
         {
@@ -400,6 +560,15 @@ namespace Ball.Network
             var record = playerPool.Count == 0 ? new PlayerView() : playerPool.Pop();
             record.Slot = source.Slot; record.Nickname = source.Nickname; record.TeamId = source.TeamId;
             record.Mass = source.Mass; record.SpawnVersion = source.SpawnVersion; record.RespawnTicks = source.RespawnTicks; record.Bot = source.Bot;
+            if (source.TeamLocation == null) record.TeamLocation = null;
+            else
+            {
+                var location = record.TeamLocation ?? new TeamLocation();
+                location.X = source.TeamLocation.X; location.Y = source.TeamLocation.Y;
+                if (location.CalculateSize() != source.TeamLocation.CalculateSize())
+                    throw new InvalidOperationException("Unknown canonical team location fields");
+                record.TeamLocation = location;
+            }
             if (record.CalculateSize() != source.CalculateSize())
             {
                 record.Nickname = string.Empty;
@@ -416,13 +585,14 @@ namespace Ball.Network
         }
 
         private ByteString Hash(uint tick, uint observed, ViewRect view,
-            Dictionary<ulong, Entity> candidateEntities, Dictionary<uint, PlayerView> candidatePlayers)
+            Dictionary<ulong, Entity> candidateEntities, Dictionary<uint, PlayerView> candidatePlayers, OwnedPredictionState owned)
         {
             sortedEntities.Clear(); sortedPlayers.Clear();
             foreach (var entity in candidateEntities.Values) sortedEntities.Add(entity);
             foreach (var player in candidatePlayers.Values) sortedPlayers.Add(player);
             sortedEntities.Sort(CompareEntities); sortedPlayers.Sort(ComparePlayers);
             canonical.ServerTick = tick; canonical.ObservedSlot = observed; canonical.View = view;
+            canonical.OwnedPrediction = owned;
             canonical.Entities.Clear(); canonical.Players.Clear();
             canonical.Entities.Add(sortedEntities); canonical.Players.Add(sortedPlayers);
             int size = canonical.CalculateSize();
@@ -442,7 +612,7 @@ namespace Ball.Network
                 entity.X < 0 || entity.Y < 0 || entity.X > 250 * 1024 || entity.Y > 250 * 1024 || entity.Color > 5 ||
                 (entity.Kind == EntityKind.Body && (entity.OwnerSlot >= config.Players || entity.OwnerSlot != (slot - 1) / 16)) ||
                 (entity.Kind == EntityKind.Food && slot > config.FoodCount) ||
-                (entity.Kind == EntityKind.Feed && slot <= config.FoodCount)) throw new InvalidOperationException("Invalid entity record");
+                (entity.Kind == EntityKind.Feed && (slot <= config.FoodCount || entity.OwnerSlot>config.Players))) throw new InvalidOperationException("Invalid entity record");
         }
 
         private static Envelope Acknowledge(Envelope message, uint stateId, ByteString hash)
@@ -456,6 +626,7 @@ namespace Ball.Network
         {
             presentationCaptured = false;
             Bodies = new Body[config.Players * 16]; Pellets = new Pellet[config.FoodCount + 1024];
+            FeedProducerSlots=new int[1024];for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
             Viruses = new V2[64]; VirusPrevious = new V2[64]; VirusVelocity = new V2[64]; VirusMass = new float[64]; VirusActive = new bool[64];
             SpawnVersions = new int[config.Players]; PlayerMass = new float[config.Players]; Names = new string[config.Players];
             RespawnSeconds = new float[config.Players]; TeamMass = new float[config.TeamCount]; TeamCenters = new V2[config.TeamCount];
@@ -499,6 +670,7 @@ namespace Ball.Network
                     if (presentationCaptured && entity.Kind == EntityKind.Feed && !continuous) feedPresentation[slot - Config.FoodCount].Active = false;
                     Pellets[slot] = new Pellet { Active = true, Position = position, Previous = continuous ? old.Previous : position,
                         Velocity = velocity, Mass = mass, Color = (int)entity.Color, LifeGeneration = (int)entity.LifeGeneration };
+                    if(entity.Kind==EntityKind.Feed)FeedProducerSlots[slot-Config.FoodCount]=(int)entity.OwnerSlot-1;
                 }
                 else
                 {

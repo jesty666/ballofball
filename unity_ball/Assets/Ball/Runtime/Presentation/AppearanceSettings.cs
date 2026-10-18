@@ -4,8 +4,14 @@ namespace Ball.Runtime
 {
     public static class AppearanceSettings
     {
-        private static readonly int[] SupportedFrameRates={30,60,90,120};
-        private static readonly string[] SupportedFrameRateLabels={"低\n30 FPS","高\n60 FPS","超高\n90 FPS","极限\n120 FPS"};
+        private static bool personalTeamSkin=PlayerPrefs.GetInt("appearance.personalTeamSkin",0)==1;
+        public static bool ShowPersonalTeamSkin
+        {
+            get { return personalTeamSkin; }
+            set { personalTeamSkin=value; PlayerPrefs.SetInt("appearance.personalTeamSkin",value?1:0); PlayerPrefs.Save(); }
+        }
+        private static readonly int[] SupportedFrameRates={60,120,144};
+        private static readonly string[] SupportedFrameRateLabels={"60 FPS","120 FPS","144 FPS"};
         public static int TargetFrameRate
         {
             get
@@ -23,7 +29,7 @@ namespace Ball.Runtime
         }
         public static int FrameRateIndex
         {
-            get { int value=TargetFrameRate; for(int i=0;i<SupportedFrameRates.Length;i++) if(SupportedFrameRates[i]==value) return i; return 1; }
+            get { int value=TargetFrameRate; for(int i=0;i<SupportedFrameRates.Length;i++) if(SupportedFrameRates[i]==value) return i; return 0; }
         }
         public static int[] FrameRateValues { get { return (int[])SupportedFrameRates.Clone(); } }
         public static string[] FrameRateLabels { get { return (string[])SupportedFrameRateLabels.Clone(); } }
@@ -34,55 +40,32 @@ namespace Ball.Runtime
         }
         public static void ApplyFrameRate()
         {
-            Application.targetFrameRate=TargetFrameRate;
+            int target=TargetFrameRate;
+            // Retired 30/90 selections and invalid saved values migrate once;
+            // preserve supported choices when installing an update.
+            if(PlayerPrefs.HasKey("appearance.frameRate")&&PlayerPrefs.GetInt("appearance.frameRate")!=target)
+            { PlayerPrefs.SetInt("appearance.frameRate",target); PlayerPrefs.Save(); }
             QualitySettings.vSyncCount=0;
+            UnityEngine.Rendering.OnDemandRendering.renderFrameInterval=1;
+            Application.targetFrameRate=target;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            RequestDisplayMode(TargetFrameRate);
+            AndroidFrameRateController.Request(target);
 #endif
         }
-#if UNITY_ANDROID && !UNITY_EDITOR
-        private static void RequestDisplayMode(int target)
+        public static bool ShowPerformance
         {
-            bool logRequest=Debug.isDebugBuild;
-            using(var player=new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
-            using(var activity=player.GetStatic<AndroidJavaObject>("currentActivity"))
-                activity.Call("runOnUiThread",new AndroidJavaRunnable(()=>
-                {
-                    try
-                    {
-                        using(var currentPlayer=new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
-                        using(var currentActivity=currentPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
-                        using(var window=currentActivity.Call<AndroidJavaObject>("getWindow"))
-                        using(var manager=currentActivity.Call<AndroidJavaObject>("getWindowManager"))
-                        using(var display=manager.Call<AndroidJavaObject>("getDefaultDisplay"))
-                        using(var currentMode=display.Call<AndroidJavaObject>("getMode"))
-                        using(var attributes=window.Call<AndroidJavaObject>("getAttributes"))
-                        {
-                            int width=currentMode.Call<int>("getPhysicalWidth"),height=currentMode.Call<int>("getPhysicalHeight");
-                            int selected=currentMode.Call<int>("getModeId"); float bestScore=float.MaxValue,bestRate=0;
-                            var modes=display.Call<AndroidJavaObject[]>("getSupportedModes");
-                            foreach(var mode in modes) using(mode)
-                            {
-                                if(mode.Call<int>("getPhysicalWidth")!=width||mode.Call<int>("getPhysicalHeight")!=height) continue;
-                                float rate=mode.Call<float>("getRefreshRate");
-                                // Prefer an integer multiple for evenly paced mobile frames.
-                                float multiple=rate/target,rounded=Mathf.Round(multiple);
-                                float score=rounded>=1&&Mathf.Abs(multiple-rounded)<.02f?rate-target:1000+Mathf.Abs(rate-target);
-                                if(score<bestScore) { bestScore=score; bestRate=rate; selected=mode.Call<int>("getModeId"); }
-                            }
-                            attributes.Set("preferredDisplayModeId",selected);
-                            window.Call("setAttributes",attributes);
-                            if(logRequest) Debug.Log("BALL_FRAME_RATE target="+target+" requested_display_hz="+bestRate);
-                        }
-                    }
-                    catch(AndroidJavaException error) { Debug.LogWarning("Display mode request unavailable: "+error.Message); }
-                }));
+            get { return PlayerPrefs.GetInt("appearance.showPerformance",0)==1; }
+            set { PlayerPrefs.SetInt("appearance.showPerformance",value?1:0);PlayerPrefs.Save(); }
         }
-#endif
         public static bool SmoothRespawn
         {
             get { return PlayerPrefs.GetInt("camera.smoothRespawn",0)==1; }
             set { PlayerPrefs.SetInt("camera.smoothRespawn",value?1:0); PlayerPrefs.Save(); }
+        }
+        public static bool ShowIngestionBanners
+        {
+            get { return PlayerPrefs.GetInt("appearance.ingestionBanners",1)==1; }
+            set { PlayerPrefs.SetInt("appearance.ingestionBanners",value?1:0); PlayerPrefs.Save(); }
         }
         public static int AntiAliasing
         {

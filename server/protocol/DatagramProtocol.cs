@@ -79,6 +79,9 @@ namespace Ball.Network
         public const int TimedHeaderBytes = 36;
         public const int ChecksumBytes = 1;
         public const int MaxPayloadBytes = 1200;
+        // IPv6 minimum MTU minus the base IP/UDP and timed protocol headers.
+        // Keep the receive limit at 1200 for older peers; new timed sends fit.
+        public const int MaxTimedPayloadBytes = 1280 - 40 - 8 - TimedHeaderBytes - ChecksumBytes;
         private const uint Magic = 0x42414C4C; // BALL, network byte order.
 
         public static byte[] Encode(uint connectionId, byte flags, ushort sequence, ushort acknowledgement,
@@ -258,6 +261,25 @@ namespace Ball.Network
         }
     }
 
+    public enum DatagramTransmissionReason
+    {
+        ReliableFirst,
+        RetryRto,
+        RetryFast
+    }
+
+    // Local accounting metadata only. AppTag is opaque to the channel and is
+    // retained with pending reliable payloads; neither field changes the wire.
+    public readonly struct DatagramTransmission
+    {
+        public DatagramTransmission(byte[] bytes, uint appTag, DatagramTransmissionReason reason)
+        { Bytes = bytes; AppTag = appTag; Reason = reason; }
+
+        public byte[] Bytes { get; }
+        public uint AppTag { get; }
+        public DatagramTransmissionReason Reason { get; }
+    }
+
     // Callers serialize access. Only reliable payloads consume sequence numbers;
     // ACK is the last contiguous packet, bits describe the next 32 packets.
     public sealed class DatagramReliableChannel
@@ -276,6 +298,7 @@ namespace Ball.Network
             public ushort Sequence;
             public byte Flags;
             public byte[] Payload = Array.Empty<byte>();
+            public uint AppTag;
             public long SentAt;
             public long DueAt;
             public int RetryDelay;
@@ -315,6 +338,10 @@ namespace Ball.Network
         public void EnableTiming() { if (timingHistory == null) timingHistory = new TimingSample[TimingHistorySize]; }
         public int PendingCount { get { return pending.Count; } }
         public int BufferedCount { get { return buffered.Count; } }
+        // Tracked packet payloads, including fragment headers. These exclude
+        // wire headers, reassembly storage and collection/object capacity.
+        public int PendingPayloadBytes { get { return pendingBytes; } }
+        public int BufferedPayloadBytes { get { return bufferedBytes; } }
         public long Retransmissions { get; private set; }
         public long SentFragments { get; private set; }
         public long ReceivedFragments { get; private set; }
@@ -350,16 +377,34 @@ namespace Ball.Network
         public void SendMessage(byte[] payload, long nowMillis, List<byte[]> packets)
         {
             packets.Clear();
+            SendMessageCore(payload, nowMillis, packets, null, 0);
+        }
+
+        public void SendMessage(byte[] payload, long nowMillis, List<DatagramTransmission> packets, uint appTag = 0)
+        {
+            packets.Clear();
+            SendMessageCore(payload, nowMillis, null, packets, appTag);
+        }
+
+        private void SendMessageCore(byte[] payload, long nowMillis, List<byte[]>? packets,
+            List<DatagramTransmission>? transmissions, uint appTag)
+        {
             if (payload == null || payload.Length > MaxMessageBytes) throw new InvalidDataException("udp_message_limit");
+            int payloadLimit = TimingEnabled ? DatagramProtocol.MaxTimedPayloadBytes : DatagramProtocol.MaxPayloadBytes;
             if (payload.Length <= DatagramProtocol.MaxPayloadBytes)
-            { packets.Add(Send(payload, DatagramProtocol.FlagReliable, nowMillis)); return; }
-            int chunkBytes = DatagramProtocol.MaxPayloadBytes - FragmentHeaderBytes;
+            {
+                AddTransmission(packets, transmissions, Send(payload, DatagramProtocol.FlagReliable, nowMillis, appTag),
+                    appTag, DatagramTransmissionReason.ReliableFirst);
+                return;
+            }
+            int chunkBytes = payloadLimit - FragmentHeaderBytes;
             int count = (payload.Length + chunkBytes - 1) / chunkBytes;
             if (pending.Count + count > MaxWindow || pendingBytes + payload.Length + count * FragmentHeaderBytes > MaxBufferedBytes)
                 throw new InvalidDataException("udp_send_window_limit");
             foreach (var item in pending.Values)
                 if (unchecked((ushort)(nextSend - item.Sequence)) + count > MaxWindow) throw new InvalidDataException("udp_send_span_limit");
-            if (packets.Capacity < count) packets.Capacity = count;
+            if (packets != null && packets.Capacity < count) packets.Capacity = count;
+            if (transmissions != null && transmissions.Capacity < count) transmissions.Capacity = count;
             for (int offset = 0; offset < payload.Length; offset += chunkBytes)
             {
                 int size = Math.Min(chunkBytes, payload.Length - offset);
@@ -367,12 +412,17 @@ namespace Ball.Network
                 BinaryPrimitives.WriteInt32BigEndian(chunk.AsSpan(0, 4), payload.Length);
                 BinaryPrimitives.WriteInt32BigEndian(chunk.AsSpan(4, 4), offset);
                 Buffer.BlockCopy(payload, offset, chunk, FragmentHeaderBytes, size);
-                packets.Add(Send(chunk, DatagramProtocol.FlagReliable | DatagramProtocol.FlagFragment, nowMillis));
+                AddTransmission(packets, transmissions,
+                    Send(chunk, DatagramProtocol.FlagReliable | DatagramProtocol.FlagFragment, nowMillis, appTag),
+                    appTag, DatagramTransmissionReason.ReliableFirst);
                 SentFragments++;
             }
         }
 
         public byte[] Send(byte[] payload, byte flags, long nowMillis)
+        { return Send(payload, flags, nowMillis, 0); }
+
+        public byte[] Send(byte[] payload, byte flags, long nowMillis, uint appTag)
         {
             if (payload == null || payload.Length > DatagramProtocol.MaxPayloadBytes) throw new InvalidDataException("udp_payload_limit");
             if ((flags & DatagramProtocol.FlagReliable) == 0) return Encode(nextSend, flags, payload, nowMillis);
@@ -380,7 +430,7 @@ namespace Ball.Network
                 throw new InvalidDataException("udp_send_window_limit");
             foreach (var item in pending.Values)
                 if (unchecked((ushort)(nextSend - item.Sequence)) >= MaxWindow) throw new InvalidDataException("udp_send_span_limit");
-            var entry = new Pending { Sequence = nextSend++, Payload = (byte[])payload.Clone(), Flags = flags,
+            var entry = new Pending { Sequence = nextSend++, Payload = (byte[])payload.Clone(), Flags = flags, AppTag = appTag,
                 SentAt = nowMillis, DueAt = nowMillis + retryTimeout, RetryDelay = retryTimeout, Attempts = 1 };
             pending.Add(entry.Sequence, entry); pendingBytes += payload.Length;
             return Encode(entry.Sequence, entry.Flags, entry.Payload, nowMillis);
@@ -535,17 +585,37 @@ namespace Ball.Network
         public void Retry(long nowMillis, List<byte[]> packets)
         {
             packets.Clear();
+            RetryCore(nowMillis, packets, null);
+        }
+
+        public void Retry(long nowMillis, List<DatagramTransmission> packets)
+        {
+            packets.Clear();
+            RetryCore(nowMillis, null, packets);
+        }
+
+        private void RetryCore(long nowMillis, List<byte[]>? packets, List<DatagramTransmission>? transmissions)
+        {
             foreach (var item in pending.Values)
             {
                 if (!item.FastRetry && nowMillis < item.DueAt) continue;
                 if (item.Attempts >= MaxAttempts) throw new InvalidDataException("udp_retransmit_limit");
+                var reason = item.FastRetry ? DatagramTransmissionReason.RetryFast : DatagramTransmissionReason.RetryRto;
                 if (item.FastRetry) { fastRetryCount--; FastRetransmissions++; }
                 item.FastRetry = false; item.GapReports = 0;
                 item.RetryDelay = Math.Min(MaximumRetryMillis, item.RetryDelay + retryTimeout / 2);
                 item.DueAt = nowMillis + item.RetryDelay;
                 item.Attempts++; item.SentAt = nowMillis; Retransmissions++;
-                packets.Add(Encode(item.Sequence, item.Flags, item.Payload, nowMillis));
+                AddTransmission(packets, transmissions, Encode(item.Sequence, item.Flags, item.Payload, nowMillis),
+                    item.AppTag, reason);
             }
+        }
+
+        private static void AddTransmission(List<byte[]>? packets, List<DatagramTransmission>? transmissions,
+            byte[] bytes, uint appTag, DatagramTransmissionReason reason)
+        {
+            if (packets != null) packets.Add(bytes);
+            else transmissions!.Add(new DatagramTransmission(bytes, appTag, reason));
         }
 
         private void UpdateRoundTrip(int sample)
@@ -605,14 +675,19 @@ namespace Ball.Network
                 }
                 if (count != 0) payload = DatagramGapReport.Encode(unchecked((ushort)(nextReceive + highestAhead)), gapSequences!.AsSpan(0, count));
             }
+            // The 1196..1200-byte single-message band uses the legacy header.
+            // Both versions are already accepted after timing negotiation;
+            // this keeps the old fragment-total rule (>1200) interoperable
+            // while fitting the IPv6 minimum MTU without IP fragmentation.
+            bool useTiming = TimingEnabled && payload.Length <= DatagramProtocol.MaxTimedPayloadBytes;
             ulong token = 0;
-            if (TimingEnabled && (flags & DatagramProtocol.FlagReliable) != 0)
+            if (useTiming && (flags & DatagramProtocol.FlagReliable) != 0)
             {
                 if (nextTransmitToken == ulong.MaxValue) throw new InvalidDataException("udp_timing_token_limit");
                 token = nextTransmitToken++;
                 timingHistory![(int)(token % TimingHistorySize)] = new TimingSample { Token = token, Sequence = sequence, SentAt = nowMillis };
             }
-            return DatagramProtocol.Encode(connectionId, flags, sequence, ack, bits, payload, TimingEnabled, token, lastReceivedToken);
+            return DatagramProtocol.Encode(connectionId, flags, sequence, ack, bits, payload, useTiming, token, useTiming ? lastReceivedToken : 0);
         }
     }
 
@@ -727,6 +802,13 @@ namespace Ball.Network
             }
             else if (initialized && unchecked((short)(packet.Sequence - latest)) <= 0) return false;
             initialized = true; latest = packet.Sequence;
+            // Small states advance this lane too. Leaving the reassembly head
+            // at the last large state makes a later fragmented state appear
+            // older after half a ushort cycle of unfragmented messages.
+            if (!assemblyHeadInitialized || unchecked((short)(latest - assemblyHead)) > 0)
+            {
+                assemblyHeadInitialized = true; assemblyHead = latest;
+            }
             deliveredAssembly = completed;
             Prune(latest, 0);
             delivered.Add(segment); return true;

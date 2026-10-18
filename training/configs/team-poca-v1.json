@@ -1,0 +1,22 @@
+{
+  "trainer_seed": 1731,
+  "environment_seed": 1000,
+  "arenas": 4,
+  "episode_seconds": 120,
+  "decision_ticks": 10,
+  "torch_threads": 2,
+  "max_steps": 102400,
+  "checkpoint_interval": 25600,
+  "summary_freq": 5120,
+  "time_horizon": 64,
+  "hidden_units": 64,
+  "num_layers": 2,
+  "batch_size": 256,
+  "buffer_size": 2048,
+  "learning_rate": 0.0003,
+  "beta": 0.005,
+  "epsilon": 0.2,
+  "lambd": 0.95,
+  "num_epoch": 3,
+  "gamma": 0.995
+}

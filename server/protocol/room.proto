@@ -24,9 +24,51 @@ message Envelope {
     RoomEnded ended = 20;
     BaselineBegin baseline_begin = 21;
     BaselineChunk baseline_chunk = 22;
+    ControlFrame control = 23;
+    ControlResult control_result = 24;
+    SplitFrame split = 25;
+    MatchFeedback feedback = 26;
+    VoiceSession voice_session = 27;
+    VoiceNotice voice_notice = 28;
+    VoiceFloor voice_floor = 29;
   }
 }
-message RoomHello { string ticket = 1; bool latest_state = 2; bool compact_deltas = 3; bool timed_datagrams = 4; bool gap_reports = 5; }
+message RoomHello { string ticket = 1; bool latest_state = 2; bool compact_deltas = 3; bool timed_datagrams = 4; bool gap_reports = 5; bool independent_controls = 6; bool owned_prediction = 7; bool action_births = 8; bool packed_owned_physics = 9; bool enemy_body_ingestions = 10; bool match_feedback = 11; bool team_locations = 12; bool social_notices = 13; bool room_voice = 14; bool voice_floor_control = 15; bool spectator_counts = 16; bool feed_clicks = 17; bool held_feed_80 = 18; }
+// Negotiated, reliable, cosmetic stream; independent of AOI/canonical physics.
+// First message initializes current protection without replaying old notices.
+// Subsequent messages have a strictly increasing per-session sequence and a
+// complete current protection list. A respawn deadline never restarts on receipt.
+message MatchFeedback {
+  uint32 sequence = 1;
+  bool initial = 2;
+  repeated IngestionNotice ingestions = 3;
+  repeated SpawnProtection protections = 4;
+  // Negotiated separately. Delivered only to the watched / joined-for player.
+  repeated SocialNotice social = 5;
+  // Separately negotiated. Live, committed watch sessions in this match;
+  // not admission tickets, disconnected players or persisted room state.
+  optional uint32 spectator_count = 6;
+}
+enum SocialNoticeKind { SOCIAL_NOTICE_KIND_WATCHING = 0; SOCIAL_NOTICE_KIND_JOINED = 1; }
+message SocialNotice {
+  SocialNoticeKind kind = 1;
+  string actor_name = 2;
+  uint32 target_slot = 3;
+  uint32 event_tick = 4;
+}
+message IngestionNotice {
+  uint32 eater_slot = 1;
+  uint32 victim_slot = 2;
+  string eater_name = 3;
+  string victim_name = 4;
+  uint32 bodies = 5;
+  uint32 event_tick = 6;
+}
+message SpawnProtection {
+  uint32 owner_slot = 1;
+  uint32 spawn_version = 2;
+  uint32 until_tick = 3;
+}
 enum SteeringIntent { STOP = 0; SET_DIRECTION = 1; KEEP_DIRECTION = 2; }
 message InputFrame {
   uint32 input_seq = 1;
@@ -48,12 +90,55 @@ message InputResult {
   uint32 mailbox_micros = 6;
   // Included in queue_micros, not an additional independent interval.
   uint32 simulation_micros = 7;
+  bool feed_click_born = 8;
+}
+// Negotiated latest-value lane. STOP/SET_DIRECTION are complete absolute
+// state; KEEP_DIRECTION is deliberately excluded so packet loss is harmless.
+message ControlFrame {
+  uint32 control_seq = 1;
+  SteeringIntent steering = 2;
+  sint32 direction_x = 3;
+  sint32 direction_y = 4;
+  bool feed_held = 5;
+  bool centered_feed = 6;
+  bool target_relative_feed = 7;
+  // Negotiated action_births only. One identity per off-to-on hold; direction
+  // refreshes and release retain it. Zero is only the never-held initial state.
+  uint32 feed_stream_seq = 8;
+  // Optional display metadata for the independent player control lane.
+  // World coordinates at coordinate_scale (1024), clipped to the world.
+  // It expands replication coverage only; it never changes physics.
+  ViewRect camera_view = 9;
+}
+// Independent cumulative control confirmation; never advances InputResult's
+// reliable FIFO split acknowledgement or blocks sending a newer control.
+message ControlResult {
+  uint32 control_seq = 1;
+  uint32 applied_tick = 2;
+  string result = 3;
+  uint32 queue_micros = 4;
+  uint32 mailbox_micros = 5;
+  uint32 simulation_micros = 6;
+}
+// Reliable once-only split event. Direction is captured when the action is
+// requested, independent of movement/feed controls applied by its execution tick.
+message SplitFrame {
+  uint32 action_seq = 1;
+  sint32 direction_x = 2;
+  sint32 direction_y = 3;
+  // Separately negotiated once-only feed click, never a split when true.
+  bool feed_click = 4;
+  uint64 click_milliseconds = 5;
+  bool centered_feed = 6;
+  bool target_relative_feed = 7;
 }
 enum EntityKind { BODY = 0; FOOD = 1; FEED = 2; VIRUS = 3; }
 message Entity {
   uint64 entity_id = 1;
   uint32 life_generation = 2;
   EntityKind kind = 3;
+  // Body: zero-based owner. Feed: one-based cosmetic producer (0 unknown).
+  // Feed producer metadata does not change the authoritative physics state.
   uint32 owner_slot = 4;
   sint32 x = 5;
   sint32 y = 6;
@@ -89,8 +174,76 @@ message PlayerView {
   uint32 spawn_version = 5;
   uint32 respawn_ticks = 6;
   bool bot = 7;
+  // Negotiated display metadata. Bounding center of ALL this player's cells,
+  // only while alive and on the observed player's positive team. Never enemies.
+  TeamLocation team_location = 8;
 }
+message TeamLocation { sint32 x = 1; sint32 y = 2; }
 message ViewRect { sint32 min_x = 1; sint32 min_y = 2; sint32 max_x = 3; sint32 max_y = 4; }
+// Optional capability: active player + independent_controls only. Every scene
+// contains an absolute full owner-physics image (maximum 16 KiB), never a delta
+// against an earlier image. Its tick/owner/revision must validate before commit.
+// These sequence numbers identify attempts actually selected into the Domain
+// step represented by this scene, including attempts that produce no child.
+// Received/queued, expired, rejected and cancelled inputs do not advance them.
+// A processed result received early does not supersede an older scene image.
+message OwnedPredictionState {
+  bytes physics = 1;
+  uint32 processed_control_seq = 2;
+  uint32 processed_split_seq = 3;
+  ActionBirthState action_births = 4;
+  // Negotiated by RoomHello and echoed by SceneBaseline. Exactly one of
+  // physics / packed_physics is present. Each image expands independently to
+  // <=16 KiB, then uses the original physics codec and canonical raw hash.
+  // Packing header: algorithm(1=zero-run,2=nonzero-mask8), uint16LE raw length.
+  bytes packed_physics = 5;
+  // Negotiated separately: exact cumulative enemy fragment ingestion events,
+  // including zero presence; never inferred from mass or player elimination.
+  optional uint32 enemy_body_ingestions = 6;
+}
+enum ActionBirthKind { ACTION_BIRTH_KIND_SPLIT = 0; ACTION_BIRTH_KIND_FEED = 1; }
+enum ActionDisposition {
+  ACTION_DISPOSITION_EXECUTED = 0;
+  ACTION_DISPOSITION_NO_BIRTH = 1;
+  ACTION_DISPOSITION_EXPIRED = 2;
+  ACTION_DISPOSITION_CANCELLED = 3;
+  ACTION_DISPOSITION_REJECTED = 4;
+}
+message ActionBirthMapping {
+  uint32 parent_slot = 1;
+  uint32 parent_life_generation = 2;
+  uint64 child_entity_id = 3;
+  uint32 child_life_generation = 4;
+  // False also resolves a real newborn consumed before this post-step image.
+  bool post_step_alive = 5;
+}
+message ActionBirthReceipt {
+  uint32 receipt_seq = 1;
+  // Actual advancing post-step tick; zero for a non-executed disposition.
+  uint32 applied_tick = 2;
+  uint32 spawn_version = 3;
+  ActionBirthKind kind = 4;
+  uint32 split_action_seq = 5;
+  uint32 feed_stream_seq = 6;
+  uint32 emission_ordinal = 7;
+  ActionDisposition disposition = 8;
+  repeated ActionBirthMapping births = 9;
+  uint64 action_clock_millis = 10;
+}
+// Absolute cumulative owner-only publication, hashed with the same physics
+// image. Every integer in [receipt_floor, receipt_tip] is present exactly once.
+// Empty journal has floor=tip+1 (initially 1/0). Only a matching scene commit
+// retires receipts. Overflow/age exhaustion requires a new session, never a
+// silently truncated window. Same-session baseline replacement retains it.
+message ActionBirthState {
+  uint32 spawn_version = 1;
+  uint32 feed_stream_seq = 2;
+  bool feed_held = 3;
+  uint32 next_emission_ordinal = 4;
+  uint32 receipt_floor = 5;
+  uint32 receipt_tip = 6;
+  repeated ActionBirthReceipt receipts = 7;
+}
 message SceneBaseline {
   uint32 state_id = 1;
   uint32 observed_slot = 2;
@@ -108,6 +261,12 @@ message SceneBaseline {
   repeated PlayerView players = 14;
   ViewRect view = 15;
   bytes state_sha256 = 16;
+  bool independent_controls = 17;
+  OwnedPredictionState owned_prediction = 18;
+  bool packed_owned_physics = 19;
+  bool team_locations = 20;
+  bool feed_clicks = 21;
+  bool held_feed_80 = 22;
 }
 message SceneDelta {
   uint32 base_state_id = 1;
@@ -118,6 +277,7 @@ message SceneDelta {
   ViewRect view = 6;
   bytes state_sha256 = 7;
   repeated EntityMotion motions = 8;
+  OwnedPredictionState owned_prediction = 9;
 }
 message BaselineBegin {
   uint32 state_id = 1;
@@ -130,7 +290,9 @@ message BaselineChunk {
   uint32 index = 2;
   bytes payload = 3;
 }
-// Hash covers canonical replicated state, not interpolated client positions or private physics state.
+// Hash covers canonical replicated state, including negotiated owner physics,
+// never interpolated client positions. Omitted capability preserves the legacy
+// canonical encoding/hash exactly; watch subscriptions omit owner physics.
 // Encode fields in field-number order, omit proto3 zero/default scalars,
 // sort entities by entity_id and players by slot, and reject unknown fields in canonical records.
 message CanonicalState {
@@ -139,6 +301,7 @@ message CanonicalState {
   repeated Entity entities = 3;
   repeated PlayerView players = 4;
   ViewRect view = 5;
+  OwnedPredictionState owned_prediction = 6;
 }
 // A valid committed state cumulatively confirms its delta chain in the same
 // baseline/subscription. The server retains bounded snapshots to verify the hash.
@@ -148,3 +311,10 @@ message WatchTarget { uint32 player_slot = 1; uint32 request_id = 2; }
 message Heartbeat { uint32 probe_id = 1; bool reply = 2; }
 message ProtocolError { string code = 1; string detail = 2; }
 message RoomEnded { string reason = 1; }
+
+// Optional, live-session-scoped media authority; no media is sent through the
+// physics/input lane. HTTP upload/download uses this token and the known room
+// HTTP origin, never an arbitrary URL supplied by a sender.
+message VoiceSession { string access_token = 1; bool can_speak = 2; uint32 max_duration_millis = 3; uint32 max_bytes = 4; bool floor_control = 5; }
+message VoiceNotice { string clip_id = 1; uint32 speaker_slot = 2; string speaker_name = 3; uint32 samples = 4; bytes sha256 = 5; }
+message VoiceFloor { uint64 revision = 1; bool busy = 2; uint32 speaker_slot = 3; string speaker_name = 4; uint32 remaining_millis = 5; bool playback = 6; }

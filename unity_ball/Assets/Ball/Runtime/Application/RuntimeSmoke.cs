@@ -34,9 +34,10 @@ namespace Ball.Runtime
             }
             if(app.Route!=AppRoute.Home) Debug.LogError("SMOKE splash did not reach home");
             yield return Capture(folder,"home");
-            yield return VerifyHome(folder);
+            bool settingsOnly=Array.IndexOf(Environment.GetCommandLineArgs(),"-ballSettingsSmoke")>=0;
+            if(!settingsOnly) yield return VerifyHome(folder);
             yield return VerifySettings(folder);
-            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-ballSettingsSmoke")>=0)
+            if(settingsOnly)
             { Debug.Log("BALL_SETTINGS_SMOKE "+(failures==0?"PASSED":"FAILED")); Application.Quit(failures==0?0:1); yield break; }
             foreach(GameMode mode in Enum.GetValues(typeof(GameMode)))
             {
@@ -204,8 +205,21 @@ namespace Ball.Runtime
         {
             float originalSize=ControlSettings.Size(0); Vector2 originalPosition=ControlSettings.Position(0);
             int originalFrameRate=AppearanceSettings.TargetFrameRate;
+            bool hadFrameRate=PlayerPrefs.HasKey("appearance.frameRate");
+            bool originalPersonalSkin=AppearanceSettings.ShowPersonalTeamSkin;
+            bool hadPersonalSkin=PlayerPrefs.HasKey("appearance.personalTeamSkin");
             try
             {
+                PlayerPrefs.DeleteKey("appearance.frameRate"); AppearanceSettings.ApplyFrameRate();
+                if(AppearanceSettings.TargetFrameRate!=60||AppearanceSettings.FrameRateIndex!=0||Application.targetFrameRate!=60)
+                    Debug.LogError("SMOKE fresh frame rate default is not 60");
+                foreach(int retired in new[]{30,90,0})
+                {
+                    PlayerPrefs.SetInt("appearance.frameRate",retired); AppearanceSettings.ApplyFrameRate();
+                    if(AppearanceSettings.TargetFrameRate!=60||PlayerPrefs.GetInt("appearance.frameRate")!=60||
+                        Application.targetFrameRate!=60||AppearanceSettings.FrameRateIndex!=0)
+                        Debug.LogError("SMOKE retired/invalid frame rate did not migrate to 60: "+retired);
+                }
                 Click(GameObject.Find("ApplicationUI").transform,"设置");
                 var overlay=FindObjectOfType<SettingsPanel>();
                 if(overlay==null||overlay.GetComponentInChildren<Image>()==null) Debug.LogError("SMOKE settings overlay missing visual root");
@@ -213,25 +227,39 @@ namespace Ball.Runtime
                 var settings=FindObjectOfType<SettingsPanel>();
                 int[] frameRates=AppearanceSettings.FrameRateValues;
                 string[] frameRateLabels=AppearanceSettings.FrameRateLabels;
+                if(frameRates.Length!=3||frameRates[0]!=60||frameRates[1]!=120||frameRates[2]!=144||frameRateLabels.Length!=3)
+                    throw new InvalidOperationException("SMOKE frame rate options are not 60/120/144");
                 for(int i=0;i<frameRates.Length;i++)
                 {
                     Click(settings.transform,frameRateLabels[i]); yield return null;
                     if(Application.targetFrameRate!=frameRates[i]||AppearanceSettings.TargetFrameRate!=frameRates[i]||
-                        PlayerPrefs.GetInt("appearance.frameRate")!=frameRates[i]||QualitySettings.vSyncCount!=0)
+                        PlayerPrefs.GetInt("appearance.frameRate")!=frameRates[i]||AppearanceSettings.FrameRateIndex!=i||
+                        QualitySettings.vSyncCount!=0||UnityEngine.Rendering.OnDemandRendering.renderFrameInterval!=1)
                         Debug.LogError("SMOKE frame rate choice did not apply and persist: "+frameRates[i]);
                 }
+                yield return Capture(folder,"settings-144-selected");
                 Click(settings.transform,"镜头"); yield return Capture(folder,"settings-camera");
                 Click(settings.transform,"画质"); yield return null;
-                var extreme=FindText(settings.transform,frameRateLabels[3]);
+                var extreme=FindText(settings.transform,frameRateLabels[frameRateLabels.Length-1]);
                 if(extreme==null||!extreme.transform.parent.Find("Selection/Check").gameObject.activeSelf)
                     Debug.LogError("SMOKE frame rate selection lost after changing tabs");
                 Click(settings.transform,""); yield return null;
                 Click(GameObject.Find("ApplicationUI").transform,"设置"); yield return null;
                 settings=FindObjectOfType<SettingsPanel>();
-                extreme=FindText(settings.transform,frameRateLabels[3]);
+                extreme=FindText(settings.transform,frameRateLabels[frameRateLabels.Length-1]);
                 if(extreme==null||!extreme.transform.parent.Find("Selection/Check").gameObject.activeSelf)
                     Debug.LogError("SMOKE reopened settings lost frame rate selection");
                 AppearanceSettings.TargetFrameRate=originalFrameRate;
+                Click(settings.transform,"其他");yield return null;
+                var personalOptions=settings.GetComponentsInChildren<Button>();
+                foreach(var button in personalOptions)if(button.name=="PersonalTeamSkinOption1")button.onClick.Invoke();
+                if(!AppearanceSettings.ShowPersonalTeamSkin||PlayerPrefs.GetInt("appearance.personalTeamSkin",0)!=1)
+                    throw new InvalidOperationException("SMOKE personal team skin option did not persist");
+                yield return Capture(folder,"settings-personal-team-skin");
+                Click(settings.transform,"画质");yield return null;Click(settings.transform,"其他");yield return null;
+                foreach(var button in settings.GetComponentsInChildren<Button>())if(button.name=="PersonalTeamSkinOption1"&&
+                    !button.transform.Find("Selection/Check").gameObject.activeSelf)
+                    throw new InvalidOperationException("SMOKE personal skin selection lost after changing tabs");
                 Click(settings.transform,"控制"); yield return Capture(folder,"settings-controls");
                 Click(settings.transform,"自定义布局"); yield return Capture(folder,"settings-layout");
                 var editor=FindObjectOfType<ControlLayoutEditor>();
@@ -253,7 +281,14 @@ namespace Ball.Runtime
                     Debug.LogError("SMOKE settings close leaked overlay");
                 yield return Capture(folder,"settings-return-home");
             }
-            finally { ControlSettings.Set(0,originalSize,originalPosition); AppearanceSettings.TargetFrameRate=originalFrameRate; }
+            finally
+            {
+                ControlSettings.Set(0,originalSize,originalPosition); AppearanceSettings.TargetFrameRate=originalFrameRate;
+                AppearanceSettings.ShowPersonalTeamSkin=originalPersonalSkin;
+                if(!hadPersonalSkin)PlayerPrefs.DeleteKey("appearance.personalTeamSkin");
+                if(!hadFrameRate) { PlayerPrefs.DeleteKey("appearance.frameRate"); PlayerPrefs.Save(); }
+                PlayerPrefs.Save();
+            }
         }
     }
 }

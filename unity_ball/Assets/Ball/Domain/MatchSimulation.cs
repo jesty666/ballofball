@@ -4,10 +4,13 @@ namespace Ball.Domain
 {
     public sealed partial class MatchSimulation : IMatchReadModel
     {
-        // libqcore BallFeed/BallMove constants recovered from qcore_mechanics.asm:
-        // BallMove::Move is called with dt=0.02 and multiplies velocity by 0.93.
+        // Main Player::Update gives each player ball two 20ms half steps.
+        // Scene::UpdateFeedWheel instead advances feeds/ordinary wheels once
+        // with the full 40ms dt and the default Q20 coefficient 907018 (~.865).
+        // qcore's 20ms/.93 projectile path belongs to a different native build.
         private const float OfficialMoveDt = .02f;
-        private const float OfficialMoveDamping = .93f;
+        private const float OfficialProjectileDt = .04f;
+        private const float OfficialProjectileDamping = .865f;
         // The UI turns the wheel into an exact zero inside this dead zone.
         // Keep the same intent in the domain layer for network/keyboard input:
         // small residual vectors still use qcore's target-relative direction,
@@ -17,24 +20,18 @@ namespace Ball.Domain
         // these concerns separate: 0.12 is input intent, 0.01 is native
         // target-vector significance.
         private const float FeedTargetVectorEpsilon = .01f;
-        // Break/BeBreak write a native-clock deadline as
-        // current_time + radius * 14 * 986316800 (0x41cd650000000000).
-        // The captured qcore scene clock advances in 1e10 native units per
-        // second. Convert the deadline to Unity's elapsed-seconds domain
-        // instead of rounding it to a short local grace period.
-        private const float NativeClockUnitsPerSecond = 10000000000f;
-        private const float NativeBreakDeadlineUnitsPerRadius = 986316800f * 14f;
-        private const float OfficialSplitProtectionSecondsPerRadius = NativeBreakDeadlineUnitsPerRadius / NativeClockUnitsPerSecond;
+        // Main FixedScene::ResetTogetherTime (0xb2700) uses radius*14000
+        // milliseconds with ordinary TogetherCoeff=1. Scene::Update stores
+        // frame*40 at [0x88]. qcore's matching immediate is the double 1e9
+        // (0x41cdcd6500000000), not the previously misread 986316800.
+        private const int OfficialSplitProtectionSecondsPerRadius = 14;
         // BallPlayer::Move after EatSelfBall uses radius*8 for the receiver
         // and radius*2 for each remaining sibling. Each deadline is capped
-        // at now+radius*8; this prevents a many-fragment merge chain from
-        // shortening the remaining cooldown through repeated updates.
-        private const float OfficialMergeDelayReceiverSecondsPerRadius = 8f;
-        private const float OfficialMergeDelaySiblingSecondsPerRadius = 2f;
-        // Native qcore stores the merge deadline in integer scene-clock
-        // units. Keep a tiny strict boundary in the float simulation so a
-        // rounded fixed tick cannot make a newborn fragment merge early.
-        private const float MergeDeadlineEpsilon = .0005f;
+        // at now+radius*8. This min assignment can also lower a deadline
+        // that lies farther in the future; it is not a max/extension-only rule.
+        private const int OfficialMergeDelayReceiverSecondsPerRadius = 8;
+        private const int OfficialMergeDelaySiblingSecondsPerRadius = 2;
+        private const long NativeFixScale = 1L << 20;
         public readonly MatchConfig Config;
         // Assigned by the Unity runtime only in development builds. Keeping
         // diagnostics as a callback leaves the deterministic domain assembly
@@ -92,11 +89,16 @@ namespace Ball.Domain
         private readonly V2[] movementTargets;
         private readonly int[] collisionFragmentCounts;
         private readonly int[] wheelBreakSlots;
+        // Cosmetic provenance only. It never participates in physics/replay
+        // bytes; unknown legacy feeds use -1. Slots are overwritten on birth.
+        public readonly int[] FeedProducerSlots = new int[1024];
         private readonly V2[] wheelBreakAxes;
 
         public MatchSimulation(MatchConfig config)
         {
+            for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
             Config = config; Phase = MatchPhase.Playing; random = new Random(config.Seed);
+            InitializePlayerStatistics();
             Bodies = new Body[config.Players * MatchConfig.MaxFragments];
             Pellets = new Pellet[config.FoodCount + 1024]; Viruses = new V2[64];
             VirusPrevious=new V2[64]; VirusVelocity=new V2[64]; VirusMass=new float[64]; VirusActive=new bool[64];
@@ -118,7 +120,7 @@ namespace Ball.Domain
             for (int i = 0; i < config.FoodCount; i++) SpawnFood(i);
             for (int i = 0; i < config.Players; i++) SpawnPlayer(i);
             if (config.SceneRoster != null) ApplySceneRoster(config.SceneRoster);
-            for (int i = 0; i < 8; i++) SpawnVirus(i);
+            for (int i = 0; i < config.MinimumViruses; i++) SpawnVirus(i);
             RebuildFoodGrid(); UpdateMass(); peak = PlayerMass[0];
         }
         public int Team(int owner) { return Config.TeamId(owner); }
@@ -236,6 +238,7 @@ namespace Ball.Domain
                 int owner = -1;
                 for (int i = 0; i < Config.PlayerIds.Length; i++) if (Config.PlayerIds[i] == delta.UserId) { owner = i; break; }
                 int color = owner < 0 ? 0 : (Config.Mode == GameMode.Teams ? Team(owner) : owner) % 6;
+                FeedProducerSlots[slot-Config.FoodCount]=owner;
                 Pellets[slot] = new Pellet { Active = true, Position = position, Previous = position, Mass = mass, Color = color, SpawnTick = -1, LifeGeneration = ++worldEntityGeneration };
                 FoodVersion++; return true;
             }
@@ -277,6 +280,7 @@ namespace Ball.Domain
             receiver.Mass = Math.Min(30000, receiver.Mass + target.Mass);
             target.Active = false;
             Bodies[eater] = receiver; Bodies[consumed] = target;
+            RecordPlayerIngestion(receiver.Owner, target.Owner);
             AdjustAuthoritativeBallCount(consumedOwner, -1);
             UpdateMass();
             return true;
@@ -298,6 +302,7 @@ namespace Ball.Domain
         }
         public void Step(PlayerCommand command)
         {
+            ValidateSplitDirection(command);
             StepCommands(null, command);
         }
         public bool IsHumanControlled(int owner)
@@ -320,6 +325,7 @@ namespace Ball.Domain
             for (int owner = 0; owner < commands.Length; owner++)
             {
                 PlayerCommand command = commands[owner];
+                ValidateSplitDirection(command);
                 if (float.IsNaN(command.Direction.X) || float.IsInfinity(command.Direction.X) ||
                     float.IsNaN(command.Direction.Y) || float.IsInfinity(command.Direction.Y) ||
                     Math.Abs(command.Direction.X) > 1 || Math.Abs(command.Direction.Y) > 1 ||
@@ -329,12 +335,25 @@ namespace Ball.Domain
             }
             StepCommands(commands, new PlayerCommand());
         }
+        private static void ValidateSplitDirection(PlayerCommand command)
+        {
+            if(command.FeedClick)SimulationStateCodec.ValidateCommand(command);
+            if (command.HasSplitDirection &&
+                (float.IsNaN(command.SplitDirection.X) || float.IsInfinity(command.SplitDirection.X) ||
+                 float.IsNaN(command.SplitDirection.Y) || float.IsInfinity(command.SplitDirection.Y) ||
+                 Math.Abs(command.SplitDirection.X) > 1 || Math.Abs(command.SplitDirection.Y) > 1))
+                throw new ArgumentOutOfRangeException("commands", "Invalid split direction");
+        }
         private void StepCommands(PlayerCommand[] commands, PlayerCommand localCommand)
         {
-            if (Phase != MatchPhase.Playing) return;
+            ingestions.Clear();
+            BeginBirthStep();
+            if (Phase != MatchPhase.Playing) { CompleteBirthStep(); return; }
             Tick++;
+            RecordAliveTick();
             PlayerCommand command = commands == null ? localCommand : commands[0];
-            if (command.Feed || command.Split || command.CenteredFeed || command.Direction.LengthSquared > .0001f)
+            if (DebugTrace != null && debugTraceBudget > 0 &&
+                (command.Feed || command.Split || command.CenteredFeed || command.Direction.LengthSquared > .0001f))
                 Trace("step tick="+Tick+" dir="+command.Direction.X.ToString("0.###")+","+command.Direction.Y.ToString("0.###")+" centered="+(command.CenteredFeed?1:0)+" split="+(command.Split?1:0)+" feed="+(command.Feed?1:0));
             for (int i = 0; i < Bodies.Length; i++) if (Bodies[i].Active) Bodies[i].Previous = Bodies[i].Position;
             for (int owner = 0; owner < Config.Players; owner++) if (humanControlled[owner])
@@ -346,56 +365,67 @@ namespace Ball.Domain
                     directions[owner] = new V2();
             }
             UpdateMovementTargets();
+            // Main ExecSyncMsg dispatches input actions before Scene::Update
+            // advances its frame clock. AI and collision actions below run
+            // inside the update and continue to use the current tick.
+            long inputActionMilliseconds = (Tick - 1L) * 40L;
             for (int owner = 0; owner < Config.Players; owner++) if (humanControlled[owner])
             {
                 PlayerCommand input = commands == null ? (owner == 0 ? localCommand : new PlayerCommand()) : commands[owner];
                 if (input.Split)
                 {
-                    Split(owner, directions[owner], input.SplitRatio);
+                    if (input.HasSplitDirection) SplitWithHistoricalTarget(owner, input.SplitDirection, input.SplitRatio, true, inputActionMilliseconds);
+                    else SplitWithHistoricalTarget(owner, directions[owner], input.SplitRatio, false, inputActionMilliseconds);
                     UpdateMass();
                     UpdateMovementTargets();
                 }
-                if (input.Feed) Feed(owner, directions[owner], input.CenteredFeed || input.TargetRelativeFeed);
+                if(input.FeedClick) ExecuteFeedPulseKind(owner,input.FeedClickDirection,input.CenteredFeed||input.TargetRelativeFeed,inputActionMilliseconds,SimulationBirthKind.FeedClick);
+                else if (input.Feed) FeedWithInterval(owner, directions[owner], input.CenteredFeed || input.TargetRelativeFeed, inputActionMilliseconds,input.FastHeldFeed?MatchConfig.HeldFeedMilliseconds:MatchConfig.LegacyHeldFeedMilliseconds);
             }
             UpdateAI();
-            // BallPlayer::Move performs the same-owner merge probe before it
-            // integrates velocity. Running this after movement lets a pair
-            // that is already near drift apart and miss the native isNear
-            // decision; it also makes a split look like self-ingestion.
-            ResolveSameOwnerMerges();
-            UpdateMass();
-            UpdateMovementTargets();
             AdvanceMovement();
             ResolveInteractions();
             ReplenishWorld();
             UpdateRespawns();
             UpdateMass(); peak = Math.Max(peak, PlayerMass[0]);
             if (Remaining <= .00001f) Finish();
+            CompleteBirthStep();
         }
         private void AdvanceMovement()
         {
             UpdateMass(); UpdateMovementTargets();
-            MoveBodies(); MoveSpores(); MoveViruses();
+            // Main Scene::Update advances feeds/wheels and lets wheels eat
+            // feeds before Player::Update. Keep newly split wheels out of
+            // this frame's movement by completing MoveViruses first.
+            MoveSpores(); MoveViruses(); FeedViruses(); MoveBodies();
         }
         private void ResolveInteractions()
         {
             // This is the current local ordering; native cell traversal is still under review.
-            FeedViruses(); RebuildFoodGrid(); EatFood(); ResolveBodies(); HitViruses();
+            RebuildFoodGrid(); EatFood(); ResolveBodies(); HitViruses();
         }
         private void ReplenishWorld()
         {
             if (Tick % 3 == 0)
             {
                 int added = 0;
-                for (int i = 0; i < Config.FoodCount && added < 30; i++)
+                // The persisted population rule also identifies its refill
+                // budget. Legacy/missing eight-virus worlds retain their
+                // exact cadence; new free worlds are only slightly faster.
+                int batch=Config.Mode==GameMode.Teams&&Config.MinimumViruses>8?60:
+                    Config.Mode==GameMode.Free&&Config.MinimumViruses==14?36:30;
+                for (int i = 0; i < Config.FoodCount && added < batch; i++)
                     if (!Pellets[i].Active) { SpawnFood(i); added++; }
                 if (added > 0) { FoodVersion++; StaticFoodVersion++; }
             }
             if(Tick%25==0)
             {
-                int count=0,slot=-1;
-                for(int v=0;v<Viruses.Length;v++) { if(VirusActive[v]) count++; else if(slot<0) slot=v; }
-                if(count<8&&slot>=0) SpawnVirus(slot);
+                int count=0;
+                for(int v=0;v<Viruses.Length;v++)if(VirusActive[v])count++;
+                int budget=Config.Mode==GameMode.Teams&&Config.MinimumViruses>8?6:
+                    Config.Mode==GameMode.Free&&Config.MinimumViruses==14?2:1;
+                int remaining=Math.Min(Config.MinimumViruses-count,budget);
+                for(int v=0;v<Viruses.Length&&remaining>0;v++)if(!VirusActive[v]){SpawnVirus(v);remaining--;}
             }
         }
         private void UpdateRespawns()
@@ -405,23 +435,28 @@ namespace Ball.Domain
             {
                 if (fragmentCounts[i] > 0) { respawnAt[i] = -1; continue; }
                 if (respawnAt[i] < 0) respawnAt[i] = Elapsed + 3;
-                if (Elapsed >= respawnAt[i]) SpawnPlayer(i);
+                if (Elapsed >= respawnAt[i]) SpawnPlayer(i, true);
             }
         }
         private V2 RandomPosition(float margin)
         { float extent = Config.WorldSize - 2 * margin; return new V2(margin + (float)NextRandomDouble() * extent, margin + (float)NextRandomDouble() * extent); }
         private void SpawnFood(int id)
         { Pellets[id] = new Pellet { Active = true, Position = RandomPosition(1), Mass = 1, Color = NextRandomInt(6), SpawnTick = -1, LifeGeneration = ++worldEntityGeneration }; }
-        private void SpawnPlayer(int owner)
+        private void SpawnPlayer(int owner, bool respawn = false)
         {
+            if(Config.HumanSupportGrowthCycle) aiSupportPhases[owner]=BotSupportPhase.None;
             SpawnVersions[owner]++;
             int id = owner * MatchConfig.MaxFragments;
             V2 p = RandomPosition(12);
             if (owner == 0 && Tick == 0) p = new V2(125,125);
             float mass = owner == 0 || Config.UniformStartMass ? Config.PlayerStartMass : 100;
             Bodies[id] = new Body { Active = true, Owner = owner, ExternalId = -1, Mass = mass, Position = p, Previous = p,Generation=++generation };
+            ResetDifficultyAI(owner);
             if (authoritativeBallCountKnown[owner]) SetAuthoritativeBallCount(owner, 1, true);
-            protectionUntil[owner] = Elapsed + 2; respawnAt[owner] = -1;
+            // Historical replays keep their exact float operation order;
+            // the new 3-second product rule uses an exact authority deadline.
+            protectionUntil[owner] = respawn && Config.RespawnProtectionTicks == 50 ? Elapsed + 2 :
+                (Tick + (respawn ? Config.RespawnProtectionTicks : 50)) * MatchConfig.Step; respawnAt[owner] = -1;
         }
         private void ApplySceneRoster(SceneRoster roster)
         {
@@ -472,7 +507,24 @@ namespace Ball.Domain
         { for (int i = 0; i < VirusActive.Length; i++) if (!VirusActive[i]) return i; return -1; }
         private void Split(int owner, V2 direction, float requestedRatio)
         {
+            SplitWithHistoricalTarget(owner, direction, requestedRatio, false);
+        }
+        private void SplitWithHistoricalTarget(int owner, V2 direction, float requestedRatio, bool hasSplitDirection, long? actionMilliseconds = null)
+        {
+            int birthAttempt = BeginBirthAttempt(owner, SimulationBirthKind.Split, actionMilliseconds ?? Tick * 40L);
             UpdateMovementTargets();
+            // Capture one shared scene target before any parent changes mass
+            // or a child is added. Each mother derives its own launch axis
+            // toward that target. Neither directions nor movementTargets is
+            // changed by a historical action, so feed and subsequent movement
+            // continue to use the newest held state.
+            V2 splitTarget = new V2();
+            if (hasSplitDirection)
+            {
+                V2 capturedDirection = direction.LengthSquared <= .000001f ? new V2() :
+                    direction.LengthSquared > 1 ? direction.Normalized : direction;
+                splitTarget = CalculateMovementTarget(owner, capturedDirection);
+            }
             float ratio = requestedRatio > 0 ? Math.Min(1, requestedRatio) : .5f;
             // Snapshot the occupied slots; newborn fragments cannot split again in this command.
             int mask = 0, start = owner * 16;
@@ -484,7 +536,7 @@ namespace Ball.Domain
                 // The analog command only changes that target; it is not itself
                 // the launch axis. This matters when fragments are on opposite
                 // sides of the player's view.
-                V2 axis = ActionAxis(i);
+                V2 axis = hasSplitDirection ? ActionAxisTowardTarget(i, splitTarget) : ActionAxis(i);
                 if(axis.LengthSquared < .001f) continue;
                 int slot = FreeSlot(owner); if (slot < 0) break;
                 Body parent = Bodies[i];
@@ -494,7 +546,7 @@ namespace Ball.Domain
                 // Break does not make the newborn immediately mergeable. The
                 // grace uses the same radius-scaled timing already used by
                 // the native wheel burst path in this simulation.
-                float parentMergeDeadline = Elapsed + parentRadius * OfficialSplitProtectionSecondsPerRadius;
+                float parentMergeDeadline = NativeMergeDeadline(parent.Mass, OfficialSplitProtectionSecondsPerRadius, actionMilliseconds);
                 // Break resets the mother's native merge timestamp after the
                 // post-split score update. Do not retain an older deadline;
                 // qcore writes the new radius-scaled value unconditionally.
@@ -508,9 +560,10 @@ namespace Ball.Domain
                 // body then advances the position by the launch velocity.
                 Body child = parent;
                 child.Mass = oldMass * ratio;
-                // Break writes the child's own radius-scaled deadline after
-                // BallPlayer construction; it is not copied from the mother.
-                child.MergeAt = Elapsed + child.Radius * OfficialSplitProtectionSecondsPerRadius;
+                // Main FixedScene::Break calls ResetTogetherTime separately
+                // for the child. qcore's asymmetric mother-radius write is a
+                // different path and must not replace this child-radius rule.
+                child.MergeAt = NativeMergeDeadline(child.Mass, OfficialSplitProtectionSecondsPerRadius, actionMilliseconds);
                 child.Impulse = new V2();
                 child.Velocity = axis * ((child.Radius + 7) * 5);
                 // Feed's low-direction fallback reads the child's saved
@@ -527,6 +580,7 @@ namespace Ball.Domain
                 child.Previous = spawn;
                 child.Position = spawn;
                 Bodies[slot] = child;
+                RecordBirth(owner, birthAttempt, i, parent.Generation, slot, child.Generation);
                 AdjustAuthoritativeBallCount(owner, 1);
             }
             // Split is executed inside the AI planning pass, before the
@@ -537,13 +591,41 @@ namespace Ball.Domain
             UpdateMass();
             UpdateMovementTargets();
         }
-        private void Feed(int owner, V2 direction, bool targetRelativeFeed = false)
+        private void Feed(int owner, V2 direction, bool targetRelativeFeed = false, long? actionMilliseconds = null)
         {
-            if (Elapsed < feedAt[owner]) return;
-            feedAt[owner] = Elapsed + .12f;
+            FeedWithInterval(owner,direction,targetRelativeFeed,actionMilliseconds,MatchConfig.LegacyHeldFeedMilliseconds);
+        }
+        private void FeedWithInterval(int owner,V2 direction,bool targetRelativeFeed,long? actionMilliseconds,int intervalMilliseconds)
+        {
+            long nowMilliseconds = actionMilliseconds ?? Tick * 40L;
+            if (!TrySelectHeldFeedPulse(owner, nowMilliseconds,intervalMilliseconds))
+            {
+                // A held input is still observed on a blocked step, but no
+                // emission ordinal opens. Keep the existing trace contract.
+                BeginBirthAttempt(owner, SimulationBirthKind.Feed, nowMilliseconds);
+                return;
+            }
+            ExecuteFeedPulse(owner, direction, targetRelativeFeed, nowMilliseconds);
+        }
+        private bool TrySelectHeldFeedPulse(int owner, long nowMilliseconds,int intervalMilliseconds)
+        {
+            // Compatibility input policy, not a native BallPlayer cooldown.
+            // Original SceneMgr uses separate, server-configured send gates;
+            // their live settings/UI mapping are not yet available here.
+            if (nowMilliseconds < MergeDeadlineMilliseconds(feedAt[owner])) return false;
+            feedAt[owner] = (nowMilliseconds + intervalMilliseconds) / 1000f;
+            return true;
+        }
+        private void ExecuteFeedPulse(int owner, V2 direction, bool targetRelativeFeed = false, long? actionMilliseconds = null)
+        { ExecuteFeedPulseKind(owner,direction,targetRelativeFeed,actionMilliseconds,SimulationBirthKind.Feed); }
+        private void ExecuteFeedPulseKind(int owner, V2 direction, bool targetRelativeFeed, long? actionMilliseconds,SimulationBirthKind kind)
+        {
+            long nowMilliseconds = actionMilliseconds ?? Tick * 40L;
+            int birthAttempt = BeginBirthAttempt(owner, kind, nowMilliseconds);
+            OpenBirthFeedPulse(owner, birthAttempt);
             for (int i = owner * 16; i < (owner + 1) * 16; i++)
             {
-                if (!Bodies[i].Active || Bodies[i].Mass <= 32) continue;
+                if (!Bodies[i].Active || Bodies[i].Mass <= 32 || !HasActionMotion(Bodies[i])) continue;
                 // BallPlayer::Feed normalizes the command vector and, when it
                 // is below qcore's 0.01 band, falls back to this fragment's
                 // saved direction at [0x98]. Do not rebuild the axis from the
@@ -551,13 +633,14 @@ namespace Ball.Domain
                 // directions, which is what produces the crossing feed.
                 V2 axis = FeedAxis(i, direction, targetRelativeFeed);
                 if(axis.LengthSquared<.001f) continue;
-                Trace("feed tick="+Tick+" body="+i+" targetRelative="+(targetRelativeFeed?1:0)+" pos="+Bodies[i].Position.X.ToString("0.###")+","+Bodies[i].Position.Y.ToString("0.###")+" target="+movementTargets[Bodies[i].Owner].X.ToString("0.###")+","+movementTargets[Bodies[i].Owner].Y.ToString("0.###")+" axis="+axis.X.ToString("0.###")+","+axis.Y.ToString("0.###"));
+                if (DebugTrace != null && debugTraceBudget > 0)
+                    Trace("feed tick="+Tick+" body="+i+" targetRelative="+(targetRelativeFeed?1:0)+" pos="+Bodies[i].Position.X.ToString("0.###")+","+Bodies[i].Position.Y.ToString("0.###")+" target="+movementTargets[Bodies[i].Owner].X.ToString("0.###")+","+movementTargets[Bodies[i].Owner].Y.ToString("0.###")+" axis="+axis.X.ToString("0.###")+","+axis.Y.ToString("0.###"));
                 for (int p = Config.FoodCount; p < Pellets.Length; p++) if (!Pellets[p].Active)
                 {
                     Bodies[i].Mass -= 14;
                     // BallPlayer::Feed places the new feed on the parent's
-                    // radius. BallMove then integrates it at dt=0.02 with
-                    // the native 0.93 damping coefficient.
+                    // radius. Main BallMove then integrates it once with
+                    // the full 40ms dt and the default .865 coefficient.
                     float parentRadius=Bodies[i].Radius;
                     float feedRadius=IngestionRules.Radius(14);
                     V2 requestedBirth=Bodies[i].Position + axis * parentRadius;
@@ -566,10 +649,12 @@ namespace Ball.Domain
                     // the new BallFeed radius at [0x28] for its launch.
                     // This is the feed radius, not the parent's radius.
                     V2 launch=axis*((feedRadius+7)*5);
-                    if(requestedBirth.X!=birth.X) launch.X=-launch.X;
-                    if(requestedBirth.Y!=birth.Y) launch.Y=-launch.Y;
+                    if(requestedBirth.X!=birth.X) launch.X=Config.FeedStopsAtBoundary?0:-launch.X;
+                    if(requestedBirth.Y!=birth.Y) launch.Y=Config.FeedStopsAtBoundary?0:-launch.Y;
+                    FeedProducerSlots[p-Config.FoodCount]=owner;
                     Pellets[p] = new Pellet { Active = true, Mass = 14, Color = (Config.Mode == GameMode.Teams ? Team(owner) : owner) % 6,
                         Position=birth,Previous=birth,Velocity=launch,SpawnTick=Tick,LifeGeneration=++worldEntityGeneration };
+                    RecordBirth(owner, birthAttempt, i, Bodies[i].Generation, p, Pellets[p].LifeGeneration);
                     FoodVersion++; break;
                 }
             }
@@ -578,22 +663,61 @@ namespace Ball.Domain
         { return new V2(Math.Max(radius, Math.Min(Config.WorldSize - radius, p.X)), Math.Max(radius, Math.Min(Config.WorldSize - radius, p.Y))); }
         private V2 ActionAxis(int id)
         {
-            if(Bodies[id].Velocity.LengthSquared<=0) return new V2();
+            return ActionAxisTowardTarget(id, movementTargets[Bodies[id].Owner]);
+        }
+        private V2 ActionAxisTowardTarget(int id, V2 target)
+        {
+            if(!HasActionMotion(Bodies[id])) return new V2();
             // BallPlayer::Break computes target - position. It falls back to
             // the body's saved direction only when that offset is below the
             // native 0.01 threshold, then normalizes and uses +X as the final
             // zero-vector fallback.
-            V2 axis=movementTargets[Bodies[id].Owner]-Bodies[id].Position;
+            V2 axis=target-Bodies[id].Position;
             if(axis.Length < .01f) axis=Bodies[id].LastVelocity;
             V2 normalized=axis.Normalized;
             return normalized.LengthSquared>0?normalized:new V2(1,0);
         }
         private V2 ActionAxis(int id,V2 direction)
         {
-            if(Bodies[id].Velocity.LengthSquared<=0) return new V2();
+            if(!HasActionMotion(Bodies[id])) return new V2();
             V2 axis=direction;
             V2 normalized=axis.Normalized;
             return normalized.LengthSquared>0?normalized:new V2(1,0);
+        }
+        private static bool HasActionMotion(Body body)
+        {
+            // Main FixedScene::Break/Feed allow the saved velocity when the
+            // current one is zero. Both are measured in Q20 before the gate;
+            // an entirely motionless newborn cannot split or feed via +X.
+            return HasNativeMagnitude(body.Velocity) || HasNativeMagnitude(body.LastVelocity);
+        }
+        private static bool HasNativeMagnitude(V2 velocity)
+        {
+            long x = (long)(velocity.X * (double)NativeFixScale);
+            long y = (long)(velocity.Y * (double)NativeFixScale);
+            return (x * x >> 20) + (y * y >> 20) > 0;
+        }
+        private static long NativeMergeDelayMilliseconds(float mass, int secondsPerRadius)
+        {
+            // The original mass constants and lookup-based RawSqrt matter:
+            // rounding the float physics radius can move readiness a tick.
+            return NativeMergeClock.DelayMilliseconds(mass, secondsPerRadius);
+        }
+        private float NativeMergeDeadline(float mass, int secondsPerRadius, long? actionMilliseconds = null)
+        {
+            return ((actionMilliseconds ?? Tick * 40L) + NativeMergeDelayMilliseconds(mass, secondsPerRadius)) / 1000f;
+        }
+        private static long MergeDeadlineMilliseconds(float seconds)
+        {
+            // MergeAt remains seconds in snapshots/checkpoints. Round only
+            // its float storage error back to the native integer-ms value.
+            return (long)Math.Round(seconds * 1000d);
+        }
+        private bool MergeDeadlineReady(float deadline)
+        {
+            // Main Move branches to EatSelfBall at equality, not one tick
+            // later. Compare the same integer-ms clock as the original.
+            return Tick * 40L >= MergeDeadlineMilliseconds(deadline);
         }
         private V2 FeedAxis(int id, V2 direction, bool targetRelativeFeed)
         {
@@ -624,20 +748,22 @@ namespace Ball.Domain
         private void UpdateMovementTargets()
         {
             for(int owner=0;owner<Config.Players;owner++)
+                movementTargets[owner]=CalculateMovementTarget(owner,directions[owner]);
+        }
+        private V2 CalculateMovementTarget(int owner, V2 direction)
+        {
+            float left=float.MaxValue,right=float.MinValue,bottom=float.MaxValue,top=float.MinValue;
+            for(int i=owner*16;i<(owner+1)*16;i++) if(Bodies[i].Active)
             {
-                float left=float.MaxValue,right=float.MinValue,bottom=float.MaxValue,top=float.MinValue;
-                for(int i=owner*16;i<(owner+1)*16;i++) if(Bodies[i].Active)
-                {
-                    Body b=Bodies[i]; float r=b.Radius;
-                    left=Math.Min(left,b.Position.X-r); right=Math.Max(right,b.Position.X+r);
-                    bottom=Math.Min(bottom,b.Position.Y-r); top=Math.Max(top,b.Position.Y+r);
-                }
-                if(left==float.MaxValue) { movementTargets[owner]=new V2(125,125); continue; }
-                float extent=Math.Max((right-left)*.375f,(top-bottom)*.5f);
-                float factor=Math.Max(8/(float)Math.Sqrt(extent),1.5f);
-                float view=Math.Max(10,Math.Min(100,extent*factor))*1.1f;
-                movementTargets[owner]=new V2((left+right)*.5f,(bottom+top)*.5f)+directions[owner]*view;
+                Body b=Bodies[i]; float r=b.Radius;
+                left=Math.Min(left,b.Position.X-r); right=Math.Max(right,b.Position.X+r);
+                bottom=Math.Min(bottom,b.Position.Y-r); top=Math.Max(top,b.Position.Y+r);
             }
+            if(left==float.MaxValue) return new V2(125,125);
+            float extent=Math.Max((right-left)*.375f,(top-bottom)*.5f);
+            float factor=Math.Max(8/(float)Math.Sqrt(extent),1.5f);
+            float view=Math.Max(10,Math.Min(100,extent*factor))*1.1f;
+            return new V2((left+right)*.5f,(bottom+top)*.5f)+direction*view;
         }
         private V2 OwnSeparation(int id)
         {
@@ -646,29 +772,36 @@ namespace Ball.Domain
             {
                 if(j==id||!Bodies[j].Active) continue;
                 Body sibling=Bodies[j];
+                if (!IsSameOwnerPair(b,sibling)) continue;
                 // BallPlayer::Move probes the same-owner pair first. Before
                 // either deadline, the native overlap spring keeps protected
-                // fragments apart. Once both deadlines are ready, its
-                // merge-probe branch marks the pair as handled even when the
-                // pair is not yet isNear; no spring is applied in that state,
-                // so the shared movement target can bring the fragments back
-                // into the official merge window.
-                bool mergeReady = Elapsed > Math.Max(b.MergeAt,sibling.MergeAt) + MergeDeadlineEpsilon;
+                // fragments apart. The current moving ball is always the
+                // receiver; a smaller current ball cannot reverse the call.
+                bool mergeReady = MergeDeadlineReady(b.MergeAt) && MergeDeadlineReady(sibling.MergeAt);
                 if (mergeReady)
                 {
-                    int receiver = b.Mass >= sibling.Mass ? id : j;
-                    int consumed = receiver == id ? j : id;
-                    Body larger=Bodies[receiver], smaller=Bodies[consumed];
-                    if (IngestionRules.CanMerge(larger.Mass,larger.Position,smaller.Mass,smaller.Position)) continue;
+                    if (!authoritativeHydrating[b.Owner] &&
+                        IngestionRules.CanMerge(b.Mass,b.Position,sibling.Mass,sibling.Position))
+                    {
+                        Bodies[id].Mass = Math.Min(30000,b.Mass+sibling.Mass);
+                        Bodies[j].Active = false;
+                        AdjustAuthoritativeBallCount(b.Owner,-1);
+                        ExtendMergeDeadlinesAfterMerge(b.Owner,id);
+                        // SetScore changes the receiver immediately. Later
+                        // siblings observe its new radius and live deadlines,
+                        // while force already accumulated above is preserved.
+                        b=Bodies[id]; r=b.Radius;
+                    }
+                    // Ready-but-not-near pairs receive no protected spring.
                     continue;
                 }
                 V2 offset=sibling.Position-b.Position; float distance=offset.Length;
                 float gap=distance-r-sibling.Radius;
-                // qcore applies `2 * (gap + 0.2) / radius` to the normalized
-                // sibling offset when the gap is below 0.2. This is a spring:
-                // it closes a small positive gap, while pushing apart only
-                // when the bodies overlap deeply.
-                if(gap<=.2f&&distance>.0001f) force+=offset/distance*((2*gap+.4f)/r);
+                // Main Move (0xb1afc) uses (2*gap-0.4)/radius along the
+                // sibling offset. Protected siblings repel until a 0.2 gap;
+                // qcore's older +0.4 spring attracts near-touching siblings
+                // and must not be mixed into this main-scene path.
+                if(gap<=.2f&&distance>.0001f) force+=offset/distance*((2*gap-.4f)/r);
             }
             return force;
         }
@@ -677,24 +810,34 @@ namespace Ball.Domain
             for (int i = 0; i < Bodies.Length; i++) if (Bodies[i].Active)
             {
                 Body b = Bodies[i];
-                // qcore SetScore (0x1b5c28) and scene SetMaxSpeed (0xb1758)
-                // cap the whole curve at 9, including the constant 1.
-                float speed = Math.Min(9, 1 + 13 / (b.Radius + 1));
                 // Native movement integrates steering twice per 40 ms tick.
                 for(int half=0;half<2;half++)
                 {
                     Bodies[i]=b;
+                    // Main Player::Update calls Move twice for this ball.
+                    // Each Move probes/merges siblings before integration,
+                    // including a pair brought near by the first half step.
+                    V2 separation=OwnSeparation(i);
+                    b=Bodies[i];
+                    // A merge invokes native SetScore before this same Move's
+                    // steering/speed calculation. Keep the shared owner target
+                    // unchanged and read the updated current radius here.
+                    float speed=Math.Min(9,1+13/(b.Radius+1));
                     V2 offset=movementTargets[b.Owner]-b.Position;
                     // All fragments, human or AI, steer toward one owner target.
                     // Their radius and launch velocity still determine motion.
                     V2 desired=offset.Normalized*Math.Min(1,offset.Length/b.Radius)*(Math.Min(directions[b.Owner].Length,.7f)+.3f);
                     b.Steering = desired;
-                    b.Velocity+=((desired+OwnSeparation(i))*speed-b.Velocity)*.1f;
+                    b.Velocity+=((desired+separation)*speed-b.Velocity)*.1f;
                     V2 next=b.Position+b.Velocity*OfficialMoveDt;
                     b.Position=Clamp(next,b.Radius*.5f);
                     if(next.X!=b.Position.X) b.Velocity.X*=-.1f;
                     if(next.Y!=b.Position.Y) b.Velocity.Y*=-.1f;
-                    if(b.Velocity.LengthSquared>=.000001f||desired.LengthSquared>=.0001f) b.LastVelocity=b.Velocity;
+                    // Ordinary main Move (0xb22b0) refreshes the saved feed
+                    // direction only at speed >=1. Slow steering and stopping
+                    // retain the last established heading instead of turning
+                    // the near-center feed fallback with each tiny correction.
+                    if(b.Velocity.LengthSquared>=1f) b.LastVelocity=b.Velocity;
                 }
                 if (Tick % 25 == 0 && b.Mass > 10)
                     b.Mass *= 1 - (.0023f + .0025f * Math.Max(0, PlayerMass[b.Owner] / 6500 - 1));
@@ -705,15 +848,26 @@ namespace Ball.Domain
         {
             for(int i=Config.FoodCount;i<Pellets.Length;i++) if(Pellets[i].Active)
             {
-                Pellets[i].Previous=Pellets[i].Position;
-                Pellets[i].Velocity*=OfficialMoveDamping;
-                V2 next=Pellets[i].Position+Pellets[i].Velocity*OfficialMoveDt;
-                V2 bounded=Clamp(next,IngestionRules.Radius(Pellets[i].Mass)*.5f);
-                if(next.X!=bounded.X) Pellets[i].Velocity.X*=-.1f;
-                if(next.Y!=bounded.Y) Pellets[i].Velocity.Y*=-.1f;
-                Pellets[i].Position=bounded;
-                if(Pellets[i].Velocity.LengthSquared<.000001f) Pellets[i].Velocity=new V2();
+                Pellets[i]=StepProjectile(Pellets[i],Config.FeedStopsAtBoundary);
             }
+        }
+        // Shared authority/prediction flight. New matches cancel only the
+        // outward wall-normal velocity; legacy replay keeps native rebound.
+        public static Pellet StepProjectile(Pellet pellet,bool stopAtBoundary=true)
+        {
+            if(!pellet.Active) return pellet;
+            pellet.Previous=pellet.Position;
+            pellet.Velocity*=OfficialProjectileDamping;
+            V2 next=pellet.Position+pellet.Velocity*OfficialProjectileDt;
+            float radius=IngestionRules.Radius(pellet.Mass)*.5f;
+            V2 bounded=new V2(Math.Max(radius,Math.Min(250f-radius,next.X)),Math.Max(radius,Math.Min(250f-radius,next.Y)));
+            if(next.X!=bounded.X) pellet.Velocity.X=stopAtBoundary?0:pellet.Velocity.X*-.1f;
+            if(next.Y!=bounded.Y) pellet.Velocity.Y=stopAtBoundary?0:pellet.Velocity.Y*-.1f;
+            pellet.Position=bounded;
+            // Preserve the original Q20 magnitude stop gate, not a float
+            // length threshold. Keep all arithmetic in its original order.
+            if(!HasNativeMagnitude(pellet.Velocity)) pellet.Velocity=new V2();
+            return pellet;
         }
         private void RebuildFoodGrid()
         { foodGrid.Clear(); for (int i = 0; i < Pellets.Length; i++) if (Pellets[i].Active) foodGrid.Insert(i, Pellets[i].Position); }
@@ -727,7 +881,7 @@ namespace Ball.Domain
                 int y0 = foodGrid.Cell(b.Position.Y - r), y1 = foodGrid.Cell(b.Position.Y + r);
                 for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
                     for (int id = foodGrid.First(x, y); id >= 0; id = foodGrid.Next(id))
-                        if (Pellets[id].Active && Pellets[id].SpawnTick != Tick && IngestionRules.CanEat(b.Mass,b.Position,Pellets[id].Mass,Pellets[id].Position))
+                        if (Pellets[id].Active && IngestionRules.CanEat(b.Mass,b.Position,Pellets[id].Mass,Pellets[id].Position))
                         { b.Mass = Math.Min(30000,b.Mass+Pellets[id].Mass); Pellets[id].Active = false; changed = true; if(id<Config.FoodCount) staticChanged=true; }
                 Bodies[i] = b;
             }
@@ -761,39 +915,6 @@ namespace Ball.Domain
             }
         }
 
-        private void ResolveSameOwnerMerges()
-        {
-            float maxRadius; BuildBodyGrid(out maxRadius);
-            for (int i = 0; i < Bodies.Length; i++) if (Bodies[i].Active)
-            {
-                Body a = Bodies[i]; float range = a.Radius + maxRadius;
-                for (int y = bodyGrid.Cell(a.Position.Y - range); y <= bodyGrid.Cell(a.Position.Y + range); y++)
-                for (int x = bodyGrid.Cell(a.Position.X - range); x <= bodyGrid.Cell(a.Position.X + range); x++)
-                for (int j = bodyGrid.First(x, y); j >= 0; j = bodyGrid.Next(j))
-                {
-                    if (j <= i || !Bodies[i].Active || !Bodies[j].Active) continue;
-                    // The receiver mass/merge deadline can change after a
-                    // previous sibling is merged in this traversal.
-                    a = Bodies[i];
-                    Body b = Bodies[j];
-                    // Same-owner pairs belong exclusively to BallPlayer::Move.
-                    // Keep malformed slots out of every self-eat path.
-                    if (!IsSameOwnerPair(a, b)) continue;
-                    if (authoritativeHydrating[a.Owner]) continue;
-                    int receiver = a.Mass >= b.Mass ? i : j;
-                    int consumed = receiver == i ? j : i;
-                    if (Elapsed <= a.MergeAt + MergeDeadlineEpsilon ||
-                        Elapsed <= b.MergeAt + MergeDeadlineEpsilon ||
-                        !IngestionRules.CanMerge(Bodies[receiver].Mass, Bodies[receiver].Position,
-                            Bodies[consumed].Mass, Bodies[consumed].Position)) continue;
-                    Bodies[receiver].Mass = Math.Min(30000, Bodies[receiver].Mass + Bodies[consumed].Mass);
-                    Bodies[consumed].Active = false;
-                    AdjustAuthoritativeBallCount(a.Owner, -1);
-                    ExtendMergeDeadlinesAfterMerge(a.Owner, receiver);
-                }
-            }
-        }
-
         private void ExtendMergeDeadlinesAfterMerge(int owner, int receiver)
         {
             int start = owner * MatchConfig.MaxFragments;
@@ -802,12 +923,13 @@ namespace Ball.Domain
                 if (!Bodies[sibling].Active) continue;
                 Body body = Bodies[sibling];
                 bool isReceiver = sibling == receiver;
-                float increment = body.Radius * (isReceiver ? OfficialMergeDelayReceiverSecondsPerRadius : OfficialMergeDelaySiblingSecondsPerRadius);
-                float cap = Elapsed + body.Radius * OfficialMergeDelayReceiverSecondsPerRadius;
-                // Native qcore uses min(old+increment, now+cap), not max.
+                long increment = NativeMergeDelayMilliseconds(body.Mass,
+                    isReceiver ? OfficialMergeDelayReceiverSecondsPerRadius : OfficialMergeDelaySiblingSecondsPerRadius);
+                long cap = Tick * 40L + NativeMergeDelayMilliseconds(body.Mass, OfficialMergeDelayReceiverSecondsPerRadius);
+                // Main Move uses min(old+increment, now+cap), not max.
                 // This preserves the official cap while still extending a
                 // sibling that was already inside a longer protection window.
-                body.MergeAt = Math.Min(body.MergeAt + increment, cap);
+                body.MergeAt = Math.Min(MergeDeadlineMilliseconds(body.MergeAt) + increment, cap) / 1000f;
                 Bodies[sibling] = body;
             }
         }
@@ -839,6 +961,7 @@ namespace Ball.Domain
                     {
                         Bodies[big].Mass = Math.Min(30000, Bodies[big].Mass + Bodies[small].Mass);
                         Bodies[small].Active = false;
+                        RecordPlayerIngestion(Bodies[big].Owner, Bodies[small].Owner);
                         AdjustAuthoritativeBallCount(Bodies[small].Owner, -1);
                         // Native Player::render advances past an erased item in
                         // the target player's ball iterator. Same-team passes
@@ -890,14 +1013,14 @@ namespace Ball.Domain
         {
             for(int v=0;v<Viruses.Length;v++) if(VirusActive[v])
             {
-                VirusPrevious[v]=Viruses[v]; VirusVelocity[v]*=.93f;
-                V2 next=Viruses[v]+VirusVelocity[v]*(MatchConfig.Step*.5f);
+                VirusPrevious[v]=Viruses[v]; VirusVelocity[v]*=OfficialProjectileDamping;
+                V2 next=Viruses[v]+VirusVelocity[v]*OfficialProjectileDt;
                 float margin=IngestionRules.Radius(VirusMass[v])*.5f;
                 V2 bounded=Clamp(next,margin);
                 if(next.X!=bounded.X) VirusVelocity[v].X*=-.1f;
                 if(next.Y!=bounded.Y) VirusVelocity[v].Y*=-.1f;
                 Viruses[v]=bounded;
-                if(VirusVelocity[v].LengthSquared<.000001f) VirusVelocity[v]=new V2();
+                if(!HasNativeMagnitude(VirusVelocity[v])) VirusVelocity[v]=new V2();
             }
         }
         private void FeedViruses()
@@ -906,7 +1029,7 @@ namespace Ball.Domain
             int pending=0;
             ulong snapshot=0; for(int v=0;v<Viruses.Length;v++) if(VirusActive[v]) snapshot|=1UL<<v;
             for(int v=0;v<Viruses.Length;v++) if((snapshot&(1UL<<v))!=0)
-                for(int p=Config.FoodCount;p<Pellets.Length;p++) if(Pellets[p].Active&&Pellets[p].SpawnTick != Tick&&IngestionRules.CanEat(VirusMass[v],Viruses[v],Pellets[p].Mass,Pellets[p].Position))
+                for(int p=Config.FoodCount;p<Pellets.Length;p++) if(Pellets[p].Active&&IngestionRules.CanEat(VirusMass[v],Viruses[v],Pellets[p].Mass,Pellets[p].Position))
                 {
                     V2 axis=Pellets[p].Velocity.Normalized;
                     VirusMass[v]=Math.Min(30000,VirusMass[v]+Pellets[p].Mass); Pellets[p].Active=false; FoodVersion++;
@@ -936,7 +1059,7 @@ namespace Ball.Domain
             int pieces=Math.Min(Math.Min((int)(mother.Mass/20),10),17-count);
             if(pieces<2) return;
             float childMass=Math.Min(mother.Mass/pieces,50); mother.Mass-=childMass*(pieces-1);
-            mother.MergeAt=Elapsed+mother.Radius*OfficialSplitProtectionSecondsPerRadius; Bodies[id]=mother;
+            mother.MergeAt=NativeMergeDeadline(mother.Mass,OfficialSplitProtectionSecondsPerRadius); Bodies[id]=mother;
             double stepDegrees=360d/(pieces-1);
             for(int n=0;n<pieces-1;n++)
             {
@@ -945,7 +1068,7 @@ namespace Ball.Domain
                 Body child=new Body {Active=true,Owner=mother.Owner,ExternalId=-1,Mass=childMass,Generation=++generation,LastVelocity=axis};
                 child.Position=child.Previous=Clamp(mother.Position+axis*mother.Radius,child.Radius*.5f);
                 child.Velocity=axis*(56+8*child.Radius);
-                child.MergeAt=Elapsed + child.Radius * OfficialSplitProtectionSecondsPerRadius;
+                child.MergeAt=NativeMergeDeadline(child.Mass,OfficialSplitProtectionSecondsPerRadius);
                 Bodies[slot]=child;
                 AdjustAuthoritativeBallCount(mother.Owner, 1);
             }

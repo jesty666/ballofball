@@ -1,7 +1,13 @@
 {
   "name": "Ball.Network",
-  "references": ["Ball.Domain"],
+  "references": [
+    "Ball.Domain"
+  ],
   "overrideReferences": true,
-  "precompiledReferences": ["Google.Protobuf.dll", "Ball.Protocol.dll"],
+  "precompiledReferences": [
+    "Google.Protobuf.dll",
+    "Ball.Protocol.dll",
+    "Concentus.dll"
+  ],
   "noEngineReferences": true
 }

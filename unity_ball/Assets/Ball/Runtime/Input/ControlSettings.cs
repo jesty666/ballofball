@@ -9,14 +9,26 @@ namespace Ball.Runtime
         // touch travel visibly larger than the official control.
         private static readonly float[] Sizes={140,118,100};
         private static readonly Vector2[] Positions={new Vector2(.14f,.21f),new Vector2(.91f,.20f),new Vector2(.81f,.15f)};
-        public static float Size(int control) { return Mathf.Clamp(PlayerPrefs.GetFloat("controls.size."+control,Sizes[control]),control==0?100:60,control==0?260:200); }
+        public static float MinimumSize(int control) { return control==0?100:60; }
+        public static float MaximumSize(int control) { return control==0?300:240; }
+        public static float Size(int control) { return Mathf.Clamp(PlayerPrefs.GetFloat("controls.size."+control,Sizes[control]),MinimumSize(control),MaximumSize(control)); }
         public static Vector2 Position(int control) { return new Vector2(PlayerPrefs.GetFloat("controls.x."+control,Positions[control].x),PlayerPrefs.GetFloat("controls.y."+control,Positions[control].y)); }
         public static bool FixedStick { get { return PlayerPrefs.GetInt("controls.fixed",0)==1; } set { PlayerPrefs.SetInt("controls.fixed",value?1:0); PlayerPrefs.Save(); } }
+        private static float MaximumY(int control) { return control==0?.65f:1f; }
+        public static Vector2 ConstrainPosition(int control,float size,Vector2 position,Vector2 surfaceSize)
+        {
+            float half=size*.5f,width=Mathf.Max(1,surfaceSize.x),height=Mathf.Max(1,surfaceSize.y);
+            float minX=Mathf.Max(control==0?.08f:.55f,half/width),maxX=Mathf.Min(control==0?.42f:.94f,1-half/width);
+            // Action buttons can reach the safe-area edge. Their radius is
+            // the only top inset; the joystick keeps its existing region.
+            return new Vector2(Mathf.Clamp(position.x,minX,maxX),
+                Mathf.Clamp(position.y,Mathf.Max(.08f,half/height),Mathf.Min(MaximumY(control),1-half/height)));
+        }
         public static void Set(int control,float size,Vector2 position)
         {
-            PlayerPrefs.SetFloat("controls.size."+control,Mathf.Clamp(size,control==0?100:60,control==0?260:200));
+            PlayerPrefs.SetFloat("controls.size."+control,Mathf.Clamp(size,MinimumSize(control),MaximumSize(control)));
             PlayerPrefs.SetFloat("controls.x."+control,Mathf.Clamp(position.x,control==0?.08f:.55f,control==0?.42f:.94f));
-            PlayerPrefs.SetFloat("controls.y."+control,Mathf.Clamp(position.y,.08f,.65f)); PlayerPrefs.Save();
+            PlayerPrefs.SetFloat("controls.y."+control,Mathf.Clamp(position.y,.08f,MaximumY(control))); PlayerPrefs.Save();
         }
         public static void Reset()
         { for(int i=0;i<3;i++) Set(i,Sizes[i],Positions[i]); FixedStick=false; }

@@ -20,8 +20,13 @@ namespace Ball.Editor
             VerifyBotMovementMatchesPlayer();
             VerifyMatchClock();
             VerifyMovement();
+            VerifyNativeMainActionClock();
+            VerifyNativeMainProtectedSpring();
+            VerifyNativeMainSavedDirection();
+            VerifyNativeMainMergeScheduling();
             VerifyProjectileBorders();
             VerifyProjectileDistance();
+            VerifyNativeMainProjectileBirth();
             VerifyCrossFeed(); VerifyIngestion();
             VerifyVisualRadius();
             VerifySporeIngestion();
@@ -52,7 +57,7 @@ namespace Ball.Editor
             Check(sim.StaticFoodVersion==0,"Spore birth invalidated static bean mesh cache");
             Check(Math.Abs(sim.PlayerMass[0]+mass-total)<.001f,"Feed mass conservation failed");
             float x=sim.Pellets[first].Position.X;
-            float expectedSpeed=(IngestionRules.Radius(14)+7)*5*.93f;
+            float expectedSpeed=(IngestionRules.Radius(14)+7)*5*.865f;
             Check(Math.Abs(sim.Pellets[first].Velocity.X-expectedSpeed)<.001f,"Feed launch does not match BallPlayer::Feed plus Move");
             sim.Step(new PlayerCommand { Direction=new V2(1,0),Feed=true });
             Check(sim.Pellets[first].Position.X>x,"Spore has no ballistic motion");
@@ -165,6 +170,128 @@ namespace Ball.Editor
             Check(view.Bodies.Length == simulation.Bodies.Length, "Read model did not expose body storage");
             Check(view.Pellets.Length == simulation.Pellets.Length, "Read model did not expose pellet storage");
             Check(view.Team(0) == 0, "Read model team lookup changed");
+        }
+
+        private static void VerifyNativeMainActionClock()
+        {
+            // Independent main FixedScene ARM64 SetScore -> RawSqrt ->
+            // ResetTogetherTime oracle: mass 50 -> radiusRaw 1572860 ->
+            // 20999ms. Its float physics radius rounds to 1.5 instead.
+            // ExecSyncMsg dispatches the first action at the previous clock
+            // zero, then Scene::Update advances to frame 1 / 40ms.
+            var split = new MatchSimulation(new MatchConfig(GameMode.Practice, players:1, foodCount:0, playerStartMass:100));
+            Array.Clear(split.VirusActive, 0, split.VirusActive.Length);
+            split.Bodies[0].Velocity = new V2(1,0);
+            split.Step(new PlayerCommand { Direction=new V2(1,0), Split=true });
+            Check(Math.Abs(split.Bodies[0].MergeAt-20.999f)<.0001f &&
+                Math.Abs(split.Bodies[1].MergeAt-20.999f)<.0001f,
+                "Main ResetTogetherTime did not retain 14 seconds per radius in integer milliseconds");
+
+            // Real native counterexample: using float radius for mass 690
+            // produces 75561ms and delays readiness from tick 1889 to 1890.
+            var crossing = new MatchSimulation(new MatchConfig(GameMode.Practice, players:1, foodCount:0, playerStartMass:1380));
+            Array.Clear(crossing.VirusActive, 0, crossing.VirusActive.Length);
+            crossing.Bodies[0].Velocity = new V2(1,0);
+            crossing.Step(new PlayerCommand {Direction=new V2(1,0), Split=true});
+            Check(Math.Abs(crossing.Bodies[1].MergeAt-75.560f)<.0001f,
+                "Native mass-to-radius clock chain moved the mass-690 readiness to the next fixed tick");
+
+            foreach (float deadline in new[]{.039f, .040f, .041f})
+            {
+                var merge = new MatchSimulation(new MatchConfig(GameMode.Practice, players:1, foodCount:0));
+                Array.Clear(merge.VirusActive, 0, merge.VirusActive.Length);
+                merge.Bodies[0] = new Body {Active=true, Owner=0, Mass=100,
+                    Position=new V2(125,125), Previous=new V2(125,125), MergeAt=deadline};
+                merge.Bodies[1] = new Body {Active=true, Owner=0, Mass=50,
+                    Position=new V2(125,125), Previous=new V2(125,125), MergeAt=deadline, Generation=2};
+                merge.Step(new PlayerCommand());
+                Check(merge.Bodies[1].Active == (deadline>.040f),
+                    "Main Move deadline equality did not follow its unsigned <= millisecond gate");
+            }
+        }
+
+        private static void VerifyNativeMainMergeScheduling()
+        {
+            // Two complete original main Move calls: mass100 at (100,100),
+            // mass50 at (101.7,100), ready deadlines and current velocity10.
+            // First Move enters near; second Move merges before integration.
+            // Keep float motion here: compare the confirmed timing window,
+            // not the entire native fixed-point trajectory/owner speed path.
+            var simulation=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0));
+            Array.Clear(simulation.VirusActive,0,simulation.VirusActive.Length);
+            simulation.Bodies[0]=new Body {Active=true,Owner=0,Mass=100,
+                Position=new V2(100,100),Previous=new V2(100,100),Velocity=new V2(10,0),MergeAt=0,Generation=1};
+            simulation.Bodies[1]=new Body {Active=true,Owner=0,Mass=50,
+                Position=new V2(101.7f,100),Previous=new V2(101.7f,100),MergeAt=0,Generation=2};
+            Check(!IngestionRules.CanMerge(100,simulation.Bodies[0].Position,50,simulation.Bodies[1].Position),
+                "Half-step merge fixture starts inside the near gate");
+            simulation.Step(new PlayerCommand {Direction=new V2(.7f,0)});
+            Check(simulation.Bodies[0].Active&&!simulation.Bodies[1].Active&&simulation.Bodies[0].Mass==150,
+                "Second half-step did not merge a pair brought near by the first");
+            Check(Math.Abs(simulation.Bodies[0].MergeAt-20.317f)<.0001f,
+                "Half-step merge did not preserve the original mass150 renewal deadline");
+        }
+
+        private static void VerifyNativeMainProtectedSpring()
+        {
+            // Original main Move prefix 0xb17b0..0xb1ea4, true RawSqrt/GOT,
+            // r=1, sibling on +X, both protected. Only allocation/copy/free
+            // boundaries are stubbed in native-movement-structure.json.
+            float[] gaps={-.5f,-.2f,-.1f,0f,.1f,.19f,.2f,.21f};
+            float[] nativeForces={-1.399998665f,-.800003052f,-.600002289f,-.399999619f,
+                -.200002670f,-.020002365f,-.000001907f,0f};
+            var flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+            var separation=typeof(MatchSimulation).GetMethod("OwnSeparation",flags);
+            float mass=(1f-.15f)/.042f;
+            for(int sample=0;sample<gaps.Length;sample++)
+            {
+                var simulation=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:mass));
+                Array.Clear(simulation.VirusActive,0,simulation.VirusActive.Length);
+                simulation.Bodies[0].Position=simulation.Bodies[0].Previous=new V2(125,125);
+                simulation.Bodies[0].MergeAt=100;
+                simulation.Bodies[1]=new Body {Active=true,Owner=0,Mass=mass,
+                    Position=new V2(127+gaps[sample],125),Previous=new V2(127+gaps[sample],125),MergeAt=100,Generation=2};
+                V2 force=(V2)separation.Invoke(simulation,new object[]{0});
+                // Motion stays float: this tolerance covers translated
+                // positions and normalization, not a reversed spring sign.
+                Check(Math.Abs(force.X-nativeForces[sample])<.0001f&&Math.Abs(force.Y)<.000001f,
+                    "Protected sibling spring differs from original main Move sample="+sample);
+                if(gaps[sample]==0)
+                {
+                    simulation.Step(new PlayerCommand());
+                    Check(simulation.Bodies[0].Position.X<125&&simulation.Bodies[1].Position.X>127,
+                        "Touching protected siblings attracted instead of separating during movement");
+                }
+            }
+        }
+
+        private static void VerifyNativeMainSavedDirection()
+        {
+            // Full original main Move: mass100/current(0,.1)/saved(1,0),
+            // strength .01 and target(125,145). After two Q20 half steps:
+            // velocity=(0,.388038635), saved remains (1,0).
+            var simulation=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:100));
+            Array.Clear(simulation.VirusActive,0,simulation.VirusActive.Length);
+            simulation.Bodies[0].Position=simulation.Bodies[0].Previous=new V2(125,125);
+            simulation.Bodies[0].Velocity=new V2(0,.1f);
+            simulation.Bodies[0].LastVelocity=new V2(1,0);
+            var flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+            ((V2[])typeof(MatchSimulation).GetField("directions",flags).GetValue(simulation))[0]=new V2(0,.01f);
+            ((V2[])typeof(MatchSimulation).GetField("movementTargets",flags).GetValue(simulation))[0]=new V2(125,145);
+            typeof(MatchSimulation).GetProperty("Tick").SetValue(simulation,1,null);
+            typeof(MatchSimulation).GetMethod("MoveBodies",flags).Invoke(simulation,null);
+            Check(Math.Abs(simulation.Bodies[0].Velocity.Y-.388038635f)<.0001f&&
+                simulation.Bodies[0].LastVelocity.X==1&&simulation.Bodies[0].LastVelocity.Y==0,
+                "Slow main movement replaced the saved feed heading below speed one");
+            simulation.Step(new PlayerCommand {Feed=true,CenteredFeed=true});
+            int emitted=0;
+            foreach(Pellet pellet in simulation.Pellets) if(pellet.Active)
+            {
+                emitted++;
+                Check(pellet.Velocity.X>0&&Math.Abs(pellet.Velocity.Y)<.00001f,
+                    "Near-center feed followed the tiny current velocity instead of the native saved heading");
+            }
+            Check(emitted==1,"Saved-heading feed fixture failed to emit");
         }
 
         private static void VerifyMatchClock()
@@ -310,7 +437,7 @@ namespace Ball.Editor
         }
         private static void VerifyCameraExpansionIsContinuous()
         {
-            foreach(int fps in new[]{30,60,90,120})
+            foreach(int fps in new[]{30,60,90,120,144})
             foreach(bool horizontal in new[]{false,true})
             {
                 var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:100));
@@ -431,7 +558,9 @@ namespace Ball.Editor
         {
             foreach(float sign in new[]{-1f,1f})
             {
-                var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0));
+                // This fixture verifies the native legacy reflection coefficient;
+                // new-room stopped-feed behavior has separate domain checks.
+                var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,feedStopsAtBoundary:false));
                 Array.Clear(sim.VirusActive,0,sim.VirusActive.Length);
                 float feedMargin=IngestionRules.Radius(14)*.5f;
                 V2 start=new V2(sign<0?feedMargin:250-feedMargin,50);
@@ -441,11 +570,11 @@ namespace Ball.Editor
                 sim.Viruses[0]=new V2(50,sign<0?wheelMargin:250-wheelMargin);
                 sim.VirusVelocity[0]=new V2(2,sign*10);
                 sim.Step(new PlayerCommand());
-                Check(Math.Abs(sim.Pellets[0].Velocity.X+sign*.93f)<.00001f,"Spore wall reflection differs from native coefficient");
-                Check(Math.Abs(sim.Pellets[0].Velocity.Y-1.86f)<.00001f,"Spore wall changed tangential velocity");
+                Check(Math.Abs(sim.Pellets[0].Velocity.X+sign*.865f)<.00001f,"Spore wall reflection differs from main native coefficient");
+                Check(Math.Abs(sim.Pellets[0].Velocity.Y-1.73f)<.00001f,"Spore wall changed tangential velocity");
                 Check(sim.Pellets[0].Position.X==start.X,"Spore wall margin differs from half radius");
-                Check(Math.Abs(sim.VirusVelocity[0].Y+sign*.93f)<.00001f,"Wheel wall reflection differs from native coefficient");
-                Check(Math.Abs(sim.VirusVelocity[0].X-1.86f)<.00001f,"Wheel wall changed tangential velocity");
+                Check(Math.Abs(sim.VirusVelocity[0].Y+sign*.865f)<.00001f,"Wheel wall reflection differs from main native coefficient");
+                Check(Math.Abs(sim.VirusVelocity[0].X-1.73f)<.00001f,"Wheel wall changed tangential velocity");
             }
         }
         private static void VerifyProjectileDistance()
@@ -458,14 +587,55 @@ namespace Ball.Editor
             Check(slot>=0,"Distance fixture failed to emit feed");
             float before=sim.Pellets[slot].Position.X; sim.Step(new PlayerCommand());
             float distance=sim.Pellets[slot].Position.X-before;
-            float expected=sim.Pellets[slot].Velocity.X*.02f;
-            Check(Math.Abs(distance-expected)<.0001f,"Feed traveled a full tick instead of native 0.02 integration");
+            float expected=sim.Pellets[slot].Velocity.X*.04f;
+            Check(Math.Abs(distance-expected)<.0001f,"Feed did not travel the main full 40ms projectile step");
             before=sim.Pellets[slot].Position.X;
             for(int tick=0;tick<120&&sim.Pellets[slot].Velocity.LengthSquared>.0001f;tick++) sim.Step(new PlayerCommand());
-            // The native 0.93 damping produces a finite geometric travel
+            // Main .865 damping produces a finite geometric travel
             // distance; it is deliberately longer than the old guessed .10
             // launch, while remaining bounded by the arena.
             Check(sim.Pellets[slot].Active&&sim.Pellets[slot].Position.X-before>2f,"Feed launch was still using the old short impulse");
+        }
+        private static void VerifyNativeMainProjectileBirth()
+        {
+            // Original Feed + entire UpdateFeedWheel: a 100-mass producer
+            // creates mass14 at its post-feed radius, then advances it once.
+            var flight=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:100));
+            Array.Clear(flight.VirusActive,0,flight.VirusActive.Length);
+            flight.Bodies[0].Velocity=flight.Bodies[0].LastVelocity=new V2(1,0);
+            flight.Step(new PlayerCommand {Direction=new V2(1,0),Feed=true});
+            Check(flight.Pellets[0].Active,"Ordinary newborn feed was immediately swallowed by its producer");
+            Check(Math.Abs(flight.Pellets[0].Velocity.X-35641541f/1048576)<.0001f,
+                "Main newborn feed did not receive its full-tick .865 damping");
+            Check(Math.Abs(flight.Pellets[0].Position.X-134531458d/1048576)<.0001,
+                "Main newborn feed used the qcore 20ms flight boundary");
+
+            // Native Cell::EatByPlayer does not test birth tick or producer.
+            // The birth marker remains available for presentation identity.
+            foreach(bool sameProducer in new[]{true,false})
+            {
+                var overlap=new MatchSimulation(new MatchConfig(GameMode.Practice,players:2,foodCount:0));
+                overlap.SetHumanControlled(0,true);overlap.SetHumanControlled(1,true);
+                Array.Clear(overlap.VirusActive,0,overlap.VirusActive.Length);
+                for(int i=0;i<overlap.Bodies.Length;i++) overlap.Bodies[i].Active=false;
+                int owner=sameProducer?0:1;
+                overlap.Bodies[owner*16]=new Body {Active=true,Owner=owner,Mass=100,Position=new V2(125,125),Previous=new V2(125,125)};
+                overlap.Pellets[0]=new Pellet {Active=true,Mass=14,Position=new V2(125,125),Previous=new V2(125,125),SpawnTick=1};
+                overlap.Step(new PlayerCommand());
+                Check(!overlap.Pellets[0].Active&&overlap.Bodies[owner*16].Mass==114,
+                    "Newborn feed received artificial same-frame player immunity");
+            }
+            // Whole native UpdateFeedWheel consumes the freshly created feed
+            // in the first update (virus 180 ->194), before player traversal.
+            var virus=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:100));
+            Array.Clear(virus.VirusActive,0,virus.VirusActive.Length);
+            virus.Bodies[0].Velocity=virus.Bodies[0].LastVelocity=new V2(1,0);
+            virus.VirusActive[0]=true;virus.VirusMass[0]=180;virus.Viruses[0]=new V2(134531458f/1048576,125);
+            virus.Step(new PlayerCommand {Direction=new V2(1,0),Feed=true});
+            Check(!virus.Pellets[0].Active&&virus.VirusMass[0]==194,
+                "Newborn feed received artificial same-frame virus immunity");
+            Check(virus.VirusPrevious[0].X==virus.Viruses[0].X,
+                "A wheel newly pushed by feed moved again in the birth traversal");
         }
         private static void VerifyRespawnDelay()
         {
@@ -551,7 +721,9 @@ namespace Ball.Editor
         private static void VerifySporeIngestion()
         {
             V2 origin=new V2(125,125);
-            Check(!IngestionRules.CanEat(130,origin,100,origin),"Strict qcore equality boundary changed");
+            // Main's Q20 coefficient is 314572, slightly below exact 0.3;
+            // the original strict gate therefore permits 130 to consume 100.
+            Check(IngestionRules.CanEat(130,origin,100,origin),"Main Q20 mass boundary rejected 130/100");
             float outer=IngestionRules.Radius(100)-IngestionRules.Radius(14)*.15f;
             Check(!IngestionRules.CanEat(100,origin,14,origin+new V2(outer,0)),"Spore consumed before native overlap");
             var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0));
@@ -600,15 +772,21 @@ namespace Ball.Editor
             var idle=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0));
             idle.Step(new PlayerCommand {Direction=new V2(1,0),Split=true,Feed=true});
             Check(!idle.Bodies[1].Active,"Stationary body split without action velocity");
+            foreach(Pellet pellet in idle.Pellets)
+                Check(!pellet.Active,"A body with neither current nor saved action velocity fed via the +X fallback");
             var stopped=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0));
             Array.Clear(stopped.VirusActive,0,stopped.VirusActive.Length);
             stopped.Bodies[0].LastVelocity=new V2(1,0);
-            stopped.Step(new PlayerCommand {Direction=new V2(1,0),Split=true,Feed=true});
-            Check(!stopped.Bodies[1].Active,"Historical velocity incorrectly enabled stationary split");
+            stopped.Step(new PlayerCommand {Direction=new V2(1,0),Split=true});
+            Check(stopped.Bodies[1].Active,"Main Break rejected its saved-velocity fallback");
+            var stoppedFeed=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0));
+            Array.Clear(stoppedFeed.VirusActive,0,stoppedFeed.VirusActive.Length);
+            stoppedFeed.Bodies[0].LastVelocity=new V2(1,0);
+            stoppedFeed.Step(new PlayerCommand {Direction=new V2(1,0),Feed=true});
             int stoppedFeeds=0;
-            foreach(Pellet pellet in stopped.Pellets) if(pellet.Active)
+            foreach(Pellet pellet in stoppedFeed.Pellets) if(pellet.Active)
             { stoppedFeeds++; Check(pellet.Velocity.X>0&&Math.Abs(pellet.Velocity.Y)<.0001f,"Stationary feed lost its explicit axis"); }
-            Check(stoppedFeeds==1,"Mass-qualified stationary body did not feed");
+            Check(stoppedFeeds==1,"Main Feed rejected its saved-velocity fallback");
             foreach(float splitMass in new[]{100f,1000f,10000f})
             {
                 var launch=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:splitMass));
@@ -628,8 +806,9 @@ namespace Ball.Editor
             for(int i=0;i<5;i++) splitGrace.Step(new PlayerCommand());
             Check(splitGrace.Bodies[0].Active&&splitGrace.Bodies[1].Active,
                 "Split merge grace expired while fragments were still separating");
-            Check(splitGrace.Bodies[0].MergeAt > 1.9f && splitGrace.Bodies[1].MergeAt > 1.9f,
-                "Split protection deadline was shortened below the native radius-scaled window");
+            Check(Math.Abs(splitGrace.Bodies[0].MergeAt-20.999f)<.0001f &&
+                Math.Abs(splitGrace.Bodies[1].MergeAt-20.999f)<.0001f,
+                "Split protection did not match the main native 14-second radius window");
 
             // Even if movement or a network correction puts the two own
             // fragments on the same point, the native Move path keeps both
@@ -642,8 +821,8 @@ namespace Ball.Editor
             V2 overlapPoint=new V2(125,125);
             forcedOverlap.Bodies[0].Position=forcedOverlap.Bodies[0].Previous=overlapPoint;
             forcedOverlap.Bodies[1].Position=forcedOverlap.Bodies[1].Previous=overlapPoint;
-            int guardTicks=Math.Max(0,(int)(forcedOverlap.Bodies[0].MergeAt/MatchConfig.Step)-1);
-            for(int tick=0;tick<=guardTicks;tick++)
+            long protectedUntilMilliseconds=(long)Math.Round(forcedOverlap.Bodies[0].MergeAt*1000d);
+            while((forcedOverlap.Tick+1L)*40L<protectedUntilMilliseconds)
             {
                 forcedOverlap.Step(new PlayerCommand());
                 Check(forcedOverlap.Bodies[0].Active&&forcedOverlap.Bodies[1].Active,
@@ -687,8 +866,8 @@ namespace Ball.Editor
 
             // Break writes separate deadlines after constructing the mother
             // and child. An asymmetric split must keep the smaller child
-            // protected for its own radius window, and neither fragment may
-            // merge on the exact deadline tick.
+            // protected for its own radius window. Main Move permits merging
+            // at the exact deadline; qcore's older path has different gating.
             var asymmetric = new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:200));
             Array.Clear(asymmetric.VirusActive,0,asymmetric.VirusActive.Length);
             asymmetric.Bodies[0].Velocity=asymmetric.Bodies[0].LastVelocity=new V2(1,0);
@@ -788,7 +967,10 @@ namespace Ball.Editor
             splitAndFeed.Bodies[0].Velocity=splitAndFeed.Bodies[0].LastVelocity=new V2(1,0);
             splitAndFeed.Step(new PlayerCommand {Direction=new V2(),CenteredFeed=true,Split=true,Feed=true});
             int splitFeedLeft=0,splitFeedRight=0,splitFeedCount=0;
-            foreach(Pellet pellet in splitAndFeed.Pellets) if(pellet.Active)
+            // Close crossing feeds can be consumed by the sibling in this
+            // same native frame. Inspect emitted identities, including those
+            // already inactive, instead of inventing a visibility grace tick.
+            foreach(Pellet pellet in splitAndFeed.Pellets) if(pellet.Mass==14&&pellet.SpawnTick==splitAndFeed.Tick)
             {
                 splitFeedCount++;
                 if(pellet.Velocity.X<0) splitFeedLeft++;
@@ -854,17 +1036,23 @@ namespace Ball.Editor
             var gentle=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:30000));
             Array.Clear(gentle.VirusActive,0,gentle.VirusActive.Length);
             for(int i=0;i<24;i++) gentle.Step(new PlayerCommand {Direction=new V2(0,.03f)});
-            Check(gentle.Bodies[0].Velocity.Length<1&&gentle.Bodies[0].LastVelocity.Y>0,"Slow large body failed to retain steering direction");
+            Check(gentle.Bodies[0].Velocity.Length<1&&gentle.Bodies[0].LastVelocity.LengthSquared==0,
+                "Slow large body initialized a saved heading before reaching the main speed-one threshold");
             gentle.Step(new PlayerCommand {Feed=true});
             bool gentleFeed=false;
             foreach(var pellet in gentle.Pellets) if(pellet.Active)
             {
                 gentleFeed=true;
-                Check(pellet.Velocity.Y>0&&Math.Abs(pellet.Velocity.X)<.0001f,"Neutral feed lost low-speed direction");
+                Check(pellet.Velocity.X>0&&Math.Abs(pellet.Velocity.Y)<.0001f,
+                    "Neutral feed did not use main +X when no saved heading had been established");
             }
             Check(gentleFeed,"Neutral low-speed feed failed to emit");
             for(int i=0;i<24;i++) gentle.Step(new PlayerCommand {Direction=new V2(0,-.03f)});
-            Check(gentle.Bodies[0].LastVelocity.Y<0,"Slow direction memory did not follow reversal");
+            Check(gentle.Bodies[0].Velocity.Y<0&&gentle.Bodies[0].LastVelocity.LengthSquared==0,
+                "Slow reversal overwrote the main saved-heading threshold");
+            for(int i=0;i<24;i++) gentle.Step(new PlayerCommand {Direction=new V2(0,-1)});
+            Check(gentle.Bodies[0].LastVelocity.Y<=-1,
+                "Main saved heading did not refresh after the reversed motion reached speed one");
         }
         private static void VerifyCrossFeed()
         {
@@ -932,19 +1120,19 @@ namespace Ball.Editor
         }
         private static void VerifyTeamCapacity()
         {
-            var ids=new int[50];
+            var ids=new int[40];
             for(int i=0;i<ids.Length;i++) ids[i]=100+i/5;
-            var full=new MatchConfig(GameMode.Teams,players:50,foodCount:0,teamIds:ids);
-            Check(full.TeamCount==10,"Reference team mode should support ten teams");
+            var full=new MatchConfig(GameMode.Teams,players:40,foodCount:0,teamIds:ids);
+            Check(full.TeamCount==8,"Current team mode should support eight teams");
             bool rejectedMemberOverflow=false;
             try
             {
-                var overflow=new int[51];
+                var overflow=new int[41];
                 for(int i=0;i<overflow.Length;i++) overflow[i]=200+i/5;
-                new MatchConfig(GameMode.Teams,players:51,foodCount:0,teamIds:overflow);
+                new MatchConfig(GameMode.Teams,players:41,foodCount:0,teamIds:overflow);
             }
             catch(ArgumentOutOfRangeException) { rejectedMemberOverflow=true; }
-            Check(rejectedMemberOverflow,"More than fifty players was accepted");
+            Check(rejectedMemberOverflow,"More than forty team players was accepted");
             bool rejectedSixth=false;
             try { new MatchConfig(GameMode.Teams,players:6,foodCount:0,teamIds:new[]{301,301,301,301,301,301}); }
             catch(ArgumentException) { rejectedSixth=true; }
@@ -952,12 +1140,12 @@ namespace Ball.Editor
             bool rejectedNinth=false;
             try
             {
-                var ninth=new int[11];
+                var ninth=new int[9];
                 for(int i=0;i<ninth.Length;i++) ninth[i]=400+i;
-                new MatchConfig(GameMode.Teams,players:11,foodCount:0,teamIds:ninth);
+                new MatchConfig(GameMode.Teams,players:9,foodCount:0,teamIds:ninth);
             }
             catch(ArgumentException) { rejectedNinth=true; }
-            Check(rejectedNinth,"An eleventh team was accepted");
+            Check(rejectedNinth,"A ninth team was accepted");
         }
         private static void VerifyTeamAIDecision()
         {
@@ -989,7 +1177,9 @@ namespace Ball.Editor
         }
         private static MatchSimulation BotScenario(bool teammates=false)
         {
-            var sim=new MatchSimulation(new MatchConfig(GameMode.Teams,players:3,foodCount:0,teamIds:teammates?new[]{1,1,2}:new[]{1,2,3}));
+            // Retain legacy tactical coverage; the new human-donation policy
+            // has its own complete authority/replay regression fixtures.
+            var sim=new MatchSimulation(new MatchConfig(GameMode.Teams,players:3,foodCount:0,teamIds:teammates?new[]{1,1,2}:new[]{1,2,3},humanTeammateSupport:false));
             Array.Clear(sim.Bodies,0,sim.Bodies.Length); Array.Clear(sim.VirusActive,0,sim.VirusActive.Length);
             return sim;
         }
@@ -1091,7 +1281,9 @@ namespace Ball.Editor
             prepare.Step(new PlayerCommand());
             Check(prepare.AISupportFeeds==1,"Team did not pool mass to prepare an attack against a comparable enemy");
 
-            var botTeam=new MatchSimulation(new MatchConfig(GameMode.Teams,players:3,foodCount:0,teamIds:new[]{2,1,1}));
+            // Pooling with an AI leader belongs to old checkpoints/replays;
+            // new pure-bot teams use the independent policy.
+            var botTeam=new MatchSimulation(new MatchConfig(GameMode.Teams,players:3,foodCount:0,teamIds:new[]{2,1,1},independentBotTeams:false));
             Array.Clear(botTeam.Bodies,0,botTeam.Bodies.Length); Array.Clear(botTeam.VirusActive,0,botTeam.VirusActive.Length);
             botTeam.Bodies[0]=BotBody(0,100,120,100); botTeam.Bodies[16]=BotBody(1,600,100,100);
             botTeam.Bodies[32]=BotBody(2,200,90,100);
@@ -1335,7 +1527,7 @@ namespace Ball.Editor
         }
         private static void VerifyIngestion()
         {
-            foreach(float ratio in new[] {1.3f,1.301f})
+            foreach(float receiverMass in new[] {129.999f,130f,130.1f})
             {
                 var sim=new MatchSimulation(new MatchConfig(GameMode.Free,players:2,foodCount:0));
                 for(int i=0;i<51;i++)
@@ -1345,12 +1537,16 @@ namespace Ball.Editor
                 }
                 for(int v=0;v<sim.Viruses.Length;v++) sim.Viruses[v]=new V2(10,10);
                 sim.Bodies[0].Active=sim.Bodies[16].Active=true;
-                sim.Bodies[0].Mass=ratio==1.3f?130:130.1f; sim.Bodies[16].Mass=100;
+                sim.Bodies[0].Mass=receiverMass; sim.Bodies[16].Mass=100;
                 sim.Bodies[0].Position=sim.Bodies[16].Position=new V2(125,125);
                 sim.Bodies[0].Velocity=sim.Bodies[16].Velocity=new V2();
                 sim.Step(new PlayerCommand());
-                Check(sim.Bodies[16].Active==(ratio==1.3f),"Enemy mass ratio must be strictly greater than 1.3: ratio="+ratio+" active="+sim.Bodies[16].Active+" receiverMass="+sim.Bodies[0].Mass);
-                if(ratio>1.3f) Check(Math.Abs(sim.Bodies[0].Mass-(100*ratio+100))<.001f,"Enemy ingestion lost mass");
+                // Main compares against target+Q20(target*314572/Q20).
+                // For target 100 the strict threshold is below 130, while
+                // 129.999 remains below it. Exact decimal 1.3 is not its gate.
+                bool consumed=receiverMass>=130f;
+                Check(sim.Bodies[16].Active!=consumed,"Main Q20 ingestion mass boundary changed: receiver="+receiverMass);
+                if(consumed) Check(Math.Abs(sim.Bodies[0].Mass-(receiverMass+100))<.001f,"Enemy ingestion lost mass");
             }
         }
         private static void VerifyVisualRadius()

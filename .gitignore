@@ -8,6 +8,8 @@
 **/UserSettings/
 **/*.csproj.user
 **/*.sln
+unity_ball/*.csproj
+unity_ball/*.slnx
 **/.godot/
 
 # Local services and databases
@@ -22,6 +24,8 @@ server/business/coverage/
 tools/android/
 tools/dotnet/
 tools/*.zip
+**/__pycache__/
+*.pyc
 
 # Local reports, captures, and generated reverse-engineering work
 work/
@@ -61,9 +65,12 @@ demo_godot/official_global-metadata.dat
 # Local configuration and credentials
 **/local-config.json
 **/local-processes.json
+unity_ball/Assets/Ball/Runtime/Resources/DevelopmentServer.json
+unity_ball/Assets/Ball/Runtime/Resources/DevelopmentServer.json.meta
 **/*.keystore
 **/*.jks
 **/.env*
+!.env.gitcode.example
 
 # OS/editor files
 .vs/

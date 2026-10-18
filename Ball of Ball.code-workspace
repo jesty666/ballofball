@@ -1,0 +1,10 @@
+{
+  "folders": [
+    { "name": "Unity 客户端", "path": "unity_ball" },
+    { "name": "联机服务", "path": "server" }
+  ],
+  "settings": {
+    "files.exclude": { "**/Library": true, "**/Temp": true },
+    "search.exclude": { "**/Library": true, "**/Temp": true, "**/node_modules": true, "**/obj": true, "**/bin": true }
+  }
+}

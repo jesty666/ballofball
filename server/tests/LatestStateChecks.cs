@@ -14,6 +14,7 @@ static class LatestStateChecks
     public static void Run()
     {
         VerifyBorrowed();
+        VerifyLongSmallMessageStream();
         var sender = new DatagramLatestChannel(55, 65534);
         var receiver = new DatagramLatestChannel(55);
         var reliable = new DatagramReliableChannel(55);
@@ -83,7 +84,7 @@ static class LatestStateChecks
             SubscriptionGeneration = 1, BaselineId = 1, ServerTick = 10,
             Baseline = new SceneBaseline { StateId = 1, PlayersCount = 1, Mode = "free", DurationTicks = 22500,
                 WorldSize = 250 * 1024, StepMillis = 40, CoordinateScale = 1024, MassScale = 1024,
-                SimulationVersion = "ball-domain-network-1", View = view, StateSha256 = Hash(10, entity) } };
+                SimulationVersion = Ball.Domain.MatchSimulation.SimulationVersion, View = view, StateSha256 = Hash(10, entity) } };
         baseline.Baseline.Entities.Add(entity); baseline.Baseline.Players.Add(player);
         var scene = new ReplicatedScene { AllowLatestState = true };
         scene.Apply(baseline);
@@ -138,6 +139,37 @@ static class LatestStateChecks
         Check(scene.Apply(replacement) == null && scene.SubscriptionGeneration == 2,
             "Old subscription crossed observation replacement");
         Console.WriteLine("LATEST_STATE_CHECKS PASS independent_lane missing_fragment reordered_fragment sequence_wrap stale_duplicate foreign_connection bounded_assembly ack_relative_base skipped_state atomic_hash bounded_history shared_pool baseline_isolation subscription_isolation");
+    }
+
+    private static void VerifyLongSmallMessageStream()
+    {
+        var sender = new DatagramLatestChannel(91);
+        var receiver = new DatagramLatestChannel(91);
+        var packets = new List<byte[]>();
+        var delivered = new List<byte[]>();
+        byte[] large = Enumerable.Range(0, 2500).Select(i => (byte)i).ToArray();
+        sender.SendMessage(large, packets);
+        foreach (var packet in packets) receiver.Receive(Decode(packet), delivered);
+        Check(delivered.Single().SequenceEqual(large), "Initial fragmented state missing");
+        // A quiet AOI can emit small states for more than half a sequence
+        // cycle before dense gameplay requires fragmentation again.
+        for (int i = 0; i < 33000; i++)
+        {
+            receiver.Receive(Decode(sender.Send([7])), delivered);
+            Check(delivered.Count == 1, "Small state lost during long latest stream");
+        }
+        sender.SendMessage(large, packets);
+        foreach (var packet in packets.AsEnumerable().Reverse()) receiver.Receive(Decode(packet), delivered);
+        Check(delivered.Count == 1 && delivered[0].SequenceEqual(large),
+            "Fragmented state rejected after half-cycle of small states");
+        // Advancing through a complete ushort cycle must also keep a later
+        // incomplete message eligible without reviving the old assembly.
+        for (int i = 0; i < 33000; i++) receiver.Receive(Decode(sender.Send([8])), delivered);
+        sender.SendMessage(large, packets);
+        foreach (var packet in packets) receiver.Receive(Decode(packet), delivered);
+        Check(delivered.Count == 1 && delivered[0].SequenceEqual(large),
+            "Fragmented state rejected after sequence wrap and small states");
+        Console.WriteLine("LATEST_LONG_STREAM_CHECKS PASS small_to_fragment half_cycle full_wrap");
     }
 
     private static void VerifyBorrowed()

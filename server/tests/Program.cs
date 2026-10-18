@@ -12,11 +12,35 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
+if (args.Contains("--home-server-latency")) { await HomeServerLatencyChecks.Run(); return; }
+if (args.Contains("--server-udp-probe")) {
+    string endpoint=args.ElementAtOrDefault(Array.IndexOf(args,"--server-udp-probe")+1)??throw new ArgumentException("UDP endpoint required");
+    for(int i=0;i<3;i++)Console.WriteLine($"SERVER_UDP_PROBE rtt_ms={await ServerLatencyProbe.MeasureAsync(endpoint,CancellationToken.None):F2}");
+    return;
+}
+if (args.Contains("--held-feed-cadence")) { await HeldFeedCadenceChecks.Run(); return; }
+if (args.Contains("--feed-click")) { await FeedClickChecks.Run(); return; }
+if (args.Contains("--team-ai-difficulty")) { TeamAIDifficultyChecks.Run(); return; }
+if (args.Contains("--team-ai-evaluate")) { TeamAIEvaluation.Run(args.ElementAtOrDefault(Array.IndexOf(args,"--team-ai-evaluate")+1)??"work/team-ai-evaluation.json"); return; }
+
+if (args.Contains("--match-voice")) { await MatchVoiceChecks.Run(); return; }
 if (args.Contains("--udp-allocation")) { DatagramAllocationChecks.Run(); return; }
+if (args.Contains("--room-final-leaderboard")) { await RoomFinalLeaderboardChecks.Run(); return; }
 if (args.Contains("--latest-allocation")) { LatestAllocationChecks.Run(); return; }
+if (args.Contains("--latest-state")) { LatestStateChecks.Run(); return; }
 if (args.Contains("--input-resync")) { await InputResyncChecks.Run(); return; }
+if (args.Contains("--input-control-backlog")) { await InputControlBacklogChecks.Run(); return; }
+if (args.Contains("--separated-client-control")) { await SeparatedClientControlChecks.Run(); return; }
+if (args.Contains("--separated-split-direction")) { SeparatedSplitDirectionChecks.Run(); return; }
+if (args.Contains("--separated-split-direction-repro")) { SeparatedSplitDirectionChecks.RunLegacyRepro(); return; }
+if (args.Contains("--split-legacy-fingerprint")) { SeparatedSplitDirectionChecks.RunLegacyFingerprint(); return; }
 if (args.Contains("--retry-pump")) { RetryPumpChecks.Run(); return; }
 if (args.Contains("--replication-order")) { ReplicationOrderChecks.Run(); return; }
+if (args.Contains("--gameplay-replication")) { GameplayReplicationChecks.Run(); return; }
+if (args.Contains("--feed-boundary")) { FeedBoundaryChecks.Run(); return; }
+if (args.Contains("--spore-producer")) { SporeProducerChecks.Run(); return; }
+if (args.Contains("--scene-capture-allocation")) { SceneCaptureAllocationChecks.Run(); return; }
+if (args.Contains("--scene-canonical-encoding")) { SpatialIndexQueryChecks.Run(); SceneCanonicalEncodingChecks.Run(); return; }
 if (args.Contains("--client-fragment-send")) { await ClientFragmentSendChecks.Run(); return; }
 if (args.Contains("--peer-send-scheduling")) { await PeerSendSchedulingChecks.Run(); return; }
 if (args.Contains("--client-udp-control")) { await ClientUdpControlChecks.Run(); return; }
@@ -24,10 +48,73 @@ if (args.Contains("--udp-timing")) { UdpTimingChecks.Run(); return; }
 if (args.Contains("--udp-gap-report")) { await UdpGapReportChecks.Run(); return; }
 if (args.Contains("--input-timing")) { await InputSchedulingChecks.Run(); await InputTimingChecks.Run(); return; }
 if (args.Contains("--checkpoint")) { CheckpointChecks.Run(); return; }
+if (args.Contains("--food-grid-recovery")) { FoodGridRecoveryChecks.Run(); return; }
+if (args.Contains("--main-ingestion")) { MainIngestionOracleChecks.Run(); return; }
+if (args.Contains("--main-selfmerge")) { MainSelfMergeOracleChecks.Run(); return; }
+if (args.Contains("--main-projectile")) { MainProjectileOracleChecks.Run(); return; }
+if (args.Contains("--confirmed-frame-replay")) { ConfirmedFrameReplayChecks.Run(); return; }
+if (args.Contains("--room-confirmed-replay")) { await RoomConfirmedReplayChecks.Run(); return; }
+if (args.Contains("--native-clock-wire")) { NativeClockWireChecks.Run(); return; }
+if (args.Contains("--owned-prediction")) { await OwnedPredictionChecks.Run(); return; }
+if (args.Contains("--owned-decoder-allocation")) { OwnedDecoderAllocationChecks.Run(); return; }
+if (args.Contains("--enemy-ingestion")) { await EnemyIngestionChecks.Run(); return; }
+if (args.Contains("--match-feedback")) { await MatchFeedbackChecks.Run(); return; }
+if (args.Contains("--human-teammate-support")) { HumanTeammateSupportChecks.Run(); return; }
+if (args.Contains("--team-world-policy")) { TeamWorldPolicyChecks.Run(); return; }
+if (args.Contains("--team-compass")) { TeamCompassChecks.Run(); return; }
+if (args.Contains("--owned-state-wire")) { await OwnedStateWireChecks.Run(); return; }
+if (args.Contains("--owned-physics-packing")) { OwnedPhysicsPackingChecks.Run(); return; }
+if (args.Contains("--owned-packing-integration")) { await OwnedPackingIntegrationChecks.Run(); return; }
+if (args.Contains("--scene-payload-metrics")) { await ScenePayloadMetricsChecks.Run(); return; }
+if (args.Contains("--owned-topology")) { OwnedTopologyChecks.Run(); return; }
+if (args.Contains("--owned-clock-recovery")) { OwnedClockRecoveryChecks.Run(); return; }
+if (args.Contains("--owned-presentation-bridge")) { OwnedPresentationBridgeChecks.Run(); return; }
+if (args.Contains("--owned-merge-prediction")) { OwnedMergePredictionChecks.Run(); return; }
+if (args.Contains("--action-birth-wire")) { await ActionBirthWireChecks.Run(); return; }
+if (args.Contains("--action-birth-client")) { await ActionBirthClientChecks.Run(); return; }
+if (args.Contains("--prediction-birth-ledger")) { PredictionBirthLedgerChecks.Run(); return; }
+if (args.Contains("--prediction-birth-ledger-reuse")) { PredictionBirthLedgerReuseChecks.Run(); return; }
+if (args.Contains("--simulation-action-trace-copy")) { SimulationActionTraceCopyChecks.Run(); return; }
+if (args.Contains("--native-feed-pulse")) { NativeFeedPulseChecks.Run(); return; }
+if (args.Contains("--disabled-trace-allocation")) { DisabledTraceAllocationChecks.Run(); return; }
+if (args.Contains("--server-endpoint-policy")) { ServerEndpointPolicyChecks.Run(); return; }
+if (args.Contains("--owned-action-prediction")) { OwnedActionPredictionChecks.Run(); return; }
+if (args.Contains("--confirmed-feed-owner-death")) { ConfirmedFeedOwnerDeathChecks.Run(); return; }
+if (args.Contains("--owned-action-recovery")) { await OwnedActionRecoveryChecks.Run(); return; }
+if (args.Contains("--owned-action-birth-clock")) { OwnedActionBirthClockChecks.Run(); return; }
+if (args.Contains("--camera-view-client")) { await CameraViewClientChecks.Run(); return; }
+if (args.Contains("--camera-view-aoi")) { await CameraViewAoiChecks.Run(); return; }
+if (args.Contains("--checkpoint-scaling")) { CheckpointScalingProbe.Run(args.ElementAtOrDefault(Array.IndexOf(args, "--checkpoint-scaling") + 1) ?? "work/checkpoint-scaling.json"); return; }
+if (args.Contains("--checkpoint-runtime-metrics")) { await CheckpointRuntimeMetricsChecks.Run(); return; }
+if (args.Contains("--room-runtime-metrics")) { await RoomRuntimeMetricsChecks.Run(); return; }
+if (args.Contains("--rejoin-social")) { await RejoinSocialChecks.Run(); return; }
+if (args.Contains("--late-participation")) { await LateParticipationChecks.Run(); return; }
+if (args.Contains("--room-population-departure")) { await RoomPopulationDepartureChecks.Run(); return; }
+if (args.Contains("--room-capacity")) { await RoomCapacityChecks.Run(); return; }
 if (args.Contains("--room-checkpoint")) { await RoomCheckpointChecks.Run(); return; }
+if (args.Contains("--room-admission")) { await RoomAdmissionChecks.Run(); return; }
+if (args.Contains("--room-operation-fence")) { await RoomOperationFenceChecks.Run(); return; }
+if (args.Contains("--room-admission-recovery")) { await RoomAdmissionRecoveryChecks.Run(); return; }
+if (args.Contains("--room-long-resume")) { await RoomAdmissionRecoveryChecks.RunLongResume(); return; }
+if (args.Contains("--background-maintenance")) { await BackgroundMaintenanceChecks.Run(); return; }
+if (args.Contains("--client-recovery")) { await ClientRecoveryChecks.Run(); return; }
+if (args.Contains("--prediction-continuity")) { PredictionContinuityChecks.Run(); return; }
+if (args.Contains("--presentation-jitter")) { PresentationJitterChecks.Run(); return; }
+if (args.Contains("--action-presentation")) { ActionPresentationChecks.Run(); return; }
+if (args.Contains("--feed-presentation")) { FeedPresentationChecks.Run(); return; }
+if (args.Contains("--split-presentation-repro")) { SplitPresentationReproChecks.Run(); return; }
+if (args.Contains("--split-presentation")) { SplitPresentationChecks.Run(); return; }
+if (args.Contains("--room-latency")) { await RoomLatencyChecks.Run(); return; }
+if (args.Contains("--udp-handshake")) { await UdpHandshakeChecks.Run(); return; }
+if (args.Contains("--udp-ipv6")) { await UdpIpv6Checks.Run(); return; }
+if (args.Contains("--client-ipv6")) { await ClientIpv6Checks.Run(); return; }
 
 static void Check(bool condition, string message)
 { if (!condition) throw new InvalidOperationException(message); }
+HumanTeammateSupportChecks.Run();
+TeamAIDifficultyChecks.Run();
+TeamWorldPolicyChecks.Run();
+TeamCompassChecks.Run();
 var datagramPayload = new byte[] { 1, 2, 3, 5, 8, 13 };
 var datagramBytes = DatagramProtocol.Encode(0x10203040, 3, 65535, 42, 0x80000001, datagramPayload);
 Check(DatagramProtocol.TryDecode(datagramBytes, out var datagram) && datagram.ConnectionId == 0x10203040 &&
@@ -48,12 +135,67 @@ RetryPumpChecks.Run();
 LatestStateChecks.Run();
 CompactDeltaChecks.Run();
 ReplicationOrderChecks.Run();
+SceneCaptureAllocationChecks.Run();
+SpatialIndexQueryChecks.Run();
+SceneCanonicalEncodingChecks.Run();
 await ClientFragmentSendChecks.Run();
 await ClientUdpControlChecks.Run();
 await PeerSendSchedulingChecks.Run();
 await InputSchedulingChecks.Run();
+await InputControlBacklogChecks.Run();
+SeparatedSplitDirectionChecks.Run();
+await SeparatedClientControlChecks.Run();
 await InputTimingChecks.Run();
 await InputResyncChecks.Run();
+await RoomAdmissionChecks.Run();
+await RoomAdmissionRecoveryChecks.Run();
+await RoomOperationFenceChecks.Run();
+await ClientRecoveryChecks.Run();
+await BackgroundMaintenanceChecks.Run();
+PredictionContinuityChecks.Run();
+await OwnedPredictionChecks.Run();
+OwnedDecoderAllocationChecks.Run();
+await OwnedStateWireChecks.Run();
+OwnedPhysicsPackingChecks.Run();
+await OwnedPackingIntegrationChecks.Run();
+await ScenePayloadMetricsChecks.Run();
+OwnedTopologyChecks.Run();
+OwnedClockRecoveryChecks.Run();
+OwnedPresentationBridgeChecks.Run();
+OwnedMergePredictionChecks.Run();
+await ActionBirthWireChecks.Run();
+await ActionBirthClientChecks.Run();
+PredictionBirthLedgerChecks.Run();
+PredictionBirthLedgerReuseChecks.Run();
+SimulationActionTraceCopyChecks.Run();
+NativeFeedPulseChecks.Run();
+DisabledTraceAllocationChecks.Run();
+ServerEndpointPolicyChecks.Run();
+OwnedActionPredictionChecks.Run();
+ConfirmedFeedOwnerDeathChecks.Run();
+await OwnedActionRecoveryChecks.Run();
+OwnedActionBirthClockChecks.Run();
+await CameraViewClientChecks.Run();
+await CameraViewAoiChecks.Run();
+PresentationJitterChecks.Run();
+ActionPresentationChecks.Run();
+FeedPresentationChecks.Run();
+SplitPresentationChecks.Run();
+await RoomLatencyChecks.Run();
+await UdpHandshakeChecks.Run();
+await UdpIpv6Checks.Run();
+await ClientIpv6Checks.Run();
+await RoomCheckpointChecks.Run();
+await CheckpointRuntimeMetricsChecks.Run();
+await RoomRuntimeMetricsChecks.Run();
+await RoomCapacityChecks.Run();
+await LateParticipationChecks.Run();
+await RejoinSocialChecks.Run();
+await MatchVoiceChecks.Run();
+await RoomPlayerHistoryChecks.Run();
+await EnemyIngestionChecks.Run();
+await MatchFeedbackChecks.Run();
+await RoomFinalLeaderboardChecks.Run();
 UdpTraceChecks.Run();
 
 static string SignRoomTicket(string key, string roomId, uint generation, string accountId, int slot)
@@ -113,9 +255,19 @@ using (var udpClient = new UdpClient(AddressFamily.InterNetwork))
         while (!networkClient.Scene.Ready && DateTime.UtcNow < deadline)
         { networkClient.Pump(); await Task.Delay(10); }
         Check(networkClient.Scene.Ready && networkClient.Scene.ControlledSlot == 0, "UDP client did not assemble baseline");
+        Check(networkClient.IndependentControlsEnabled, "UDP client did not negotiate independent controls");
+        var processedControls = new HashSet<uint>();
+        uint movementControl = 0;
+        networkClient.ControlSubmitted += control => { if (movementControl == 0 && control.Steering == SteeringIntent.SetDirection &&
+            control.DirectionX == 32767 && control.DirectionY == 0 && !control.FeedHeld) movementControl = control.ControlSeq; };
+        networkClient.ControlProcessed += result => { if (result.Result == "processed") processedControls.Add(result.ControlSeq); };
         networkClient.Submit(new PlayerCommand { Direction = new V2(1, 0) });
         for (int i = 0; i < 40; i++) { networkClient.Pump(); await Task.Delay(10); }
-        Check(networkClient.LastSubmittedInputSequence == 1, "UDP client input was not submitted");
+        Check(movementControl > 0 && processedControls.Contains(movementControl) &&
+            networkClient.LastAcknowledgedControlSequence >= movementControl,
+            "UDP client movement control was not processed");
+        Check(networkClient.LastSubmittedInputSequence == 0 && networkClient.LastAcknowledgedInputSequence == 0,
+            "UDP movement control entered the reliable split sequence");
         networkClient.Dispose();
     }
 }
@@ -152,13 +304,17 @@ Check(sim.Bodies[16].Position.Y > y, "Keep direction did not preserve movement")
 inputs[1] = new PlayerCommand { Split = true, Feed = true, KeepLastDirection = true, SplitRatio = .5f };
 sim.Step(inputs);
 Check(sim.Bodies[17].Active && !sim.Bodies[1].Active && !sim.Bodies[33].Active, "Split affected wrong player");
-Check(sim.Pellets.Count(p => p.Active) == 2, "Same-tick split/feed did not feed both new fragments");
+// Both fragments must emit. Main collision traversal may consume one of
+// those feeds again in this very tick; an active-only count tests immunity
+// that the original instructions do not provide.
+Check(sim.Pellets.Count(p => p.SpawnTick == sim.Tick && p.LifeGeneration > 0 && p.Color == 1) == 2,
+    "Same-tick split/feed did not emit from both new fragments");
 int before = sim.Tick; inputs[2].Direction = new V2(float.NaN, 0);
 try { sim.Step(inputs); throw new InvalidOperationException("Invalid batch accepted"); }
 catch (ArgumentOutOfRangeException) { }
 Check(sim.Tick == before, "Invalid batch partly advanced simulation");
-var legacy = new MatchSimulation(new MatchConfig(GameMode.Teams, players: 50));
-var batch = new MatchSimulation(new MatchConfig(GameMode.Teams, players: 50));
+var legacy = new MatchSimulation(new MatchConfig(GameMode.Free, players: 50));
+var batch = new MatchSimulation(new MatchConfig(GameMode.Free, players: 50));
 var commands = new PlayerCommand[50];
 for (int i = 0; i < 2000; i++)
 {
@@ -185,9 +341,13 @@ var baseline = new Envelope { ProtocolVersion = 1, RoomId = "TEST", RoomGenerati
     SubscriptionGeneration = 1, BaselineId = 1, ServerTick = 10,
     Baseline = new SceneBaseline { StateId = 1, PlayersCount = 1, Mode = "free", DurationTicks = 22500,
         WorldSize = 250 * 1024, StepMillis = 40, CoordinateScale = 1024, MassScale = 1024,
-        SimulationVersion = "ball-domain-network-1", View = rect, StateSha256 = StateHash(10, [bodyRecord], [playerRecord], rect) } };
+        SimulationVersion = MatchSimulation.SimulationVersion, View = rect, StateSha256 = StateHash(10, [bodyRecord], [playerRecord], rect) } };
 baseline.Baseline.Entities.Add(bodyRecord); baseline.Baseline.Players.Add(playerRecord);
 var scene = new ReplicatedScene();
+var oldPhysicsBaseline = baseline.Clone(); oldPhysicsBaseline.Baseline.SimulationVersion = "ball-domain-network-1";
+try { scene.Apply(oldPhysicsBaseline); throw new InvalidOperationException("Old physics baseline accepted"); }
+catch (InvalidOperationException error) when (error.Message == "Unsupported baseline configuration") { }
+Check(!scene.Ready, "An incompatible simulation version partially initialized the scene");
 Check(scene.Apply(baseline).Committed.StateId == 1 && scene.Bodies[0].Position.X == 100 && scene.Names[0] == "指南针", "Baseline projection failed");
 var invalid = new Envelope { ProtocolVersion = 1, RoomId = "TEST", RoomGeneration = 1, SessionGeneration = 1,
     SubscriptionGeneration = 1, BaselineId = 1, ServerTick = 11,
@@ -205,10 +365,19 @@ Check(scene.StateId == 2, "Old baseline changed state");
 Console.WriteLine("CLIENT_SCENE_CHECKS PASS baseline delta canonical_hash atomic_bad_hash interpolation");
 SceneLoadChecks.Run();
 GameplayReplicationChecks.Run();
+FeedBoundaryChecks.Run();
+SporeProducerChecks.Run();
+MainIngestionOracleChecks.Run();
+MainSelfMergeOracleChecks.Run();
+MainProjectileOracleChecks.Run();
+FoodGridRecoveryChecks.Run();
+ConfirmedFrameReplayChecks.Run();
+await RoomConfirmedReplayChecks.Run();
+NativeClockWireChecks.Run();
 
 var largeBaseline = new SceneBaseline { StateId = 7, PlayersCount = 1, Mode = "free", DurationTicks = 22500,
     WorldSize = 250 * 1024, StepMillis = 40, CoordinateScale = 1024, MassScale = 1024,
-    SimulationVersion = "ball-domain-network-1", View = rect };
+    SimulationVersion = MatchSimulation.SimulationVersion, View = rect };
 largeBaseline.Players.Add(playerRecord);
 for (uint slot = 1; slot <= 9000; slot++) largeBaseline.Entities.Add(new Entity {
     EntityId = (1ul << 32) | slot, LifeGeneration = 1, Kind = EntityKind.Body, OwnerSlot = 0,
@@ -314,9 +483,9 @@ Check(LinearVisible(cachedWorld, 1, cachedViewB.View).SetEquals(cachedViewB.Enti
 Console.WriteLine("WORLD_SNAPSHOT_CHECKS PASS tick=" + cachedWorld.Tick + " entities=" + cachedWorld.Entities.Length + " players=" + cachedWorld.Players.Length);
 Console.WriteLine("WORLD_AOI_GRID_CHECKS PASS slots=2 exact_entity_sets=true");
 
-var benchmarkSim = new MatchSimulation(new MatchConfig(GameMode.Teams, players: 50, foodCount: 2850, playerStartMass: 400));
+var benchmarkSim = new MatchSimulation(new MatchConfig(GameMode.Free, players: 50, foodCount: 2850, playerStartMass: 400));
 var benchmarkMembers = Enumerable.Range(0, 50).Select(slot => new MemberSpec("bench-" + slot, slot, "玩家" + slot)).ToArray();
-var benchmarkSpec = new RoomSpec("BENCH", "BENCH", 1, "teams", 50, 2850, 400, benchmarkMembers);
+var benchmarkSpec = new RoomSpec("BENCH", "BENCH", 1, "free", 50, 2850, 400, benchmarkMembers);
 var freshTimer = Stopwatch.StartNew();
 for (int pass = 0; pass < 8; pass++) for (int slot = 0; slot < 50; slot++) _ = SceneReplication.Capture(benchmarkSim, benchmarkSpec, slot, null);
 freshTimer.Stop();

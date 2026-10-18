@@ -10,10 +10,14 @@ import { Lobby, RoomHost } from '../src/lobby.js';
 
 class FakeRoomHost implements RoomHost {
   provisions: object[] = [];
+  async completion() { return 'finished' as const; }
+  async prepare() { return { bootEpoch: '1', nonce: String(this.provisions.length + 1) }; }
+  async reconcileOrFence(): Promise<'existing' | 'fenced'> { return 'fenced'; }
   async provision(spec: object) { this.provisions.push(spec); }
   async remove() {}
   async retire() {}
   async health() { return true; }
+  async exists() { return false; }
 }
 const key = 'test-only-key-with-at-least-32-characters';
 
@@ -27,6 +31,9 @@ test('HTTP accounts, rooms, presence, permissions, refresh rotation and matching
       return { status: reply.statusCode, body: reply.statusCode === 204 ? null : reply.json() };
     };
     const credentials = (index: number) => ({ username: `tester${index}`, nickname: `球友${index}`, password: 'correct-password' });
+    const network = await request('GET', '/v1/network');
+    assert.deepEqual(network, { status: 200, body: { udpEndpoint: 'udp://localhost:7082', probeVersion: 1 } });
+    assert.equal(host.provisions.length, 0, 'Transport discovery must not create a room');
     assert.equal((await request('GET', '/v1/me')).status, 401);
     assert.equal((await request('POST', '/v1/auth/register', { ...credentials(0), nickname: '  ' })).status, 400);
     const sessions = [];
@@ -88,17 +95,18 @@ test('PostgreSQL-compatible account persistence and concurrent refresh single wi
   } finally { await rm(path, { recursive: true, force: true }); }
 });
 
-test('10 teams x5 seats and matching cancellation/assignment arbitration', async () => {
+test('8 teams x5 seats and matching cancellation/assignment arbitration', async () => {
   const host = new FakeRoomHost(), lobby = new Lobby(host, key, 'ws://localhost');
-  const accounts = Array.from({ length: 51 }, (_, i) => ({ id: `account${i}`, username: `user${i}`, nickname: `球友${i}` }));
+  const accounts = Array.from({ length: 41 }, (_, i) => ({ id: `account${i}`, username: `user${i}`, nickname: `球友${i}` }));
   const room = lobby.create(accounts[0], 'teams', '席位边界');
-  for (let i = 1; i < 50; i++) lobby.join(accounts[i], room.id, Math.floor(i / 5) + 1);
-  assert.equal(lobby.get(room.id).members.length, 50);
-  assert.throws(() => lobby.join(accounts[50], room.id, 10), /room_full/);
-  const host2 = new FakeRoomHost(), lobby2 = new Lobby(host2, key, 'ws://localhost');
+  for (let i = 1; i < 40; i++) lobby.join(accounts[i], room.id, Math.floor(i / 5) + 1);
+  assert.equal(lobby.get(room.id).members.length, 40);
+  assert.throws(() => lobby.join(accounts[40], room.id, 8), /room_full/);
+  let queueNow=Date.now();const host2 = new FakeRoomHost(), lobby2 = new Lobby(host2, key, 'ws://localhost',()=>queueNow);
   accounts.slice(0, 3).forEach(account => lobby2.touch(account));
   const cancelled = lobby2.match(accounts[0], 'free'); lobby2.cancel(accounts[0], cancelled.id);
   const a = lobby2.match(accounts[1], 'free'), b = lobby2.match(accounts[2], 'free');
+  queueNow+=15000;accounts.slice(0,3).forEach(account=>lobby2.touch(account));
   const processing = lobby2.maintain();
   assert.equal(lobby2.cancel(accounts[1], a.id).state, 'assigning');
   await processing;
@@ -187,5 +195,19 @@ test('Team room invites require friends, enforce a single pending invite, and jo
     assert.equal(accepted.status, 200); assert.equal(accepted.body.room.members.length, 2);
     assert.equal(accepted.body.room.members.find((member: any) => member.accountId === b.account.id).team, 1);
     assert.equal((await request('GET', '/v1/room-invites', undefined, b.accessToken)).body.invites[0].status, 'accepted');
+    assert.equal(accepted.body.room.capacity, 40);
+    assert.equal((await request('POST', `/v1/rooms/${room.body.id}/join`, { team: 9 }, c.accessToken)).status, 400);
+    assert.equal((await request('POST', `/v1/rooms/${room.body.id}/invites`, { inviteeAccountId: c.account.id, team: 9 }, a.accessToken)).status, 400);
+    assert.equal((await request('POST', `/v1/rooms/${room.body.id}/ready`, { ready: true, team: 9 }, a.accessToken)).status, 400);
+    assert.equal((await request('POST', `/v1/rooms/${room.body.id}/start`, {}, a.accessToken)).status, 409);
+    await request('POST', `/v1/rooms/${room.body.id}/ready`, { ready: true }, a.accessToken);
+    await request('POST', `/v1/rooms/${room.body.id}/ready`, { ready: true }, b.accessToken);
+    const started = await request('POST', `/v1/rooms/${room.body.id}/start`, {}, a.accessToken);
+    assert.equal(started.status, 200); assert.equal(started.body.state, 'running');
+    const specification = host.provisions[0] as { mode: string; players: number; members: { accountId: string; playerSlot: number }[] };
+    assert.equal(specification.mode, 'teams'); assert.equal(specification.players, 40);
+    assert.deepEqual(specification.members.map(member => member.accountId), [a.account.id, b.account.id]);
+    assert.deepEqual(specification.members.map(member => member.playerSlot), [0, 1]);
+
   } finally { await app.close(); }
 });

@@ -10,21 +10,74 @@ namespace Ball.Runtime
         public bool TouchCentered;
         public bool TargetRelativeFeed = true;
         public bool FeedHeld;
+        public bool FastHeldFeed=true;
+        private bool feedClicksEnabled;private long feedClockOrigin;
+        public bool FeedClicksEnabled {get{return feedClicksEnabled;}set{if(value==feedClicksEnabled)return;feedClicksEnabled=value;feedClockOrigin=RealtimeMilliseconds;feedClickGate=new FeedClickGate();feedClicks.Clear();feedPressed=false;FeedHeld=false;}}
+        private FeedClickGate feedClickGate=new FeedClickGate();
+        private readonly System.Collections.Generic.Queue<PlayerCommand> feedClicks=new System.Collections.Generic.Queue<PlayerCommand>();
+        private bool feedPressed;private long feedPressedAt;
+        private static long RealtimeMilliseconds {get{return (long)(Time.realtimeSinceStartupAsDouble*1000);}}
+        private long InputMilliseconds {get{return RealtimeMilliseconds-feedClockOrigin;}}
+        public void SetFeedPressed(bool pressed)
+        {
+            if(!FeedClicksEnabled){FeedHeld=pressed;return;}
+            if(pressed&&!feedPressed){
+                feedPressedAt=InputMilliseconds;
+                bool keyboard;var axis=MovementDirection(out keyboard);
+                if(feedClickGate.TrySelect(feedPressedAt)&&feedClicks.Count<16)feedClicks.Enqueue(new PlayerCommand {
+                    FeedClick=true,FeedClickMilliseconds=feedPressedAt,FeedClickDirection=axis,
+                    CenteredFeed=!keyboard&&TouchCentered,TargetRelativeFeed=!keyboard&&TargetRelativeFeed });
+            }
+            feedPressed=pressed;FeedHeld=false;
+        }
         public bool KeepLastDirection;
         public System.Action Stopped;
         private bool split;
         private V2 persistedDirection;
         private int polledStickFinger = int.MinValue;
         private int traceBudget = 96;
+        // Read-only render sampling must not consume split edges or advance
+        // the 25 Hz command stream. Released drags retain TouchDirection.
+        public V2 PresentationDirection
+        {
+            get
+            {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                if(profileExclusive)return profileCommand.Direction;
+#endif
+                bool keyboard;return MovementDirection(out keyboard);
+            }
+        }
+        private V2 MovementDirection(out bool keyboard)
+        {
+            float x=(Input.GetKey(KeyCode.D)||Input.GetKey(KeyCode.RightArrow)?1:0)-(Input.GetKey(KeyCode.A)||Input.GetKey(KeyCode.LeftArrow)?1:0);
+            float y=(Input.GetKey(KeyCode.W)||Input.GetKey(KeyCode.UpArrow)?1:0)-(Input.GetKey(KeyCode.S)||Input.GetKey(KeyCode.DownArrow)?1:0);
+            keyboard=x!=0||y!=0;return keyboard?new V2(x,y).Normalized:TouchDirection;
+        }
         private readonly System.Collections.Generic.List<RaycastResult> hits=new System.Collections.Generic.List<RaycastResult>(16);
         private PointerEventData touchProbe;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        private bool profileExclusive,profileSplit;
+        private PlayerCommand profileCommand;
+        public PlayerCommand ProfileCommand { get { return profileCommand; } }
+        public void SetProfileCommand(PlayerCommand command)
+        { profileExclusive=true; if(command.Split) profileSplit=true; command.Split=false; profileCommand=command; }
+        public void QueueProfileSplit() { profileSplit=true; }
+        public void ReleaseProfileControl() { profileExclusive=false; Clear(); }
+#endif
         public void QueueSplit() { split = true; }
-        public void Clear() { ResetTouch(); FeedHeld = false; split = false; polledStickFinger=int.MinValue; if(Stopped!=null) Stopped(); }
+        public void Clear() {
+            ResetTouch(); FeedHeld = false;feedPressed=false;feedClicks.Clear(); split = false; polledStickFinger=int.MinValue;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            profileCommand=new PlayerCommand(); profileSplit=false;
+#endif
+            if(Stopped!=null) Stopped();
+        }
         public void BeginTouch()
         {
             KeepLastDirection = false;
             TouchDirection = new V2(); TouchCentered = true; TargetRelativeFeed = true;
-            Trace("stick.begin centered=1");
+            if (Debug.isDebugBuild && traceBudget > 0) Trace("stick.begin centered=1");
         }
         public void SetTouchDirection(V2 direction, bool centered)
         {
@@ -42,7 +95,8 @@ namespace Ball.Runtime
             TargetRelativeFeed = targetRelativeFeed;
             if (!centered) KeepLastDirection = false;
             if (!centered && direction.LengthSquared > .000001f) persistedDirection = direction;
-            Trace("stick.sample centered="+(centered?1:0)+" dir="+TouchDirection.X.ToString("0.###")+","+TouchDirection.Y.ToString("0.###"));
+            if (Debug.isDebugBuild && traceBudget > 0)
+                Trace("stick.sample centered="+(centered?1:0)+" dir="+TouchDirection.X.ToString("0.###")+","+TouchDirection.Y.ToString("0.###"));
         }
         public void ReleaseTouch()
         {
@@ -68,7 +122,8 @@ namespace Ball.Runtime
                 TouchCentered = false;
                 KeepLastDirection = TouchDirection.LengthSquared > .000001f;
             }
-            Trace("stick.release dir="+TouchDirection.X.ToString("0.###")+","+TouchDirection.Y.ToString("0.###"));
+            if (Debug.isDebugBuild && traceBudget > 0)
+                Trace("stick.release dir="+TouchDirection.X.ToString("0.###")+","+TouchDirection.Y.ToString("0.###"));
         }
         public void ResetTouch()
         {
@@ -76,6 +131,10 @@ namespace Ball.Runtime
         }
         public void Poll()
         {
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if(profileExclusive) return;
+#endif
+            if(FeedClicksEnabled){if(Input.GetKeyDown(KeyCode.E))SetFeedPressed(true);if(Input.GetKeyUp(KeyCode.E))SetFeedPressed(false);if(feedPressed)FeedHeld=InputMilliseconds-feedPressedAt>=(FastHeldFeed?MatchConfig.HeldFeedMilliseconds:MatchConfig.LegacyHeldFeedMilliseconds);}
             if (Input.GetKeyDown(KeyCode.Space)) split = true;
             for(int i=0;i<Input.touchCount;i++)
             {
@@ -95,15 +154,18 @@ namespace Ball.Runtime
         }
         public PlayerCommand Consume(Camera camera, V2 player)
         {
-            V2 direction = TouchDirection;
-            float x = (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1 : 0) - (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1 : 0);
-            float y = (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1 : 0) - (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1 : 0);
-            if (x != 0 || y != 0) direction = new V2(x,y).Normalized;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if(profileExclusive) { var result=profileCommand; result.Split=profileSplit; profileSplit=split=false; return result; }
+#endif
+            bool keyboard;V2 direction=MovementDirection(out keyboard);
             PlayerCommand command = new PlayerCommand { Direction = direction, KeepLastDirection = KeepLastDirection,
-                CenteredFeed = x == 0 && y == 0 && TouchCentered,
-                TargetRelativeFeed = x == 0 && y == 0 && TargetRelativeFeed,
-                Split = split, Feed = FeedHeld || Input.GetKey(KeyCode.E) };
-            Trace("consume dir="+command.Direction.X.ToString("0.###")+","+command.Direction.Y.ToString("0.###")+" centered="+(command.CenteredFeed?1:0)+" feed="+(command.Feed?1:0));
+                CenteredFeed = !keyboard && TouchCentered,
+                TargetRelativeFeed = !keyboard && TargetRelativeFeed,
+                Split = split, Feed = FeedHeld || !FeedClicksEnabled&&Input.GetKey(KeyCode.E) };
+            command.FastHeldFeed=FastHeldFeed&&command.Feed;
+            if(FeedClicksEnabled&&feedClicks.Count>0){var click=feedClicks.Dequeue();command.Feed=false;command.FeedClick=true;command.FeedClickMilliseconds=click.FeedClickMilliseconds;command.FeedClickDirection=click.FeedClickDirection;command.CenteredFeed=click.CenteredFeed;command.TargetRelativeFeed=click.TargetRelativeFeed;}
+            if (Debug.isDebugBuild && traceBudget > 0)
+                Trace("consume dir="+command.Direction.X.ToString("0.###")+","+command.Direction.Y.ToString("0.###")+" centered="+(command.CenteredFeed?1:0)+" feed="+(command.Feed?1:0));
             split = false; return command;
         }
         private void Trace(string message)

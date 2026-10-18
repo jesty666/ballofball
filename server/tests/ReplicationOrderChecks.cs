@@ -47,9 +47,9 @@ internal static class ReplicationOrderChecks
 
     public static void Run()
     {
-        var simulation = new MatchSimulation(new MatchConfig(GameMode.Teams, players: 50, foodCount: 2850,
+        var simulation = new MatchSimulation(new MatchConfig(GameMode.Free, players: 50, foodCount: 2850,
             playerStartMass: 1000, uniformStartMass: true));
-        var spec = new RoomSpec("ORDER", "ORDER", 1, "teams", 50, 2850, 1000,
+        var spec = new RoomSpec("ORDER", "ORDER", 1, "free", 50, 2850, 1000,
             Enumerable.Range(0, 50).Select(slot => new MemberSpec("order-" + slot, slot, "Player " + slot)).ToArray());
         for (int slot = 0; slot < 50; slot++) simulation.SetHumanControlled(slot, true);
         var previousWorld = SceneReplication.CaptureWorld(simulation, spec);
@@ -126,7 +126,7 @@ internal static class ReplicationOrderChecks
         Console.WriteLine("REPLICATION_ORDER_CHECKS PASS cases=" + cases + " fixture_sha256=" +
             Convert.ToHexString(digest.GetHashAndReset()));
         Console.WriteLine("REPLICATION_ORDER_BENCH " + JsonSerializer.Serialize(new {
-            entities = world.Entities.Length, legacy = Measure(true), current = Measure(false),
+            mode = spec.Mode, players = simulation.Config.Players, entities = world.Entities.Length, legacy = Measure(true), current = Measure(false),
             scope = "Same 50 pre-captured full-AOI snapshot pairs repeated1000 times; delta construction and CalculateSize only. Excludes capture, protobuf serialization, sockets, client presentation and Android."
         }));
     }

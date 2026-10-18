@@ -86,6 +86,8 @@ internal static class GameplayReplicationChecks
         private static void Verify(MatchSimulation simulation, ViewSnapshot view, ReplicatedScene client)
         {
             const float tolerance = 1f / SceneReplication.Scale;
+            Check(client.HumanPlayerCount == Enumerable.Range(0,simulation.Config.Players).Count(simulation.IsHumanControlled),
+                "Human population differs from the complete authoritative roster");
             for (int owner = 0; owner < simulation.Config.Players; owner++)
             {
                 Check(Math.Abs(client.PlayerMass[owner] - simulation.PlayerMass[owner]) <= tolerance, "Player mass not authoritative");
@@ -151,24 +153,34 @@ internal static class GameplayReplicationChecks
         commits += food.Commits;
 
         var actions = new Fixture(compact: compact);
-        actions.Commands[0] = new PlayerCommand { Direction = new V2(.2f, .05f) };
+        actions.Commands[0] = new PlayerCommand { Direction = new V2(1, 0) };
         actions.Step(); actions.Deliver();
-        actions.Commands[0] = new PlayerCommand { Direction = new V2(.2f, .05f), Split = true, SplitRatio = .5f,
-            Feed = true, TargetRelativeFeed = true };
-        actions.Step(); var splitFeed = actions.Deliver()!;
+        actions.Commands[0] = new PlayerCommand { Direction = new V2(1, 0), Split = true, SplitRatio = .5f };
+        actions.Step(); var split = actions.Deliver()!;
+        Check(actions.Simulation.Bodies.Take(16).Count(body => body.Active) == 2 &&
+            split.Upserts.Any(entity => entity.Kind == EntityKind.Body && entity.EntityId == (1ul << 32 | 2)),
+            "Split birth absent from serialized delta");
+        // The native scene permits feed ingestion in its birth tick. Publish
+        // the split first, then launch perpendicular to the siblings' split
+        // axis so both real spores survive for the replication observation.
+        actions.Commands[0] = new PlayerCommand { Direction = new V2(0, 1), Feed = true };
+        actions.Step(); var fed = actions.Deliver()!;
         int splitBodies=actions.Simulation.Bodies.Take(16).Count(body => body.Active), splitFeeds=actions.Simulation.Pellets.Skip(6).Count(pellet => pellet.Active);
-        Check(splitBodies == 2 && splitFeeds == 2, "Split/feed fixture did not create expected entities bodies="+splitBodies+" feeds="+splitFeeds);
-        Check(splitFeed.Upserts.Count(entity => entity.Kind == EntityKind.Feed) == 2 &&
-            splitFeed.Upserts.Any(entity => entity.Kind == EntityKind.Body && entity.EntityId == (1ul << 32 | 2)), "Split/feed births absent from delta");
+        Check(splitBodies == 2 && splitFeeds == 2, "Split/feed fixture did not keep expected entities bodies="+splitBodies+" feeds="+splitFeeds);
+        Check(fed.Upserts.Count(entity => entity.Kind == EntityKind.Feed) == 2 &&
+            actions.Simulation.Pellets.Skip(6).Where(pellet => pellet.Active).All(pellet => pellet.SpawnTick == actions.Simulation.Tick),
+            "Live feed births absent from serialized delta");
         int feedLife = actions.Simulation.Pellets[6].LifeGeneration;
         actions.Simulation.Pellets[6].Position = actions.Simulation.Bodies[16].Position;
         actions.Simulation.Pellets[6].Velocity = new V2();
         actions.Step(); var consumedFeed = actions.Deliver()!;
         Check(consumedFeed.Removals.Any(record => record.EntityId == (2ul << 32 | 7) && !record.Hidden), "Feed ingestion was encoded as AOI hide");
         for (int tick = 0; tick < 5; tick++) actions.Step();
-        actions.Commands[0] = new PlayerCommand { Direction = new V2(1, 0), Feed = true };
-        actions.Step(); actions.Deliver();
-        Check(actions.Simulation.Pellets[6].Active && actions.Simulation.Pellets[6].LifeGeneration != feedLife, "Feed slot reused without new life");
+        actions.Commands[0] = new PlayerCommand { Direction = new V2(0, 1), Feed = true };
+        actions.Step(); var reusedFeed = actions.Deliver()!;
+        Check(actions.Simulation.Pellets[6].Active && actions.Simulation.Pellets[6].LifeGeneration != feedLife &&
+            reusedFeed.Upserts.Any(entity => entity.Kind == EntityKind.Feed && entity.EntityId == (2ul << 32 | 7) &&
+                entity.LifeGeneration == actions.Simulation.Pellets[6].LifeGeneration), "Feed slot reused without a serialized new life");
         commits += actions.Commits;
 
         var merge = new Fixture(compact: compact);
@@ -188,11 +200,18 @@ internal static class GameplayReplicationChecks
         commits += merge.Commits;
 
         var death = new Fixture(compact: compact);
+        // Off-screen AI and a human waiting to respawn still occupy one seat
+        // each. A later bot-to-human replacement arrives through PlayerView.
+        death.Simulation.SetHumanControlled(2,false);death.Place(32,new V2(240,240));death.Deliver();
+        Check(death.Clients.All(client=>client.HumanPlayerCount==2),"Mixed population missing outside AOI");
         int oldLife = death.Simulation.Bodies[16].Generation, oldSpawn = death.Simulation.SpawnVersions[1];
         death.Simulation.Bodies[16].Mass = 40; death.Place(16, death.Simulation.Bodies[0].Position);
         death.Step(); var eatenBody = death.Deliver()!;
         Check(!death.Simulation.Bodies[16].Active && death.Simulation.RespawnRemaining(1) > 0 &&
             eatenBody.Removals.Any(record => record.EntityId == (1ul << 32 | 17) && !record.Hidden), "Enemy eat/death not replicated");
+        Check(death.Clients.All(client=>client.HumanPlayerCount==2),"Dead human stopped occupying a human seat");
+        death.Simulation.SetHumanControlled(2,true);death.Deliver();
+        Check(death.Clients.All(client=>client.HumanPlayerCount==3),"Bot replacement not reflected in population");
         for (int tick = 0; tick < 90 && death.Simulation.SpawnVersions[1] == oldSpawn; tick++) death.Step();
         death.Deliver();
         Check(death.Simulation.SpawnVersions[1] == oldSpawn + 1 && death.Simulation.Bodies[16].Generation != oldLife,

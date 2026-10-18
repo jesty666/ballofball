@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.Json;
 using Ball.Network.V1;
 using Ball.RoomServer;
 using Google.Protobuf;
@@ -84,6 +85,9 @@ internal static class InputSchedulingChecks
         Check(actor.Receive(peer.Id, duplicate), "Duplicate mailbox full");
         var repeated = (await peer.WaitFor(message => message.InputResult != null)).InputResult;
         Check(repeated.Equals(results[2]), "Duplicate input was executed again instead of replaying original result");
+        var status = JsonSerializer.SerializeToElement(actor.Status);
+        Check(status.GetProperty("SplitActions").GetInt64() == 2,
+            "Cumulative split sequence or duplicate input was counted as another split action");
         Check(peer.CloseReason == null, "Scheduling closed valid peer");
         Console.WriteLine("INPUT_SCHEDULING_CHECKS PASS stop feed_release keep_direction split_fifo cumulative_sequence ordered_results duplicate_result");
     }
