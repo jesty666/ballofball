@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Ball.Domain;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.EventSystems;
 
 namespace Ball.Runtime
 {
@@ -38,7 +39,8 @@ namespace Ball.Runtime
         {if(world==null||model==null)return;RefreshFixtureTotals.Invoke(model,null);world.Render(model,1,Time.unscaledDeltaTime,observed);ui?.UpdateSafeArea();ui?.UpdateHud(model,60,0);}
         private async Task Capture(string name)
         {
-            Canvas.ForceUpdateCanvases();await Task.Delay(120);string path=Path.Combine(output,name+".png");ScreenCapture.CaptureScreenshot(path);
+            Canvas.ForceUpdateCanvases();await Task.Delay(120);string path=Path.Combine(output,name+".png");
+            if(File.Exists(path))File.Delete(path);ScreenCapture.CaptureScreenshot(path);
             double end=Time.realtimeSinceStartup+5;while(!File.Exists(path)&&Time.realtimeSinceStartup<end)await Task.Delay(20);
             Check(File.Exists(path),"missing_screenshot");shots.Add(path);
         }
@@ -109,22 +111,97 @@ namespace Ball.Runtime
             PlayerIdentity.SetNetworkNames(new[]{"本轮名称","另一位玩家"});
             foreach(var axis in new[]{new V2(1,0),new V2(-1,0),new V2(0,1),new V2(0,-1)})
             {
-                world.SetMovementIndicator(0,axis);world.Render(model,1,0,0);var vertices=Mesh("MovementDirectionBatch").vertices;
+                world.SetMovementIndicator(-1,new V2());world.SetMovementIndicator(0,axis);world.Render(model,1,0,0);var vertices=Mesh("MovementDirectionBatch").vertices;
                 Check(world.VisibleMovementIndicators==2&&vertices.Length>=8&&vertices.Length%2==0,"direction_marker_must_only_cover_own_cells");
                 for(int i=0;i<2;i++)
                 {V2 p;Check(world.TryGetBodyPosition(i,out p),"missing_owned_visual");Vector3 tip=vertices[i*(vertices.Length/2)];Check((tip.x-p.X)*axis.X+(tip.y-p.Y)*axis.Y>0,"direction_marker_points_opposite_input");}
             }
-            world.SetMovementIndicator(0,new V2(.65f,.75f));world.Render(model,1,0,0);await Capture(prefix+"-movement-direction");
+            world.SetMovementIndicator(0,new V2(.65f,.75f));world.Render(model,1,0,0);
+            V2 turning=Field<V2>(world,"controlDirection");
+            Check((turning-new V2(.65f,.75f)).Length>.01f,"arrow_snapped_instead_of_turning");
+            await Task.Delay(1400);await Capture(prefix+"-movement-direction");
             world.SetMovementIndicator(0,new V2());world.Render(model,1,0,0);
-            Check(world.VisibleMovementIndicators==2&&Mesh("MovementDirectionBatch").vertexCount>0,"centered_input_cleared_official_direction_marker");
+            Check(world.VisibleMovementIndicators==0&&Mesh("MovementDirectionBatch").vertexCount==0,"explicit_marker_clear_failed");
             world.SetMovementIndicator(0,new V2(1,0));observed=1;world.Render(model,1,0,1);
             Check(world.VisibleMovementIndicators==0,"own_marker_leaked_into_spectated_owner");
             world.SetMovementIndicator(-1,new V2(1,0));observed=0;world.Render(model,1,0,0);Check(world.VisibleMovementIndicators==0,"spectator_marker_visible");
             var input=new GameInput();input.BeginTouch();input.SetTouchDirection(new V2(.6f,.8f),false);input.ReleaseTouch();
-            Check(input.PresentationDirection.X==.6f&&input.PresentationDirection.Y==.8f,"release_lost_direction_marker");
+            V2 held=input.PresentationDirection;
+            Check(held.LengthSquared>0&&(held.Normalized-new V2(.6f,.8f)).Length<.0001f,"release_lost_direction_marker");
             input.QueueSplit();for(int i=0;i<10;i++){var sample=input.PresentationDirection;}
-            var command=input.Consume(world.Camera,new V2(125,125));Check(command.Split&&command.Direction.X==.6f,"render_sample_consumed_split_or_movement");
-            input.BeginTouch();input.ReleaseTouch();Check(input.PresentationDirection.X==.6f&&input.PresentationDirection.Y==.8f,"centered_stop_kept_official_direction_marker");
+            var command=input.Consume(world.Camera,new V2(125,125));Check(command.Split&&(command.Direction-held).Length<.0001f,"render_sample_consumed_split_or_movement");
+            input.BeginTouch();input.ReleaseTouch();Check((input.PresentationDirection-held).Length<.0001f,"centered_stop_lost_latched_direction_marker");
+        }
+        private void FeedPositions()
+        {
+            model=World(GameMode.Free,1);observed=0;
+            model.Bodies[0]=Cell(0,401,400,125,125);
+            model.Bodies[0].Velocity=model.Bodies[0].LastVelocity=new V2(1,0);
+            typeof(MatchSimulation).GetMethod("ExecuteFeedPulse",Private).Invoke(model,new object[]{0,new V2(1,0),false,null});
+            Check(model.Pellets[0].Active&&model.Bodies[0].Mass==386,"actual_feed_birth_fixture_failed");
+            V2 fixedPoint=model.Pellets[0].Position;
+            // A resting real feed, then the mother approaches it. Rendering
+            // must not displace either its birth frame or subsequent frames.
+            model.Pellets[0].Velocity=new V2();
+            foreach(float gap in new[]{4f,3f,2f,1f})
+            {
+                model.Bodies[0].Position=model.Bodies[0].Previous=fixedPoint-new V2(gap,0);
+                world.Render(model,1,0,0);int life;V2 drawn;
+                Check(world.TryGetFeedPosition(0,out life,out drawn)&&(drawn-fixedPoint).Length<.00001f,"approaching_body_pushed_feed_visual");
+                Check(model.Pellets[0].Position.X==fixedPoint.X,"renderer_mutated_feed_physics");
+            }
+            typeof(MatchSimulation).GetMethod("RebuildFoodGrid",Private).Invoke(model,null);
+            typeof(MatchSimulation).GetMethod("EatFood",Private).Invoke(model,null);
+            world.Render(model,1,0,0);int removedLife;V2 removedPoint;
+            Check(!model.Pellets[0].Active&&model.Bodies[0].Mass==400&&!world.TryGetFeedPosition(0,out removedLife,out removedPoint)&&
+                Mesh("SporeBatch").vertexCount==0,"consumed_feed_visual_or_mass_was_retained");
+            // Two owned cells feed toward one another using saved opposing
+            // directions. Both spores must keep their authored positions.
+            model=World(GameMode.Free,1);
+            model.Bodies[0]=Cell(0,501,400,120,125);model.Bodies[1]=Cell(0,502,400,130,125);
+            model.Bodies[0].LastVelocity=new V2(1,0);model.Bodies[1].LastVelocity=new V2(-1,0);
+            typeof(MatchSimulation).GetMethod("ExecuteFeedPulse",Private).Invoke(model,new object[]{0,new V2(),false,null});
+            world.Render(model,1,0,0);
+            for(int slot=0;slot<2;slot++)
+            {int life;V2 drawn;Check(model.Pellets[slot].Active&&world.TryGetFeedPosition(slot,out life,out drawn)&&
+                (drawn-model.Pellets[slot].Position).Length<.00001f,"mutual_feed_position_changed_by_rendering");}
+            var spores=GameObject.Find("WorldPresentation/SporeBatch").GetComponent<MeshRenderer>();
+            var balls=GameObject.Find("WorldPresentation/BodyBatch").GetComponent<MeshRenderer>();
+            Check(spores.transform.position.z>balls.transform.position.z,"spores_do_not_occlude_behind_ball_surfaces");
+        }
+        private async Task MovementThroughUI(BallApplication app)
+        {
+            var input=Field<GameInput>(app,"input");input.Clear();
+            ui.NetworkGameplay(input,()=>typeof(BallApplication).GetMethod("PrepareNetworkSettings",Private).Invoke(app,null),()=>{},false,null);
+            ui.UpdateSafeArea();Canvas.ForceUpdateCanvases();await Task.Delay(80);
+            var stick=Find<VirtualStick>("StickArea");
+            Vector2 open=new Vector2(Screen.width*.2f,Screen.height*.25f);
+            var rayHits=new List<RaycastResult>();EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current){position=open},rayHits);
+            Check(stick.CanBeginAt(open,701),"exposed_stick_surface_rejected_hits="+string.Join(",",rayHits.ConvertAll(hit=>hit.gameObject.name)));
+
+            var pointer=new PointerEventData(EventSystem.current){pointerId=701,position=open};
+            stick.OnPointerDown(pointer);pointer.position=open+new Vector2(75,0);stick.OnDrag(pointer);stick.OnPointerUp(pointer);
+            V2 moving=input.Consume(world.Camera,new V2()).Direction;
+            Check(moving.LengthSquared>0,"drag_release_did_not_latch_movement");
+            int clicks=0;ui.BindMatchVoice(()=>clicks++);ui.UpdateMatchVoice(MatchVoiceButtonState.Ready,0,false);
+            var microphone=Find<Button>("MatchMicrophone");
+            pointer.position=RectTransformUtility.WorldToScreenPoint(null,microphone.transform.position);
+            Check(!stick.CanBeginAt(pointer.position,701),"microphone_touch_can_steal_stick");
+            stick.OnPointerDown(pointer);stick.OnPointerUp(pointer);microphone.onClick.Invoke();
+            Check(clicks==1&&(input.Consume(world.Camera,new V2()).Direction-moving).Length<.00001f,"microphone_stopped_movement");
+            input.QueueSplit();input.SetFeedPressed(true);
+            Find<Button>("设置").onClick.Invoke();Canvas.ForceUpdateCanvases();await Task.Delay(80);
+            var command=input.Consume(world.Camera,new V2());
+            Check((command.Direction-moving).Length<.00001f&&!command.Split&&!command.Feed&&!command.FeedClick,"settings_cleared_steering_or_kept_actions");
+            command=input.SteeringOnlyCommand();
+            Check((command.Direction-moving).Length<.00001f&&!command.Split&&!command.Feed&&!command.FeedClick,"settings_heartbeat_stops_movement");
+            Check(!stick.CanBeginAt(open,701),"settings_overlay_does_not_block_raw_stick");
+            FindFirstObjectByType<SettingsPanel>().Close();Canvas.ForceUpdateCanvases();await Task.Delay(80);
+            Check((input.Consume(world.Camera,new V2()).Direction-moving).Length<.00001f,"closing_settings_stopped_movement");
+            pointer.position=open;stick.OnPointerDown(pointer);stick.OnPointerUp(pointer);
+            Check(input.Consume(world.Camera,new V2()).Direction.LengthSquared==0,"explicit_stick_stop_broken");
+            input.BeginTouch();input.SetTouchDirection(new V2(1,0),false);input.ReleaseTouch();input.Clear();
+            Check(input.Consume(world.Camera,new V2()).Direction.LengthSquared==0,"lifecycle_clear_does_not_stop");
         }
         private async Task Voice(string prefix)
         {
@@ -161,7 +238,29 @@ namespace Ball.Runtime
                     Screen.SetResolution(size.x,size.y,FullScreenMode.Windowed);await Task.Delay(300);Check(Screen.width==size.x&&Screen.height==size.y,"resolution_not_applied");
                     ui.NetworkGameplay(new GameInput(),()=>{},()=>{},false,null);ui.UpdateSafeArea();
                     string prefix=size.x+"x"+size.y;await Names(prefix);TeamColors();await Capture(prefix+"-ally-only-green-prefix");
-                    await Directions(prefix);await Voice(prefix);
+                    await Directions(prefix);FeedPositions();await MovementThroughUI(app);await Voice(prefix);
+                    ui.OpenNetworkSettings(()=>{});await Task.Delay(100);
+                    var settings=FindFirstObjectByType<SettingsPanel>();
+                    typeof(SettingsPanel).GetMethod("ShowControls",Private).Invoke(settings,null);
+                    var sliders=settings.GetComponentsInChildren<Slider>();
+                    Check(sliders.Length==4,"control_preferences_are_not_four_sliders");
+                    foreach(var slider in sliders)
+                    {
+                        float saved=slider.value;var track=(RectTransform)slider.transform;
+                        var pointer=new PointerEventData(EventSystem.current){button=PointerEventData.InputButton.Left};
+                        pointer.position=RectTransformUtility.WorldToScreenPoint(null,track.TransformPoint(new Vector3(track.rect.xMax,0)));
+                        slider.OnPointerDown(pointer);slider.OnPointerUp(pointer);
+                        Check(slider.value==slider.maxValue,"slider_pointer_drag_did_not_reach_maximum");
+                        pointer.position=RectTransformUtility.WorldToScreenPoint(null,track.TransformPoint(new Vector3(track.rect.xMin,0)));
+                        slider.OnPointerDown(pointer);slider.OnPointerUp(pointer);
+                        Check(slider.value==slider.minValue,"slider_pointer_drag_did_not_reach_minimum");
+                        slider.value=saved;
+                    }
+                    Check(ControlSettings.JoystickSensitivity==Mathf.RoundToInt(sliders[0].value)&&
+                        ControlSettings.JoystickResponseSpeed==Mathf.RoundToInt(sliders[1].value)&&
+                        ControlSettings.ArrowTurnSpeed==Mathf.RoundToInt(sliders[2].value)&&
+                        AppearanceSettings.MergeAnimationOffset==Mathf.RoundToInt(sliders[3].value),"slider_preferences_not_saved");
+                    await Capture(prefix+"-control-settings");settings.Close();await Task.Delay(80);
                     ui.NetworkGameplay(new GameInput(),()=>{},()=>{},true,null,()=>{},true);
                     await Capture(prefix+"-spectator-with-join");
                     ui.NetworkGameplay(new GameInput(),()=>{},()=>{},true,null);

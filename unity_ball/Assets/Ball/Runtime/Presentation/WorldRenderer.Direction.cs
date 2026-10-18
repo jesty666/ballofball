@@ -30,7 +30,7 @@ namespace Ball.Runtime
             {
                 float from=Mathf.Atan2(controlDirection.Y,controlDirection.X)*Mathf.Rad2Deg;
                 float to=Mathf.Atan2(targetControlDirection.Y,targetControlDirection.X)*Mathf.Rad2Deg;
-                float angle=Mathf.MoveTowardsAngle(from,to,ControlSettings.ArrowDegreesPerSecond*Mathf.Max(Time.unscaledDeltaTime,.016f));
+                float angle=Mathf.MoveTowardsAngle(from,to,ControlSettings.ArrowDegreesPerSecond*Mathf.Max(Time.unscaledDeltaTime,0f));
                 float radians=angle*Mathf.Deg2Rad;
                 controlDirection=new V2(Mathf.Cos(radians),Mathf.Sin(radians));
                 if(Mathf.Abs(Mathf.DeltaAngle(angle,to))<.1f){controlDirection=targetControlDirection;directionSmoothing=false;}

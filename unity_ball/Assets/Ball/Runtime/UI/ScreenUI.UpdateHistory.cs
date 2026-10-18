@@ -14,6 +14,14 @@ namespace Ball.Runtime
         // Player-facing release notes, newest first. Keep experimental models
         // and development-only validation details out of the shipped history.
         private static readonly UpdateHistoryEntry[] UpdateHistory={
+            new UpdateHistoryEntry("1.0.41","操作优化",
+                "· 训练营开局、复活及重置总积分调整为1500。\n· 修复点击麦克风误触摇杆停球的问题。\n· 联机对局打开和关闭设置保留当前移动方向，仍可通过摇杆主动停球。"),
+            new UpdateHistoryEntry("1.0.40","离线训练营",
+                "· 主页新增训练营，无需登录和联网即可单机练习，地图只有自己。\n· 初始与重置总积分为2500，保留菜豆和刺球，可练习分身、吐球和合球。\n· 重置体重保留分身数量并恢复总积分；清空分身将当前积分收回一颗球。\n· 训练营提供直接退出按钮，不计入在线战绩、段位或奖励。"),
+            new UpdateHistoryEntry("1.0.39","吐球显示修复",
+                "· 修复靠近自己吐出的孢子时，画面像推着孢子走的问题。\n· 孢子显示位置与原有运动轨迹保持一致，移除额外的位置推离。\n· 保留孢子皮肤和球体遮挡层级，吞噬后正常消失。"),
+            new UpdateHistoryEntry("1.0.38","操作手感与分身优化",
+                "· 分身按球的出生顺序处理，修复槽位复用后新球可能优先分身的问题。\n· 新增摇杆灵敏度、响应速度、箭头转向速度和合球动画设置。\n· 摇杆加入中心死区，重拉时保留方向箭头，并限制箭头转向速度。\n· 自由模式人机以游荡发育为主，取消主动追击和分身攻击，降低新手对局压力。\n· 优化新生孢子的显示，减少贴近球体时的瞬间穿插。\n· 修复自由模式人机攻击后有效存档可能恢复失败的问题。"),
             new UpdateHistoryEntry("1.0.37","自由模式与结算优化",
                 "· 自由模式结算榜单重新排版，统一圆角、行高和分页布局。\n· 结算榜单新增真人关注按钮，自己和人机不显示关注操作。\n· 降低自由模式人机的追击与攻击强度，加入偶尔失误和送球行为。\n· 修复主动退出自由模式后，重新观战时真人数量可能仍包含已退出玩家的问题。"),
             new UpdateHistoryEntry("1.0.36","团战个人皮肤",

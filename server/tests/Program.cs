@@ -12,6 +12,9 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
+if (args.Contains("--training-camp")) { TrainingCampChecks.Run(); return; }
+if (args.Contains("--free-beginner-bots")) { FreeBeginnerBotChecks.Run(); return; }
+if (args.Contains("--split-ball-order")) { SplitBallOrderChecks.Run(); return; }
 if (args.Contains("--home-server-latency")) { await HomeServerLatencyChecks.Run(); return; }
 if (args.Contains("--server-udp-probe")) {
     string endpoint=args.ElementAtOrDefault(Array.IndexOf(args,"--server-udp-probe")+1)??throw new ArgumentException("UDP endpoint required");

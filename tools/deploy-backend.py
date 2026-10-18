@@ -85,7 +85,7 @@ def main():
                     'legacyMissingDifficulty':0,'trainedModel':False},
                  'teamWorld':{'food':3400,'minimumViruses':18,'foodRefillPerThreeTicks':60,'virusRefillPer25Ticks':6},
                  'freeWorld':{'food':3000,'minimumViruses':14,'foodRefillPerThreeTicks':36,'virusRefillPer25Ticks':2,
-                    'botPolicy':'softened-legacy-perception-82-percent-attack-cooldown-5.2-seconds-deterministic-steering-mistakes-rare-human-offer'},
+                    'botPolicy':'beginner-wander-no-deliberate-chase-or-split-attack-human-avoidance-deterministic-mistakes-rare-human-offer'},
                  'idleParty':'expire-offline-members-captain-kick-queued-roster-cancel-first',
                  'teamCompass':'negotiated-whole-player-center-with-shared-presentation-clock-legacy-body-anchor-fallback',
                  'matchingSearch':{'minimumSeconds':10,'aiFallbackSeconds':20,'offlineAttemptTimeoutSeconds':120},

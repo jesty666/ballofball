@@ -342,7 +342,7 @@ namespace Ball.Runtime
             NetworkText(networkLayout,message,new Vector2(0,7),new Vector2(900,130),24);
             NetworkButton(networkLayout,"重新确认",new Vector2(0,-126),new Vector2(320,62),retry,true);
         }
-        public void OpenNetworkSettings(UnityAction clearInput) { clearInput(); ShowSettings(); }
+        public void OpenNetworkSettings(UnityAction prepare) { prepare(); ShowSettings(); }
         public void NetworkGameplay(GameInput input,UnityAction settings,UnityAction leave,bool spectator,Action<int> switchTarget,
             UnityAction joinGame=null,bool canJoin=false)
         {

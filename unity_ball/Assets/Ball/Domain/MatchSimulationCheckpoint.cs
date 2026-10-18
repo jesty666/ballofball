@@ -314,7 +314,10 @@ namespace Ball.Domain
                     targetGeneration > checkpoint.Generation || (target >= 0 && targetGeneration == 0))
                     throw new ArgumentException("Invalid AI target identity", "checkpoint");
             }
-            double latestActionAt = checkpoint.Tick * (double)MatchConfig.Step + 3.0001;
+            // Free-mode attacks use the longer 5.2s cooldown. Valid live checkpoints
+            // must remain restorable immediately after an AI split.
+            double latestActionAt = checkpoint.Tick * (double)MatchConfig.Step +
+                (Config.Mode == GameMode.Free ? 5.2001 : 3.0001);
             for (int owner = 0; owner < aiActionAt.Length; owner++)
             {
                 float actionAt = checkpoint.AIActionAt[owner];
