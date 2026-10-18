@@ -23,7 +23,7 @@ namespace Ball.Runtime
         private GameObject homeBackdrop;
 
         public void Home(UnityAction play,UnityAction online=null,Action<GameMode> selectMode=null,UnityAction relations=null,
-            string accountUsername=null,UnityAction account=null,UnityAction onlinePlay=null,Action<GameMode> selectNetworkMode=null,UnityAction fans=null)
+            string accountUsername=null,UnityAction account=null,UnityAction onlinePlay=null,Action<GameMode> selectNetworkMode=null,UnityAction fans=null,UnityAction training=null)
         {
             homeRankings=null;
             homeSpectating=null;
@@ -99,6 +99,13 @@ namespace Ball.Runtime
             team.GetComponentInChildren<Text>().fontSize=26;
             team.GetComponentInChildren<Text>().rectTransform.anchoredPosition=new Vector2(0,-39);
             HomeImage(team.transform,"TeamIcon","Home/classic_team",0,20,65,65,Color.white,false);
+
+            var trainingButton=HomeButton(homeLayout,"训练营",832,654,612,56,()=>LaunchHome(training),new Color(.39f,.65f,.34f));
+            trainingButton.interactable=training!=null;trainingButton.GetComponentInChildren<Text>().text="训练营 · 单机练习";
+            trainingButton.GetComponentInChildren<Text>().fontSize=26;
+            HomeImage(trainingButton.transform,"TrainingTarget","Home/classic_ring",-250,0,36,36,Color.white,false);
+            HomeImage(trainingButton.transform,"TrainingTargetInner","Home/classic_ring",-250,0,20,20,Color.white,false);
+            HomeImage(trainingButton.transform,"TrainingTargetCenter","Home/circle_mask",-250,0,7,7,Color.white,false);
 
             homeStretchWidth=false;
             HomeBottom("关系","Home/classic_relations",552,()=>LaunchHome(relations??online));

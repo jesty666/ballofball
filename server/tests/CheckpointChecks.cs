@@ -75,7 +75,7 @@ public static class CheckpointChecks
             ("negative cooldown", c => c.AIActionAt[0] = -1),
             ("NaN cooldown", c => c.AIActionAt[0] = float.NaN),
             ("infinite cooldown", c => c.AIActionAt[0] = float.PositiveInfinity),
-            ("out of bounds cooldown", c => c.AIActionAt[0] = c.Tick * MatchConfig.Step + 4),
+            ("out of bounds cooldown", c => c.AIActionAt[0] = c.Tick * MatchConfig.Step + 6),
             ("negative intent", c => c.AIIntents[0] = (BotIntent)(-1)),
             ("unknown intent", c => c.AIIntents[0] = (BotIntent)99),
             ("negative split count", c => c.AISplitActions = -1),
@@ -121,7 +121,7 @@ public static class CheckpointChecks
 
     private static void CheckBotTargetReplay()
     {
-        var config = new MatchConfig(GameMode.Free, seed: 973, players: 4, foodCount: 16,
+        var config = new MatchConfig(GameMode.Practice, seed: 973, players: 4, foodCount: 16,
             playerStartMass: 100, uniformStartMass: true);
         var source = new MatchSimulation(config);
         source.SetHumanControlled(2, true); source.SetHumanControlled(3, true);

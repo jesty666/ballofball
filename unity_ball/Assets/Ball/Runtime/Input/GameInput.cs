@@ -68,6 +68,7 @@ namespace Ball.Runtime
         public void ReleaseProfileControl() { profileExclusive=false; Clear(); }
 #endif
         public void QueueSplit() { split = true; }
+        public void CancelActions() { FeedHeld=false;feedPressed=false;feedClicks.Clear();split=false; }
         public void Clear() {
             ResetTouch(); FeedHeld = false;feedPressed=false;feedClicks.Clear(); split = false; polledStickFinger=int.MinValue;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -164,6 +165,11 @@ namespace Ball.Runtime
             touchProbe.Reset(); touchProbe.position=touch.position; touchProbe.pointerId=touch.fingerId;
             hits.Clear(); EventSystem.current.RaycastAll(touchProbe,hits); return hits.Count>0;
         }
+        public PlayerCommand SteeringOnlyCommand()
+        {
+            return new PlayerCommand { Direction=TouchDirection,KeepLastDirection=KeepLastDirection,
+                CenteredFeed=TouchCentered,TargetRelativeFeed=TargetRelativeFeed };
+        }
         public PlayerCommand Consume(Camera camera, V2 player)
         {
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
@@ -237,7 +243,7 @@ namespace Ball.Runtime
                             blockedPressTouchID = int.MinValue;
                         continue;
                     }
-                    if (touch.phase == TouchPhase.Began && touch.position.x < Screen.width * .5f)
+                    if (touch.phase == TouchPhase.Began && CanBeginAt(touch.position,touch.fingerId))
                     {
                         pointer = touch.fingerId;
                         BeginPointer(touch.fingerId, touch.position);
@@ -270,6 +276,19 @@ namespace Ball.Runtime
             if (sample.phase == TouchPhase.Moved || sample.phase == TouchPhase.Stationary)
                 UpdateFromScreen(sample.position);
         }
+        private PointerEventData stickProbe;
+        private readonly System.Collections.Generic.List<RaycastResult> stickHits=new System.Collections.Generic.List<RaycastResult>(16);
+        public bool CanBeginAt(Vector2 position,int fingerId)
+        {
+            if(position.x>=Screen.width*.5f||EventSystem.current==null) return false;
+            if(stickProbe==null)stickProbe=new PointerEventData(EventSystem.current);
+            stickProbe.Reset();stickProbe.position=position;stickProbe.pointerId=fingerId;
+            stickHits.Clear();EventSystem.current.RaycastAll(stickProbe,stickHits);
+            // Only the exposed activation surface owns a new touch. Buttons,
+            // settings and other overlays must never become centered stop taps.
+            return stickHits.Count>0&&stickHits[0].gameObject.GetComponentInParent<VirtualStick>()==this;
+        }
+        public void ReleaseForUI() { if(pointer!=int.MinValue)ReleasePointer(); }
         public void OnPointerDown(PointerEventData data)
         {
             OnPressNew(data);
@@ -280,6 +299,10 @@ namespace Ball.Runtime
         }
         public void OnPressNew(PointerEventData data)
         {
+            if(!CanBeginAt(data.position,data.pointerId)) return;
+            // The raw-touch fallback and EventSystem can observe the same
+            // finger in either order. Treat that duplicate down event as
+            // idempotent; it must not clear the saved steering vector.
             if(data.position.x>=Screen.width*.5f) return;
             if (pointer != int.MinValue)
             {

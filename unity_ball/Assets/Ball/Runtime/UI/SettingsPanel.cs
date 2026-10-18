@@ -198,32 +198,34 @@ namespace Ball.Runtime
         private void ShowControls()
         {
             SelectTab(controlsTab);
-            Options("轮盘模式",150,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1,72);
-            Options("遥感灵敏度",78,new[]{"低","中低","中","中高","高"},ControlSettings.JoystickSensitivity-1,i=>ControlSettings.JoystickSensitivity=i+1,72);
-            Options("遥感响应速度",6,new[]{"低","中低","中","中高","高"},ControlSettings.JoystickResponseSpeed-1,i=>ControlSettings.JoystickResponseSpeed=i+1,72);
-            Options("箭头转向速度",-66,new[]{"低","中低","中","中高","高"},ControlSettings.ArrowTurnSpeed-1,i=>ControlSettings.ArrowTurnSpeed=i+1,72);
-            SliderOption("合球动画",-138,AppearanceSettings.MergeAnimationOffset,-10,10,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
-            Row("按键布局",-196,72);
+            Options("轮盘模式",154,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1,64);
+            SliderOption("摇杆灵敏度",86,ControlSettings.JoystickSensitivity,1,5,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v));
+            SliderOption("摇杆响应速度",18,ControlSettings.JoystickResponseSpeed,1,5,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v));
+            SliderOption("箭头转向速度",-50,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
+            SliderOption("合球动画",-118,AppearanceSettings.MergeAnimationOffset,-10,10,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
+            Row("按键布局",-190,72);
             string[] assets={"joystick_ring","split_button","feed_button"};
             for(int i=0;i<3;i++)
             {
-                var preview=Panel(content,new Vector2(-100+i*190,-222),new Vector2(62,62),Color.white);
+                var preview=Panel(content,new Vector2(-95+i*140,-190),new Vector2(48,48),Color.white);
                 preview.GetComponent<Image>().sprite=art(assets[i]); preview.GetComponent<Image>().type=Image.Type.Simple;
                 preview.GetComponent<Image>().raycastTarget=false;
             }
-            var customize=Command(content,"自定义布局",new Vector2(0,-258),new Vector2(300,52),()=>ControlLayoutEditor.Open((RectTransform)transform,font,art));
+            var customize=Command(content,"自定义布局",new Vector2(365,-190),new Vector2(240,52),()=>ControlLayoutEditor.Open((RectTransform)transform,font,art));
             customize.GetComponent<Image>().color=Green; customize.GetComponentInChildren<Text>().color=Color.white;
         }
         private void SliderOption(string title,float row,float value,float minimum,float maximum,UnityEngine.Events.UnityAction<float> changed)
         {
-            Row(title,row,72);
-            var track=Panel(content,new Vector2(70,row),new Vector2(360,10),new Color(.70f,.78f,.58f));
-            var fill=Panel(track,new Vector2(-180,0),new Vector2(360,10),Green);
-            var handle=Panel(content,new Vector2(-110,row),new Vector2(28,38),Ink);
-            handle.SetParent(track,false);
-            var slider=track.gameObject.AddComponent<Slider>(); slider.minValue=minimum;slider.maxValue=maximum;slider.wholeNumbers=true;slider.value=value;
-            slider.handleRect=handle;slider.targetGraphic=handle.GetComponent<Image>();slider.fillRect=fill;slider.onValueChanged.AddListener(changed);
-            var label=TextAt(content,value.ToString("0"),new Vector2(330,row),new Vector2(80,48),22);label.alignment=TextAnchor.MiddleCenter;
+            Row(title,row,64);
+            var track=Panel(content,new Vector2(80,row),new Vector2(460,10),new Color(.70f,.78f,.58f));
+            track.name="ControlSlider_"+title;Round(track.GetComponent<Image>());
+            var fill=Panel(track,Vector2.zero,Vector2.zero,Green);
+            fill.anchorMin=Vector2.zero;fill.anchorMax=Vector2.one;fill.sizeDelta=Vector2.zero;
+            fill.GetComponent<Image>().raycastTarget=false;
+            var handle=Panel(track,Vector2.zero,new Vector2(26,22),Ink);Round(handle.GetComponent<Image>());
+            var slider=track.gameObject.AddComponent<Slider>();slider.minValue=minimum;slider.maxValue=maximum;slider.wholeNumbers=true;
+            slider.handleRect=handle;slider.targetGraphic=handle.GetComponent<Image>();slider.fillRect=fill;slider.value=value;slider.onValueChanged.AddListener(changed);
+            var label=TextAt(content,value.ToString("0"),new Vector2(390,row),new Vector2(80,48),22);label.alignment=TextAnchor.MiddleCenter;
             slider.onValueChanged.AddListener(v=>label.text=Mathf.RoundToInt(v).ToString());
         }
         private void ShowCamera()

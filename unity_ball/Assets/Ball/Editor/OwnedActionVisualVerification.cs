@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Ball.Domain;
@@ -42,7 +43,7 @@ namespace Ball.Editor
             public bool passed=false,isMono=false,isEditor=false;
             public string scope="Real Unity WorldRenderer Mono: split slot/life claim radius migration; canonical feed suppression; stale fallback and resume bridges. Not Android IL2CPP or a live network test.";
             public string fixture="",fixtureSha256="",runtime="",unityVersion="",stage="",error="";
-            public int scenarios=0,renderFrames=0,canonicalChecks=0;
+            public int scenarios=0,renderFrames=0,canonicalChecks=0,feedProximityChecks=0;
             public float maximumClaimJump=0,maximumStaleJump=0,maximumResumeJump=0,maximumRadiusTransition=0;
             public Observation[] observations=null;
         }
@@ -179,9 +180,39 @@ namespace Ball.Editor
                         }
                     }
                 }
-                Require(sawProvisional&&sawClaim&&sawFallback&&sawResume,"Action fixture omitted a real handover stage");report.scenarios++;
+                Require(sawProvisional&&sawClaim&&sawFallback&&sawResume,"Action fixture omitted a real handover stage");
+                if(!scenario.split) VerifyFeedProximity(renderer,scene,prediction,presentation,current,report);
+                report.scenarios++;
             }
             finally {if(renderer!=null)renderer.Dispose();target.Release();UnityEngine.Object.DestroyImmediate(target);}
+        }
+
+        private static void VerifyFeedProximity(WorldRenderer renderer,ReplicatedScene scene,NetworkPrediction prediction,
+            NetworkPresentation presentation,Envelope current,Report report)
+        {
+            // Synthetic overlapping feed presentation samples exercise the
+            // actual predicted renderer. Do not mutate authoritative physics.
+            Require(prediction.Owned.ActionPredictionActive&&prediction.Owned.PredictedActionFeedCount==1,"Missing predicted feed proximity fixture");
+            var field=typeof(NetworkOwnedPrediction).GetField("actionFeedSamples",BindingFlags.Instance|BindingFlags.NonPublic);
+            var samples=(NetworkOwnedPrediction.PredictedFeedSample[])field.GetValue(prediction.Owned);
+            var saved=samples[0];NetworkPresentation.BodyPresentationSample body;float radius;
+            Require(renderer.TryGetBodyVisual(0,out body,out radius),"Missing proximity fixture mother");
+            string canonical=CanonicalHash(scene,current);
+            try
+            {
+                foreach(float offset in new[]{radius*.8f,radius*.4f,0f,-radius*.4f})
+                {
+                    var sample=saved;sample.Position=body.Position+new V2(offset,0);samples[0]=sample;
+                    renderer.Render(scene,1,0,0,prediction,presentation);
+                    var mesh=GameObject.Find("WorldPresentation/SporeBatch").GetComponent<MeshFilter>().sharedMesh;
+                    Require(MeshComponents(mesh)==1,"Feed proximity duplicated/removed spore geometry");
+                    V2 drawn=new V2(mesh.bounds.center.x,mesh.bounds.center.y);
+                    Require((drawn-sample.Position).Length<.00005f,"Approaching mother pushes predicted feed position away");
+                    Require(CanonicalHash(scene,current)==canonical,"Feed proximity rendering changed authority");
+                    report.feedProximityChecks++;
+                }
+            }
+            finally{samples[0]=saved;}
         }
 
         // Count actual disconnected triangle components: duplicate overlapping

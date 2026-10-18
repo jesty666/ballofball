@@ -127,12 +127,14 @@ work/ml-training-20261017/; no trained model is deployed. Treat pilot checkpoint
 as experimental until full-match comparisons and integration checks qualify them.
 See training/README.md and docs/2026-10-17_team-ai-model-training.md.
 
-Free-mode bots use the legacy deterministic policy. Keep its balance tuning
-scoped to GameMode.Free: shorten perception/engagement and attack cadence, add
-occasional deterministic steering mistakes, and allow a rare nearby human-eatable
-bot to approach a human. Do not change team rank-based AI or team support tactics.
-Derive these moments from elapsed simulation time, seed and owner so checkpoints
-and replays need no new serialized bot state.
+Free-mode bots use the beginner-friendly deterministic policy from the user's
+2026-10-18 update: wander in long arcs, avoid nearby edible humans, never
+intentionally hunt or split-attack, and retain occasional deterministic mistakes
+and rare human-eatable offers. Keep this scoped to GameMode.Free; team rank-based
+AI and human-team helper tactics are unchanged. Derive wandering from elapsed
+simulation time, seed and owner so checkpoints/replays need no new bot state.
+Accept existing free checkpoints with the previous attack policy's 5.2-second
+cooldown; new free bots no longer schedule split attacks.
 
 Team party invitation entry uses empty-seat plus
 buttons only; omit the top-right Invite Friends and Party Invitations shortcuts.
@@ -458,3 +460,34 @@ Keep old peers/AI and commands without FastHeldFeed on120ms, preserving old
 checkpoint/replay behavior; do not change all historical kernels globally.
 Replay format3 records the new command flag, while formats1/2 remain exact.
 This adds no persistent physics/checkpoint fields or speculative click births.
+
+Control settings show draggable sliders for joystick sensitivity (1..5), joystick
+response (1..5), arrow turn speed (1..5) and merge animation (-10..10), with numeric
+values and persisted existing preferences. Do not show low/medium/high checkbox
+choices for these controls. Keep their tracks clear of titles and the custom
+layout button within the settings panel.
+
+Feed visuals must retain their chosen authoritative/interpolated/predicted sample
+coordinates, including birth frames and overlaps with any body. Do not add radial
+position push-out for anti-clipping: it makes approaching players appear to push
+spores. Use the existing depth-tested SporeBatch behind bodies for occlusion;
+consumption follows lifecycle removal. Preserve producer skin identity and the
+same-life authority/prediction handover bridges.
+
+Home has a directly accessible offline Training Camp. Use one local Practice
+player at1500 initial/respawn points, normal food/viruses and split/feed/merge
+physics, with no effective countdown. Do not require login, ticket acquisition,
+matchmaking or downloaded skins; suppress online polling during this local
+session. Reset Score keeps the fragment count and redistributes1500 total
+points evenly. Clear Fragments retains one existing cell and collects current
+score up to the normal30000 single-cell limit. Guard both mutations to active
+solo Practice worlds, never Free/Teams. Provide compact reset/clear buttons
+and direct exit, hide online leaderboard/latency/voice, and never award online
+rank/currency/history for training. Returning home restores normal online entry.
+
+Live online settings retain latched joystick steering in both prediction and every
+submitted heartbeat; suppress only split/feed actions while the modal is open.
+Closing/reapplying control layout must not clear steering. New raw-touch fallback
+ownership requires the top EventSystem hit to belong to that VirtualStick; mic,
+settings and other overlay touches must never become centered stop gestures.
+Keep explicit centered-stick stops and background/focus/departure full clears.

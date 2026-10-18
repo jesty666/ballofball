@@ -71,7 +71,7 @@ namespace Ball.Runtime
             page=Box(safeArea,"Page",Vector2.zero,Vector2.zero,new Color(0,0,0,0));
             page.anchorMin=Vector2.zero; page.anchorMax=Vector2.one; page.offsetMin=Vector2.zero; page.offsetMax=Vector2.zero;
             Image image=page.GetComponent<Image>(); image.color=background?Background:Color.clear; image.raycastTarget=background;
-            pauseOverlay=null; settingsExitGame=null;
+            pauseOverlay=null; settingsExitGame=null; trainingCampHud=false;
             homeOverlay=null; recoveryDismiss=null;
             networkAuthBack=null;
             settingsOverlay=null; stickRect=knobRect=splitRect=feedRect=null; stickHandler=null;
@@ -218,6 +218,7 @@ namespace Ball.Runtime
         private void ShowSettings()
         {
             if(settingsOverlay!=null) return;
+            stickHandler?.ReleaseForUI();
             RectTransform dim=Box(page,"Settings",Vector2.zero,Vector2.zero,new Color(.06f,.12f,.09f,.45f));
             dim.anchorMin=Vector2.zero; dim.anchorMax=Vector2.one; dim.offsetMin=dim.offsetMax=Vector2.zero; settingsOverlay=dim.gameObject;
             dim.gameObject.AddComponent<SettingsPanel>().Initialize(font,Art,()=> { settingsOverlay=null; ApplyControlLayout(); },settingsExitGame==null?(Action)null:()=>settingsExitGame());
@@ -225,7 +226,7 @@ namespace Ball.Runtime
         private void ApplyControlLayout()
         {
             if(stickRect==null) return;
-            stickHandler.Stop();
+            stickHandler.ReleaseForUI();
             Vector2 position=ControlSettings.ConstrainPosition(0,ControlSettings.Size(0),ControlSettings.Position(0),page.rect.size);
             // The stick's parent covers half the safe-area width.
             stickRect.anchorMin=stickRect.anchorMax=new Vector2(position.x*2,position.y);
@@ -331,8 +332,8 @@ namespace Ball.Runtime
         {
             TeamPresentation.Bind(simulation);
             string population="真人 "+humans+(spectators>0?"\n观战人数: "+spectators:"");
-            int seconds=Mathf.CeilToInt(remaining);
-            clock.text=(seconds/60).ToString("00")+":"+(seconds%60).ToString("00");
+            if(trainingCampHud)clock.text="训练营 · 单机";
+            else {int seconds=Mathf.CeilToInt(remaining);clock.text=(seconds/60).ToString("00")+":"+(seconds%60).ToString("00");}
             mass.text="积分: "+Mathf.RoundToInt(playerMass[self]);
             bool dead=playerMass[self]<=0;
             respawn.gameObject.SetActive(dead);
