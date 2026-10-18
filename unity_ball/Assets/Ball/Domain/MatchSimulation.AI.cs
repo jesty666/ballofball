@@ -102,7 +102,16 @@ namespace Ball.Domain
                     V2 away = delta.LengthSquared > .0001f ? delta * -1f / Math.Max(.01f, distance) : new V2(1, 0);
                     danger += away * (1 + (dangerRange - gap) / dangerRange * 3);
                 }
+                // Free-mode bots do not hunt new players. Keep an edible
+                // human outside the ordinary wander corridor; the deliberate
+                // rare offer path below is the only normal approach.
+                if (relaxedFreeAI && humanControlled[other.Owner] && self.Mass > other.Mass * 1.3f && gap < 18)
+                {
+                    V2 away = delta.LengthSquared > .0001f ? delta * -1f / Math.Max(.01f, distance) : new V2(1, 0);
+                    danger += away * (1 + (18 - gap) / 18 * 2);
+                }
                 if (self.Mass <= other.Mass * (relaxedFreeAI ? 1.42f : 1.3f)) continue;
+                if (relaxedFreeAI && humanControlled[other.Owner]) continue;
                 // Smaller prey outrun big balls. Value nearby intercepts, not an
                 // endless straight chase of a faster target far across the map.
                 float score = other.Mass / (8 + gap * gap);
@@ -190,14 +199,15 @@ namespace Ball.Domain
             {
                 desired = new V2(); intent = BotIntent.Regroup;
             }
-            else if (attackTarget >= 0 && (Bodies[attackTarget].Position - main.Position).Length < (Config.Mode==GameMode.Free ? 23 : 28) + main.Radius)
+            else if (Config.Mode != GameMode.Free && attackTarget >= 0 &&
+                (Bodies[attackTarget].Position - main.Position).Length < 28 + main.Radius)
             {
                 desired = (Bodies[attackTarget].Position + Bodies[attackTarget].Velocity * (Config.Mode==GameMode.Free ? .22f : .5f) - main.Position).Normalized;
                 intent = BotIntent.Pursue;
             }
             else
             {
-                desired = FoodDirection(largest,farmingReceiver);
+                desired = Config.Mode==GameMode.Free ? FreeBotWander(owner,main) : FoodDirection(largest,farmingReceiver);
                 int sharedFocus=Config.Mode==GameMode.Teams?aiTeamTargets[Team(owner)]:-1;
                 if(leader==largest&&sharedFocus>=0&&Bodies[sharedFocus].Mass*1.3f>=main.Mass)
                 {
@@ -230,7 +240,7 @@ namespace Ball.Domain
             aiIntents[owner] = intent;
             if (largest < 0 || threatened || Elapsed < aiActionAt[owner]) return;
             UpdateMovementTargets();
-            if (attackTarget >= 0 && SafeSplit(owner, largest, attackTarget))
+            if (Config.Mode != GameMode.Free && attackTarget >= 0 && SafeSplit(owner, largest, attackTarget))
             {
                 Split(owner, directions[owner], .5f); AISplitActions++;
                 aiActionAt[owner] = Elapsed + (Config.Mode==GameMode.Free ? 5.2f : 3f); aiIntents[owner] = BotIntent.SplitAttack;
@@ -254,6 +264,19 @@ namespace Ball.Domain
             float angle=((owner+(int)(Elapsed/31))&1)==0?.68f:-.68f;
             float cosine=(float)Math.Cos(angle),sine=(float)Math.Sin(angle);
             return new V2(desired.X*cosine-desired.Y*sine,desired.X*sine+desired.Y*cosine);
+        }
+
+        private V2 FreeBotWander(int owner,Body body)
+        {
+            // Deterministic long arcs make free bots look alive without
+            // creating a tactical target or repeatedly crossing a beginner.
+            double phase=owner*2.399963+(Config.Seed&1023)*.017+Math.Floor(Elapsed/9f)*.73;
+            V2 heading=new V2((float)Math.Cos(phase),(float)Math.Sin(phase));
+            if(body.Position.X<18)heading+=new V2(1,0);
+            if(body.Position.X>Config.WorldSize-18)heading+=new V2(-1,0);
+            if(body.Position.Y<18)heading+=new V2(0,1);
+            if(body.Position.Y>Config.WorldSize-18)heading+=new V2(0,-1);
+            return heading.Normalized;
         }
 
         // One bot per short round window may deliberately approach a nearby
