@@ -169,6 +169,14 @@ namespace Ball.Editor
             UnityEngine.Debug.Log("BALL_GAMEPLAY_REGRESSION PASSED");
         }
 
+        public static void VerifyCameraOnly()
+        {
+            VerifyRespawnCamera();
+            VerifyCameraKeepsOwnedFragmentsVisible();
+            VerifyCameraExpansionIsContinuous();
+            UnityEngine.Debug.Log("BALL_CAMERA_VERIFY PASSED");
+        }
+
         private static void VerifyReadModelContract()
         {
             var simulation = new MatchSimulation(new MatchConfig(GameMode.Practice, foodCount: 0, players: 1));
@@ -496,7 +504,7 @@ namespace Ball.Editor
                     previous=renderer.Camera.orthographicSize;
                     sim.Bodies[1].Active=false;
                     float singleRadius=BodyVisualState.DisplayRadius(large.Mass);
-                    float singleView=Mathf.Max(16,Mathf.Min(singleRadius*Mathf.Max(8/Mathf.Sqrt(singleRadius),1.5f),100));
+                    float singleView=Mathf.Min(singleRadius*Mathf.Max(8/Mathf.Sqrt(singleRadius),1.5f),100);
                     renderer.Render(sim,1,delta);
                     Check(renderer.Camera.orthographicSize<previous && renderer.Camera.orthographicSize>singleView,
                         "Removed fragment did not start a smooth camera contraction");
@@ -535,6 +543,30 @@ namespace Ball.Editor
                     "Camera sizing changed the mass-weighted input center");
             }
             finally { renderer.Dispose(); }
+            VerifyOfficialSingleBodyZoom();
+        }
+        private static void VerifyOfficialSingleBodyZoom()
+        {
+            foreach(float mass in new[]{25f,50f})
+            {
+                var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:mass));
+                Array.Clear(sim.VirusActive,0,sim.VirusActive.Length);
+                sim.Bodies[0].Mass=mass;
+                sim.Bodies[0].Position=sim.Bodies[0].Previous=new V2(125,125);
+                var renderer=new WorldRenderer();
+                try
+                {
+                    renderer.Camera.aspect=16f/9f;
+                    renderer.Render(sim,1,1f/60f);
+                    float radius=BodyVisualState.DisplayRadius(mass);
+                    float target=Mathf.Min(radius*Mathf.Max(8/Mathf.Sqrt(radius),1.5f),100);
+                    Check(Mathf.Abs(renderer.Camera.orthographicSize-target)<.0001f,
+                        "Single small ball did not use the recovered official camera target at mass="+mass);
+                    Check(renderer.Camera.orthographicSize<16f,
+                        "Single small ball retained the removed client zoom floor at mass="+mass);
+                }
+                finally { renderer.Dispose(); }
+            }
         }
         private static void VerifyVisibleFoodCache()
         {

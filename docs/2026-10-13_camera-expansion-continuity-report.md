@@ -22,11 +22,11 @@ float next = Mathf.Lerp(current, target, Mathf.Clamp01(deltaTime * 5f));
 
 `Update2D` 仅在目标与当前差值大于 0.01 时执行缩放更新。SO 中的 FixedScene 路径使用 Q20 定点运算，还含 native 视图缓存/范围扩张，不应将 native AOI 范围和实际 Unity 相机大小重复叠加。
 
-自建客户端保留现有最小半高 16、复活点立即定位及可选本地复活缩放。为了维持已有“所有分身可见”的要求，只有实际包围范围超过当前相机时才做最低限度的包含修正；这个保险并非官方 Update2D 的代码。普通持续移动有官方非线性范围提供的余量，回归与手机场景会检查它是否触发跳变。
+自建客户端保留复活点立即定位及可选本地复活缩放。2026-10-19 拉取远端后，普通 2D 分支移除了客户端额外的最小半高 16；官方普通 `CameraFollow.GetOrthAndtarget` 只有非线性目标、上限 100 和逐帧平滑，特殊模式的独立下限不套用到普通房间。为了维持已有“所有分身可见”的要求，只有实际包围范围超过当前相机时才做最低限度的包含修正；这个保险并非官方 `Update2D` 的代码。
 
 ## 修改
 
-- [WorldRenderer](../unity_ball/Assets/Ball/Runtime/Presentation/WorldRenderer.cs)：相机中心使用包围框中点；目标不依赖上一帧镜头中心；普通缩放采用官方逐帧 Lerp；移除阈值吸附、阻尼速度、历史最大目标缓存。用于移动/交叉吐球的 `PlayerCenter` 仍为质量加权中心。
+- [WorldRenderer](../unity_ball/Assets/Ball/Runtime/Presentation/WorldRenderer.cs)：相机中心使用包围框中点；目标不依赖上一帧镜头中心；普通缩放采用官方逐帧 Lerp；移除阈值吸附、阻尼速度、历史最大目标缓存和额外的 16 半高下限。用于移动/交叉吐球的 `PlayerCenter` 仍为质量加权中心。
 - [GameplayRegression](../unity_ball/Assets/Ball/Editor/GameplayRegression.cs)：25Hz 位置更新、30/60/90/120Hz 渲染、大小球同时移动、水平与垂直分离、停止、移除小球后的收缩；另验证官方公式与相机中心，并检查输入中心未变化。
 - [CameraContinuitySmoke](../unity_ball/Assets/Ball/Runtime/Application/CameraContinuitySmoke.cs)：仅开发包显式 `ballCameraSmoke=true` 启用，真实渲染逐帧记录，持续分离 6 秒、停止 2 秒、移除小球并收缩 2 秒；不连接官方服务器、不使用 AI 轨迹。
 
@@ -35,6 +35,8 @@ float next = Mathf.Lerp(current, target, Mathf.Clamp01(deltaTime * 5f));
 编辑器完整 `Ball.Editor.ProjectTools.Verify` 通过，含原有复活、分身可见、轮盘、吞噬及 AI 回归。新的 8 组相机轨迹均通过，纵向扩大最大单帧变化分别为 0.1749 / 0.0875 / 0.0583 / 0.0437 世界单位；横向为 0.0917 / 0.0457 / 0.0304 / 0.0228。测试保证持续分离时不反向收缩、不中途停住、不会裁剪自有分身；小球删除后视野收敛。
 
 Android ARM64 IL2CPP 最终构建通过并安装到设备 Xiaomi 22081212C。10 秒实际渲染 fixture 记录 599 帧，通过扩张连续性、自有球可见性、收缩收敛检查。最大扩大速度为 6.0945 世界单位/秒，帧间隔 P95/P99 为 16.5343/16.5362ms；最终半高 19.76835，收敛到该大球的目标视野。编辑器覆盖不同渲染频率不等于在设备上切换四种刷新率测试，也不代表多人高压力或弱网场景完整验收。
+
+2026-10-19 拉取 `30c3d4c` 后的相机专用回归 `Ball.Editor.GameplayRegression.VerifyCameraOnly` 通过，覆盖 30/60/90/120/144 Hz 的横向、纵向分离、停止、移除分身后的收缩，以及质量 25 单球的官方紧视野目标。全量 `Ball.Editor.ProjectTools.Verify` 本次在相机用例之前的既有 `VerifyMovement` 独立断言处停止，未据此判定相机失败。
 
 首次 fixture 因首帧采用下一 tick 位置、随后回到插值起点，在前 0.02 秒出现两次回退。已保留 [首次记录](../work/camera_continuity_device_20261013/report.json)；修正 fixture 的预热后重新构建并测量，未为通过测试降低断言。最终记录见 [设备 JSON](../work/camera_continuity_device_final_20261013/report.json) 和 [扩大视野截图](../work/camera_continuity_device_final_20261013/expanded.png)，SHA-256 为 `1FBD5196F15117D7F9C5ED8FA721C029254C2F8A3EA9F9E2E8349BAC2D86A32F`（JSON）。开发 fixture 每帧写入内存记录，帧节奏指标仅用于本次简化轨迹。
 

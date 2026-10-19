@@ -94,7 +94,7 @@ namespace Ball.Runtime
                 yield return null;
             }
             float radiusTarget=BodyVisualState.DisplayRadius(large.Mass);
-            float target=Mathf.Max(16,radiusTarget*Mathf.Max(8/Mathf.Sqrt(radiusTarget),1.5f));
+            float target=Mathf.Min(radiusTarget*Mathf.Max(8/Mathf.Sqrt(radiusTarget),1.5f),100);
             report.finalSize=renderer.Camera.orthographicSize;
             if(Mathf.Abs(report.finalSize-target)>.03f) report.failure="contraction_did_not_converge";
             report.samples=report.frames.Count; report.passed=report.failure==null;

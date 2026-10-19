@@ -579,9 +579,11 @@ namespace Ball.Runtime
                 // rectangle, independent of the mass-weighted steering center.
                 float aspect=Mathf.Max(.1f,Camera.aspect);
                 float extent=Mathf.Max((maxY-minY)*.5f,(maxX-minX)*.5f/aspect);
-                // CameraFollow.GetOrthAndtarget, ordinary 2D branch. Keep the
-                // existing minimum zoom and owned-fragment visibility guard.
-                float size=Mathf.Max(16f,Mathf.Min(extent*Mathf.Max(8f/Mathf.Sqrt(extent),1.5f),100f));
+                // CameraFollow.GetOrthAndtarget, ordinary 2D branch. The
+                // normal path has no client-side minimum zoom: small single
+                // balls keep the tighter official view, while the enclosing
+                // rectangle and the 1.5x floor still keep all fragments in it.
+                float size=Mathf.Min(extent*Mathf.Max(8f/Mathf.Sqrt(extent),1.5f),100f);
                 Vector3 target=new Vector3((minX+maxX)*.5f,(minY+maxY)*.5f,-10);
                 if(spawned)
                 {
