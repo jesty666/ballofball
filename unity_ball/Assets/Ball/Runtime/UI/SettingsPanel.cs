@@ -199,8 +199,8 @@ namespace Ball.Runtime
         {
             SelectTab(controlsTab);
             Options("轮盘模式",154,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1,64);
-            SliderOption("摇杆灵敏度",86,ControlSettings.JoystickSensitivity,1,5,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v));
-            SliderOption("摇杆响应速度",18,ControlSettings.JoystickResponseSpeed,1,5,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v));
+            SliderOption("摇杆灵敏度",86,ControlSettings.JoystickSensitivity,0,100,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v),true);
+            SliderOption("摇杆响应速度",18,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
             SliderOption("箭头转向速度",-50,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
             SliderOption("合球动画",-118,AppearanceSettings.MergeAnimationOffset,-10,10,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
             Row("按键布局",-190,72);
@@ -214,7 +214,7 @@ namespace Ball.Runtime
             var customize=Command(content,"自定义布局",new Vector2(365,-190),new Vector2(240,52),()=>ControlLayoutEditor.Open((RectTransform)transform,font,art));
             customize.GetComponent<Image>().color=Green; customize.GetComponentInChildren<Text>().color=Color.white;
         }
-        private void SliderOption(string title,float row,float value,float minimum,float maximum,UnityEngine.Events.UnityAction<float> changed)
+        private void SliderOption(string title,float row,float value,float minimum,float maximum,UnityEngine.Events.UnityAction<float> changed,bool percentage=false)
         {
             Row(title,row,64);
             var track=Panel(content,new Vector2(80,row),new Vector2(460,10),new Color(.70f,.78f,.58f));
@@ -225,9 +225,11 @@ namespace Ball.Runtime
             var handle=Panel(track,Vector2.zero,new Vector2(26,22),Ink);Round(handle.GetComponent<Image>());
             var slider=track.gameObject.AddComponent<Slider>();slider.minValue=minimum;slider.maxValue=maximum;slider.wholeNumbers=true;
             slider.handleRect=handle;slider.targetGraphic=handle.GetComponent<Image>();slider.fillRect=fill;slider.value=value;slider.onValueChanged.AddListener(changed);
-            var label=TextAt(content,value.ToString("0"),new Vector2(390,row),new Vector2(80,48),22);label.alignment=TextAnchor.MiddleCenter;
-            slider.onValueChanged.AddListener(v=>label.text=Mathf.RoundToInt(v).ToString());
+            var label=TextAt(content,FormatSliderValue(value,percentage),new Vector2(390,row),new Vector2(80,48),22);label.alignment=TextAnchor.MiddleCenter;
+            slider.onValueChanged.AddListener(v=>label.text=FormatSliderValue(v,percentage));
         }
+        private static string FormatSliderValue(float value,bool percentage)
+        { return percentage ? Mathf.RoundToInt(value)+"%" : Mathf.RoundToInt(value).ToString(); }
         private void ShowCamera()
         {
             SelectTab(cameraTab);
