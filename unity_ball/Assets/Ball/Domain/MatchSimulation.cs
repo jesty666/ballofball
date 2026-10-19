@@ -892,8 +892,15 @@ namespace Ball.Domain
                     // All fragments, human or AI, steer toward one owner target.
                     // Their radius and launch velocity still determine motion.
                     V2 desired=offset.Normalized*Math.Min(1,offset.Length/b.Radius)*(Math.Min(directions[b.Owner].Length,.7f)+.3f);
+                    // Releasing the wheel keeps a short native inertia tail,
+                    // but the first stop frame is damped more strongly. The
+                    // ordinary steering blend leaves too much launch speed
+                    // when a 25 Hz stop command arrives after a fast drag.
+                    bool enteringStop = directions[b.Owner].LengthSquared <= .000001f &&
+                                        b.Steering.LengthSquared > .000001f;
                     b.Steering = desired;
                     b.Velocity+=((desired+separation)*speed-b.Velocity)*.1f;
+                    if (enteringStop) b.Velocity *= .65f;
                     V2 next=b.Position+b.Velocity*OfficialMoveDt;
                     b.Position=Clamp(next,b.Radius*.5f);
                     if(next.X!=b.Position.X) b.Velocity.X*=-.1f;
