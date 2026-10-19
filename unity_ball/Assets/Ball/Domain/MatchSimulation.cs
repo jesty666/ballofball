@@ -537,7 +537,7 @@ namespace Ball.Domain
         private int FreePelletSlot()
         {
             for (int i = Config.FoodCount; i < Pellets.Length; i++) if (!Pellets[i].Active) return i;
-            if (!Config.DynamicFeedExpansion) return -1;
+            if (!Config.DynamicFeedExpansion || FeedProducerSlots.Length >= MaxNetworkDynamicFeedSlots) return -1;
             int oldLength = Pellets.Length;
             EnsureDynamicFeedCapacity(FeedProducerSlots.Length + 1);
             return oldLength;

@@ -106,6 +106,8 @@ namespace Ball.Network
             foreach (var entry in confirmedFeeds)
             {
                 var feed = entry.Value; int index = (int)(uint)feed.Entity - 1;
+                if ((uint)index >= (uint)scene.Pellets.Length)
+                { expiredFeedIdentities.Add(entry.Key); continue; }
                 Pellet current = scene.Pellets[index];
                 if (!current.Active || current.LifeGeneration != feed.Life) expiredFeedIdentities.Add(entry.Key);
             }

@@ -18,21 +18,29 @@ public static class DynamicFeedCapacityChecks
         Check(simulation.Pellets.Length == MatchSimulation.InitialDynamicFeedCapacity,
             "New match did not start with the official feed pool capacity");
 
-        // Fill the initial pool with distant active records, then execute one
-        // real feed pulse. This isolates the expansion boundary from normal
-        // projectile flight and ingestion timing.
-        for (int i = 0; i < simulation.Pellets.Length; i++)
-        {
-            var position = new V2(10 + (i % 8), 10 + (i / 8));
-            simulation.Pellets[i] = new Pellet { Active = true, Position = position,
-                Previous = position, Mass = 1, Color = 0, LifeGeneration = 1 };
-        }
         typeof(MatchSimulation).GetField("worldEntityGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(simulation, 1);
         var command = new PlayerCommand { Direction = new V2(1, 0), Feed = true };
         simulation.Step(new PlayerCommand { Direction = new V2(1, 0) });
-        simulation.Step(new[] { command });
+        // Exhaust successive pools with distant records and real feed pulses.
+        // Cross the former 1024-slot ceiling before checking all restore and
+        // network paths, rather than testing only the first 128-slot growth.
+        while (simulation.Pellets.Length <= MatchSimulation.LegacyDynamicFeedCapacity)
+        {
+            int previousCapacity = simulation.Pellets.Length;
+            for (int i = 0; i < previousCapacity; i++)
+            {
+                var position = new V2(10 + (i % 8), 10 + (i / 8));
+                simulation.Pellets[i] = new Pellet { Active = true, Position = position,
+                    Previous = position, Mass = 1, Color = 0, LifeGeneration = 1 };
+            }
+            for (int tick = 0; tick < 4 && simulation.Pellets.Length == previousCapacity; tick++)
+                simulation.Step(new[] { command });
+            Check(simulation.Pellets.Length > previousCapacity, "Exhausted feed pool did not grow on a real pulse");
+        }
         int activeFeeds = simulation.Pellets.Count(p => p.Active);
+        Check(activeFeeds > MatchSimulation.LegacyDynamicFeedCapacity,
+            "Feed births did not cross the former fixed-capacity ceiling");
         Check(simulation.Pellets.Length > MatchSimulation.InitialDynamicFeedCapacity,
             "Feed pool did not grow after exhausting its initial capacity");
         Check(simulation.FeedProducerSlots.Length == simulation.Pellets.Length - simulation.Config.FoodCount &&
@@ -68,6 +76,25 @@ public static class DynamicFeedCapacityChecks
         Check(scene.Pellets.Length == simulation.Pellets.Length &&
             scene.Pellets.Count(p => p.Active) == activeFeeds,
             "Replicated scene did not grow to the authority feed capacity");
+
+        // Hitting the network safety ceiling must reject the birth gracefully,
+        // without throwing out of the authority step or charging feed mass.
+        var full = simulation.CaptureCheckpoint();
+        Array.Resize(ref full.Pellets, MatchSimulation.MaxNetworkDynamicFeedSlots);
+        Array.Resize(ref full.FeedProducerSlots, MatchSimulation.MaxNetworkDynamicFeedSlots);
+        Array.Fill(full.FeedProducerSlots, -1);
+        for (int i = 0; i < full.Pellets.Length; i++)
+        {
+            var position = new V2(10, 10);
+            full.Pellets[i] = new Pellet { Active = true, Position = position,
+                Previous = position, Mass = 1, Color = 0, LifeGeneration = 1 };
+        }
+        simulation.RestoreCheckpoint(full);
+        float beforeMass = simulation.Bodies[0].Mass;
+        for (int tick = 0; tick < 4; tick++) simulation.Step(new[] { command });
+        Check(simulation.Pellets.Count(p => p.Active) == MatchSimulation.MaxNetworkDynamicFeedSlots &&
+            simulation.Bodies[0].Mass == beforeMass,
+            "Saturated feed storage changed feed count or charged mass");
 
         var legacy = new MatchSimulation(new MatchConfig(GameMode.Free, players: 1,
             foodCount: 0, minimumViruses: 0, dynamicFeedExpansion: false));

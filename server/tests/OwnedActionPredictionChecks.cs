@@ -127,6 +127,14 @@ public static class OwnedActionPredictionChecks
             var cp = World.CaptureCheckpoint();
             if (feed)
             {
+                int required = remap.Values.Max() + 1;
+                if (required > cp.Pellets.Length)
+                {
+                    Array.Resize(ref cp.Pellets, required);
+                    int previous = cp.FeedProducerSlots.Length;
+                    Array.Resize(ref cp.FeedProducerSlots, required - World.Config.FoodCount);
+                    Array.Fill(cp.FeedProducerSlots, -1, previous, cp.FeedProducerSlots.Length - previous);
+                }
                 var copied = remap.ToDictionary(p => p.Value, p => cp.Pellets[p.Key]);
                 foreach (int old in remap.Keys) cp.Pellets[old].Active = false;
                 foreach (var item in copied) cp.Pellets[item.Key] = item.Value;

@@ -14,6 +14,10 @@ namespace Ball.Runtime
         // Player-facing release notes, newest first. Keep experimental models
         // and development-only validation details out of the shipped history.
         private static readonly UpdateHistoryEntry[] UpdateHistory={
+            new UpdateHistoryEntry("1.0.43","控制设置与吐球优化",
+                "· 摇杆灵敏度和响应速度改为百分比滑动条，新增按下或抬起分身设置。\n· 修复控制设置的行重叠、底部越界和选项文字换行，扩大滑动条触控区域。\n· 吐出孢子改为按需扩容，支持超过原有1024颗的数量，并修复扩容后的显示边界问题。"),
+            new UpdateHistoryEntry("1.0.42","轮盘操作优化",
+                "· 更新轮盘输入逻辑，优化摇杆按下、拖动阈值、松开处理和方向映射。\n· 修复点击麦克风或设置可能中断移动的问题。\n· 训练营开局、复活及重置体重均为1500积分。"),
             new UpdateHistoryEntry("1.0.41","操作优化",
                 "· 训练营开局、复活及重置总积分调整为1500。\n· 修复点击麦克风误触摇杆停球的问题。\n· 联机对局打开和关闭设置保留当前移动方向，仍可通过摇杆主动停球。"),
             new UpdateHistoryEntry("1.0.40","离线训练营",

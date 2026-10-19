@@ -118,15 +118,16 @@ namespace Ball.Runtime
         }
         private void ClearContent()
         { for(int i=content.childCount-1;i>=0;i--) { var child=content.GetChild(i).gameObject; child.SetActive(false); Destroy(child); } }
-        private Button[] Options(string title,float row,string[] names,int chosen,Action<int> select,float rowHeight=99)
+        private Button[] Options(string title,float row,string[] names,int chosen,Action<int> select,float rowHeight=99,float optionSpacing=0)
         {
             Row(title,row,rowHeight);
             var buttons=new Button[names.Length];
-            float spacing=names.Length==5?110:(names.Length==4?154:190);
+            float spacing=optionSpacing>0?optionSpacing:names.Length==5?110:(names.Length==4?154:190);
+            float buttonHeight=Mathf.Min(72,rowHeight-8);
             for(int i=0;i<names.Length;i++)
             {
                 int index=i;
-                buttons[i]=Command(content,names[i],new Vector2(-194+(spacing-10)*.5f+i*spacing,row),new Vector2(spacing-10,72),()=>
+                buttons[i]=Command(content,names[i],new Vector2(-194+(spacing-10)*.5f+i*spacing,row),new Vector2(spacing-10,buttonHeight),()=>
                 {
                     select(index);
                     for(int j=0;j<buttons.Length;j++) MarkOption(buttons[j],j==index);
@@ -134,7 +135,7 @@ namespace Ball.Runtime
                 buttons[i].GetComponent<Image>().color=Color.clear;
                 var label=buttons[i].GetComponentInChildren<Text>();
                 var labelRect=(RectTransform)label.transform;
-                labelRect.anchoredPosition=new Vector2(19,0); labelRect.sizeDelta=new Vector2(spacing-58,68);
+                labelRect.anchoredPosition=new Vector2(19,0); labelRect.sizeDelta=new Vector2(spacing-58,buttonHeight-4);
                 label.alignment=TextAnchor.MiddleLeft; label.fontSize=names[i].Contains("\n")?20:22;
                 var box=Panel(buttons[i].transform,new Vector2(-(spacing-10)*.5f+20,0),new Vector2(36,36),new Color(.61f,.70f,.49f));
                 box.name="Selection"; box.GetComponent<Image>().raycastTarget=false;
@@ -153,7 +154,7 @@ namespace Ball.Runtime
             var border=Panel(content,new Vector2(0,row),new Vector2(1074,height),Color.white);
             border.GetComponent<Image>().raycastTarget=false;
             border.GetComponent<Image>().sprite=art("settings_row_bg"); border.GetComponent<Image>().type=Image.Type.Sliced;
-            TextAt(content,title,new Vector2(-357,row),new Vector2(252,62),title.Contains("\n")?20:24);
+            TextAt(content,title,new Vector2(-357,row),new Vector2(252,Mathf.Min(62,height-4)),title.Contains("\n")?20:24);
         }
         private void MarkOption(Button button,bool selected)
         {
@@ -198,32 +199,40 @@ namespace Ball.Runtime
         private void ShowControls()
         {
             SelectTab(controlsTab);
-            Options("轮盘模式",154,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1,64);
-            SliderOption("摇杆灵敏度",110,ControlSettings.JoystickSensitivity,0,100,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v),true);
-            SliderOption("摇杆响应速度",42,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
-            Options("分身触发方式",-26,new[]{"按下分身","按下后抬起分身"},ControlSettings.SplitOnRelease?1:0,i=>ControlSettings.SplitOnRelease=i==1,64);
-            SliderOption("箭头转向速度",-94,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
-            SliderOption("合球动画",-162,AppearanceSettings.MergeAnimationOffset,-10,10,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
-            Row("按键布局",-234,72);
+            const float firstRow=182,step=60;
+            Options("轮盘模式",firstRow,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1,54);
+            SliderOption("摇杆灵敏度",firstRow-step,ControlSettings.JoystickSensitivity,0,100,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v),true);
+            SliderOption("摇杆响应速度",firstRow-step*2,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
+            Options("分身触发方式",firstRow-step*3,new[]{"按下分身","按下后抬起分身"},ControlSettings.SplitOnRelease?1:0,i=>ControlSettings.SplitOnRelease=i==1,54,270);
+            SliderOption("箭头转向速度",firstRow-step*4,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
+            SliderOption("合球动画",firstRow-step*5,AppearanceSettings.MergeAnimationOffset,-10,10,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
+            float layoutRow=firstRow-step*6;
+            Row("按键布局",layoutRow,54);
             string[] assets={"joystick_ring","split_button","feed_button"};
             for(int i=0;i<3;i++)
             {
-                var preview=Panel(content,new Vector2(-95+i*140,-234),new Vector2(48,48),Color.white);
+                var preview=Panel(content,new Vector2(-95+i*140,layoutRow),new Vector2(42,42),Color.white);
                 preview.GetComponent<Image>().sprite=art(assets[i]); preview.GetComponent<Image>().type=Image.Type.Simple;
                 preview.GetComponent<Image>().raycastTarget=false;
             }
-            var customize=Command(content,"自定义布局",new Vector2(365,-234),new Vector2(240,52),()=>ControlLayoutEditor.Open((RectTransform)transform,font,art));
+            var customize=Command(content,"自定义布局",new Vector2(365,layoutRow),new Vector2(240,44),()=>ControlLayoutEditor.Open((RectTransform)transform,font,art));
             customize.GetComponent<Image>().color=Green; customize.GetComponentInChildren<Text>().color=Color.white;
         }
         private void SliderOption(string title,float row,float value,float minimum,float maximum,UnityEngine.Events.UnityAction<float> changed,bool percentage=false)
         {
-            Row(title,row,64);
-            var track=Panel(content,new Vector2(80,row),new Vector2(460,10),new Color(.70f,.78f,.58f));
+            Row(title,row,54);
+            var track=Panel(content,new Vector2(80,row),new Vector2(460,44),Color.clear);
             track.name="ControlSlider_"+title;Round(track.GetComponent<Image>());
-            var fill=Panel(track,Vector2.zero,Vector2.zero,Green);
+            var rail=Panel(track,Vector2.zero,new Vector2(460,8),new Color(.70f,.78f,.58f));
+            rail.GetComponent<Image>().raycastTarget=false;
+            var fill=Panel(rail,Vector2.zero,Vector2.zero,Green);
             fill.anchorMin=Vector2.zero;fill.anchorMax=Vector2.one;fill.sizeDelta=Vector2.zero;
             fill.GetComponent<Image>().raycastTarget=false;
-            var handle=Panel(track,Vector2.zero,new Vector2(26,22),Ink);Round(handle.GetComponent<Image>());
+            // Slider stretches its visuals vertically. Separate visual parents
+            // keep the thin rail and thumb independent of the larger hit area.
+            var handleArea=new GameObject("HandleArea",typeof(RectTransform)).GetComponent<RectTransform>();
+            handleArea.SetParent(track,false);handleArea.sizeDelta=new Vector2(460,0);
+            var handle=Panel(handleArea,Vector2.zero,new Vector2(26,26),Ink);Round(handle.GetComponent<Image>());
             var slider=track.gameObject.AddComponent<Slider>();slider.minValue=minimum;slider.maxValue=maximum;slider.wholeNumbers=true;
             slider.handleRect=handle;slider.targetGraphic=handle.GetComponent<Image>();slider.fillRect=fill;slider.value=value;slider.onValueChanged.AddListener(changed);
             var label=TextAt(content,FormatSliderValue(value,percentage),new Vector2(390,row),new Vector2(80,48),22);label.alignment=TextAnchor.MiddleCenter;
