@@ -367,12 +367,12 @@ namespace Ball.Runtime
             if (Knob != null) Knob.anchoredPosition = local-center;
             Vector2 direction = (local-center) / travel;
             float magnitude = direction.magnitude;
-            // Even at 100% sensitivity, a tap needs a small positional
-            // tolerance. A zero threshold classified the exact center as a
-            // drag and ReleaseTouch restored the previously latched direction.
-            float centerThreshold=Mathf.Max(3f/90f,ControlSettings.TouchDragThreshold);
-            bool centered = magnitude <= centerThreshold;
-            if(!dragging && !centered)
+            // Sensitivity is only the activation dead zone. Once a drag has
+            // crossed it, keep reporting the analog direction all the way
+            // back toward the center; applying the threshold again would
+            // make the live joystick lose control during the return stroke.
+            bool insideActivationDeadZone = magnitude < ControlSettings.TouchDragThreshold;
+            if(!dragging && !insideActivationDeadZone)
             {
                 dragging=true;
                 if (InputSource != null) InputSource.BeginTouch();
@@ -381,7 +381,7 @@ namespace Ball.Runtime
             // gesture. Keep the old movement and arrow until it becomes an
             // intentional drag; a pending tap is handled on release.
             if(!dragging) return;
-            if(centered) direction=Vector2.zero;
+            bool centered = false;
             // qcore exposes no analog 0.56/0.72 cutoff. Touch feeds always
             // use its nullable/target-relative path. As the target moves
             // farther from the fragment group, the native geometry naturally
