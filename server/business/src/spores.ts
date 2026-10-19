@@ -4,6 +4,9 @@ import { SPORES } from './spore-catalog.js';
 import { ALL_SPORES,SPORE_CATEGORIES,type SporeView,type SporeDefinition } from './spore-library.js';
 import { SPORE_PRICES } from './spore-shop.js';
 import { EconomyService } from './economy.js';
+import { RankService } from './player-rank.js';
+
+const KING_MATCHA_MOOSE_ID=6152;
 
 export async function ensureSporeSchema(database: Database) {
   await database.query(`CREATE TABLE IF NOT EXISTS player_spore_grants (
@@ -37,6 +40,7 @@ export class SporeService {
 
   private async read(accountId: string, database: Database,legacyShopTasks=false,view?:SporeView) {
     const wallet=await new EconomyService(this.database,this.now).wallet(accountId,database);
+    const rank=await new RankService(this.database,this.now).get(accountId,database);
     // One aggregate over immutable, deduplicated, authenticated room results.
     // No client-supplied task counters; custom/unfinished/legacy unknown sources
     // cannot farm these rewards. Existing qualifying history counts on upgrade.
@@ -53,7 +57,9 @@ export class SporeService {
         THEN COALESCE((j->>'aliveSeconds')::double precision,0) ELSE 0 END),0)::double precision AS "aliveSeconds"
       FROM (SELECT result_json::jsonb AS j FROM player_match_results WHERE account_id=$1) r
       WHERE j->>'source'='matchmaking' AND j->>'outcome'='finished'`, [accountId])).rows[0];
-    const eligible = SPORES.filter(s => s.id >= 5 && (legacyShopTasks || !SPORE_PRICES[s.id]) && (stats[s.metric] ?? 0) >= s.target).map(s => s.id);
+    stats.rankKing=rank.tierIndex>=6?1:0;
+    const eligible:number[] = SPORES.filter(s => s.id >= 5 && (legacyShopTasks || !SPORE_PRICES[s.id]) && (stats[s.metric] ?? 0) >= s.target).map(s => s.id);
+    if(rank.tierIndex>=6)eligible.push(KING_MATCHA_MOOSE_ID);
     if (eligible.length) await database.query(`INSERT INTO player_spore_grants(account_id,spore_id,granted_at)
       SELECT $1,unnest($2::integer[]),$3 ON CONFLICT DO NOTHING`, [accountId,eligible,this.now()]);
     const owned = new Set((await database.query<{spore_id:number}>(
@@ -65,8 +71,8 @@ export class SporeService {
     if(view) {
       const query=view.query.trim().toLowerCase();
       matching=universe.filter(s=>{
-        const has=s.id<5||owned.has(s.id),price=SPORE_PRICES[s.id]??0;
-        return (view.filter==='owned'?has:view.filter==='locked'?!has:view.filter==='achievements'?!!s.achievementTarget:price>0)&&
+        const has=s.id<5||owned.has(s.id),price=s.id===KING_MATCHA_MOOSE_ID?0:SPORE_PRICES[s.id]??0;
+        return (view.filter==='owned'?has:view.filter==='locked'?!has:view.filter==='achievements'?!!s.achievementTarget:price>0||s.id===KING_MATCHA_MOOSE_ID)&&
           (view.category==='all'||(s.category??'classic')===view.category)&&
           (!query||s.name.toLowerCase().includes(query)||s.resource.toLowerCase().includes(query)||String(s.id)===query);
       });
@@ -76,10 +82,12 @@ export class SporeService {
     }
     const filteredTotal=matching.length,offset=view?Math.min(view.offset,Math.max(0,Math.ceil(filteredTotal/view.limit)-1)*view.limit):0;
     const items=(view?matching.slice(offset,offset+view.limit):matching).map(s=>({
-      ...s,price:SPORE_PRICES[s.id]??0,category:s.category??'classic',rarity:s.rarity??0,
-      acquisition:s.id<5?'free':SPORE_PRICES[s.id]?'shop':'task',
-      task:SPORE_PRICES[s.id]?`星豆兑换 · ${SPORE_PRICES[s.id]} 星豆`:s.task,owned:s.id<5||owned.has(s.id),
-      progress:s.id<5?0:Math.min(s.target,Math.max(0,Math.floor(stats[s.metric]??0))),
+      ...s,name:s.id===KING_MATCHA_MOOSE_ID?'抹茶狍子':s.name,target:s.id===KING_MATCHA_MOOSE_ID?1:s.target,
+      metric:s.id===KING_MATCHA_MOOSE_ID?'rankKing':s.metric,price:s.id===KING_MATCHA_MOOSE_ID?0:SPORE_PRICES[s.id]??0,
+      category:s.id===KING_MATCHA_MOOSE_ID?'forest':s.category??'classic',rarity:s.id===KING_MATCHA_MOOSE_ID?4:s.rarity??0,
+      acquisition:s.id<5?'free':s.id===KING_MATCHA_MOOSE_ID?'task':SPORE_PRICES[s.id]?'shop':'task',
+      task:s.id===KING_MATCHA_MOOSE_ID?'达到王者段位后解锁':SPORE_PRICES[s.id]?`星豆兑换 · ${SPORE_PRICES[s.id]} 星豆`:s.task,owned:s.id<5||owned.has(s.id),
+      progress:s.id===KING_MATCHA_MOOSE_ID?stats.rankKing:s.id<5?0:Math.min(s.target,Math.max(0,Math.floor(stats[s.metric]??0))),
       achievementProgress:s.achievementMetric?Math.min(s.achievementTarget??0,Math.max(0,Math.floor(stats[s.achievementMetric]??0))):0,
       canRedeem:!!s.achievementMetric&&(stats[s.achievementMetric]??0)>=(s.achievementTarget??Infinity),
     }));

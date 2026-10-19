@@ -26,7 +26,7 @@ namespace Ball.Runtime
         private void DrawSpore(V2 position,float radius,int id)
         {
             id=SporeCatalog.ValidId(id);Rect uv;bool remote=false;
-            if(id>=71&&SporeResourceFiles.IsReady(id)) {
+            if(id>=71&&SporeCatalog.ResourceReady(id)) {
                 if(worldSporeAtlas==null){worldSporeAtlas=new SporeWorldAtlas();remoteSporeMaterial=new Material(Shader.Find("Ball/Textured"));remoteSporeMaterial.mainTexture=worldSporeAtlas.Texture;
                     sporeMaterials[1]=remoteSporeMaterial;root.transform.Find("SporeBatch").GetComponent<MeshRenderer>().sharedMaterials=sporeMaterials;}
                 remote=worldSporeAtlas.Region(id,out uv);if(!remote)uv=SporeCatalog.Items[0].UV;

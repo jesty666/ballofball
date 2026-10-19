@@ -5,6 +5,9 @@ namespace Ball.Runtime
 {
     public static class SporeCatalog
     {
+        // Existing remote ID 6152 is reserved for the rank reward. Keep the
+        // image bundled so the reward is usable without downloading a pack.
+        public const int KingMatchaMooseId=6152;
         [Serializable] public sealed class Item
         {
             public int id,target,rarity,price; public string name,resource,metric,task,category;
@@ -37,11 +40,13 @@ namespace Ball.Runtime
                 metric=s.metric,target=s.target,task=s.task,width=1,height=1};
             Items=items;
         }
-        public static bool ResourceReady(int id){return id>=0&&id<71||id>=71&&id<Items.Length&&SporeResourceFiles.IsReady(id);}
+        public static bool ResourceReady(int id){return id==KingMatchaMooseId||id>=0&&id<71||id>=71&&id<Items.Length&&SporeResourceFiles.IsReady(id);}
         public static int ValidId(int id) {return id>=0&&id<Items.Length?id:0;}
         public static Sprite Icon(int id)
         {
-            id=ValidId(id);if(id>=71)return SporeRemoteImages.Icon(id)??Icon(0);if(sprites[id]!=null)return sprites[id];
+            id=ValidId(id);
+            if(id==KingMatchaMooseId)return SporeRemoteImages.BundledKingMatcha;
+            if(id>=71)return SporeRemoteImages.Icon(id)??Icon(0);if(sprites[id]!=null)return sprites[id];
             var r=Items[id].UV;
             return sprites[id]=Sprite.Create(Atlas,new Rect(r.x*Atlas.width,r.y*Atlas.height,r.width*Atlas.width,r.height*Atlas.height),new Vector2(.5f,.5f),100,0,SpriteMeshType.FullRect);
         }

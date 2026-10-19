@@ -7,6 +7,18 @@ namespace Ball.Runtime
 {
     internal static class SporeRemoteImages
     {
+        private static Sprite bundledKingMatcha;
+        internal static Sprite BundledKingMatcha
+        {
+            get
+            {
+                if(bundledKingMatcha!=null)return bundledKingMatcha;
+                var texture=Resources.Load<Texture2D>("Art/Spores/spore_matcha_moose");
+                if(texture==null)return null;
+                bundledKingMatcha=Sprite.Create(texture,new Rect(0,0,texture.width,texture.height),new Vector2(.5f,.5f),100,0,SpriteMeshType.FullRect);
+                return bundledKingMatcha;
+            }
+        }
         private sealed class Entry {public Texture2D texture;public Sprite sprite;public long stamp;}
         private static readonly Dictionary<int,Entry> icons=new Dictionary<int,Entry>();
         private static long clock;
@@ -38,7 +50,7 @@ namespace Ball.Runtime
         internal void Begin(){Array.Clear(pinned,0,pinned.Length);}
         internal bool Region(int id,out Rect uv)
         {
-            uv=default;if(!SporeResourceFiles.IsReady(id))return false;
+            uv=default;if(id!=SporeCatalog.KingMatchaMooseId&&!SporeResourceFiles.IsReady(id))return false;
             int slot=Array.IndexOf(keys,id);
             if(slot<0) {
                 long oldest=long.MaxValue;
@@ -46,12 +58,15 @@ namespace Ball.Runtime
                 if(slot<0)return false;
                 Texture2D image=null;
                 try {
-                    image=new Texture2D(2,2,TextureFormat.RGBA32,false);
-                    if(!image.LoadImage(SporeResourceFiles.ReadImage(id),false))throw new IOException("spore_image");
+                    if(id==SporeCatalog.KingMatchaMooseId)image=SporeRemoteImages.BundledKingMatcha.texture;
+                    else {
+                        image=new Texture2D(2,2,TextureFormat.RGBA32,false);
+                        if(!image.LoadImage(SporeResourceFiles.ReadImage(id),false))throw new IOException("spore_image");
+                    }
                     var source=image.GetPixels32();var pixels=new Color32[128*128];int w=image.width,h=image.height;
                     for(int y=0;y<128;y++)for(int x=0;x<128;x++)pixels[y*128+x]=source[(y*h/128)*w+x*w/128];
                     Texture.SetPixels32(slot%8*128,slot/8*128,128,128,pixels);dirty=true;keys[slot]=id;
-                }catch(Exception){SporeResourceFiles.Invalidate(id);return false;}finally{if(image!=null)UnityEngine.Object.Destroy(image);}
+                }catch(Exception){SporeResourceFiles.Invalidate(id);return false;}finally{if(image!=null&&id!=SporeCatalog.KingMatchaMooseId)UnityEngine.Object.Destroy(image);}
             }
             stamps[slot]=++clock;pinned[slot]=true;
             uv=new Rect((slot%8*128+.5f)/1024,(slot/8*128+.5f)/1024,127f/1024,127f/1024);return true;
