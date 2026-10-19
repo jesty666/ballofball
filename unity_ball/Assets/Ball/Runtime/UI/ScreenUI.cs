@@ -310,7 +310,7 @@ namespace Ball.Runtime
             input.Stopped=handler.Stop;
             Button split=Button(page,"分裂",new Vector2(505,-220),new Vector2(118,118),null,true); split.GetComponent<Image>().sprite=CircleSprite();
             var splitHold=split.gameObject.AddComponent<HoldButton>();
-            splitHold.Held=value=> { if(value) input.QueueSplit(); }; input.Stopped+=splitHold.Stop;
+            splitHold.Held=value=> { if(ControlSettings.SplitOnRelease ? !value : value) input.QueueSplit(); }; input.Stopped+=splitHold.Stop;
             Anchor((RectTransform)split.transform,new Vector2(1,0),new Vector2(-135,140));
             TextureButton(split,"split_button");
             Button feed=Button(page,"吐球",new Vector2(355,-255),new Vector2(100,100),null); feed.GetComponent<Image>().sprite=CircleSprite();

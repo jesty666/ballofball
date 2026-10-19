@@ -148,7 +148,7 @@ namespace Ball.Runtime
             if(profileExclusive) return;
 #endif
             if(FeedClicksEnabled){if(Input.GetKeyDown(KeyCode.E))SetFeedPressed(true);if(Input.GetKeyUp(KeyCode.E))SetFeedPressed(false);if(feedPressed)FeedHeld=InputMilliseconds-feedPressedAt>=(FastHeldFeed?MatchConfig.HeldFeedMilliseconds:MatchConfig.LegacyHeldFeedMilliseconds);}
-            if (Input.GetKeyDown(KeyCode.Space)) split = true;
+            if (ControlSettings.SplitOnRelease ? Input.GetKeyUp(KeyCode.Space) : Input.GetKeyDown(KeyCode.Space)) split = true;
             for(int i=0;i<Input.touchCount;i++)
             {
                 Touch touch=Input.GetTouch(i);

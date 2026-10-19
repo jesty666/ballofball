@@ -199,19 +199,20 @@ namespace Ball.Runtime
         {
             SelectTab(controlsTab);
             Options("轮盘模式",154,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1,64);
-            SliderOption("摇杆灵敏度",86,ControlSettings.JoystickSensitivity,0,100,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v),true);
-            SliderOption("摇杆响应速度",18,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
-            SliderOption("箭头转向速度",-50,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
-            SliderOption("合球动画",-118,AppearanceSettings.MergeAnimationOffset,-10,10,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
-            Row("按键布局",-190,72);
+            SliderOption("摇杆灵敏度",110,ControlSettings.JoystickSensitivity,0,100,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v),true);
+            SliderOption("摇杆响应速度",42,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
+            Options("分身触发方式",-26,new[]{"按下分身","按下后抬起分身"},ControlSettings.SplitOnRelease?1:0,i=>ControlSettings.SplitOnRelease=i==1,64);
+            SliderOption("箭头转向速度",-94,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
+            SliderOption("合球动画",-162,AppearanceSettings.MergeAnimationOffset,-10,10,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
+            Row("按键布局",-234,72);
             string[] assets={"joystick_ring","split_button","feed_button"};
             for(int i=0;i<3;i++)
             {
-                var preview=Panel(content,new Vector2(-95+i*140,-190),new Vector2(48,48),Color.white);
+                var preview=Panel(content,new Vector2(-95+i*140,-234),new Vector2(48,48),Color.white);
                 preview.GetComponent<Image>().sprite=art(assets[i]); preview.GetComponent<Image>().type=Image.Type.Simple;
                 preview.GetComponent<Image>().raycastTarget=false;
             }
-            var customize=Command(content,"自定义布局",new Vector2(365,-190),new Vector2(240,52),()=>ControlLayoutEditor.Open((RectTransform)transform,font,art));
+            var customize=Command(content,"自定义布局",new Vector2(365,-234),new Vector2(240,52),()=>ControlLayoutEditor.Open((RectTransform)transform,font,art));
             customize.GetComponent<Image>().color=Green; customize.GetComponentInChildren<Text>().color=Color.white;
         }
         private void SliderOption(string title,float row,float value,float minimum,float maximum,UnityEngine.Events.UnityAction<float> changed,bool percentage=false)
