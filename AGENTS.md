@@ -127,10 +127,14 @@ work/ml-training-20261017/; no trained model is deployed. Treat pilot checkpoint
 as experimental until full-match comparisons and integration checks qualify them.
 See training/README.md and docs/2026-10-17_team-ai-model-training.md.
 
-Free-mode bots use the beginner-friendly deterministic policy from the user's
-2026-10-18 update: wander in long arcs, avoid nearby edible humans, never
-intentionally hunt or split-attack, and retain occasional deterministic mistakes
-and rare human-eatable offers. Keep this scoped to GameMode.Free; team rank-based
+Free-mode bots use the beginner-friendly deterministic policy updated on
+2026-10-19: mostly wander in long arcs and avoid nearby edible humans. Three
+rotating bot seats per 24 seconds get staggered five-second pursuit turns, at most
+two active together. Pursue only nearby edible unprotected humans, drop targets
+outside the local range or time window, and prioritize actual danger. Never
+split-attack; retain occasional deterministic mistakes and rare human-eatable
+offers (one selected bot per 45-second window, up to 4.5 seconds). Keep this scoped
+to GameMode.Free; team rank-based
 AI and human-team helper tactics are unchanged. Derive wandering from elapsed
 simulation time, seed and owner so checkpoints/replays need no new bot state.
 Accept existing free checkpoints with the previous attack policy's 5.2-second
@@ -299,6 +303,10 @@ ingestion/elimination counters include teammates/AI, exclude food/feed/self merg
 Feed producer slots are cosmetic checkpoint metadata; zero wire owner means
 unknown, known feed producers use slot+1. Body owners remain zero-based. Do not
 change physics/replay bytes or action prediction identities for appearance.
+
+The bundled King rank reward spore (ID6152) uses a neutral lighting plate.
+Colour it matcha green once at runtime while preserving speculars and alpha;
+the UI sprite and world atlas must use that same cached readable texture.
 
 Spore skins use static atlas textures: the user explicitly cancelled the added
 flow/glow effects. New round nicknames are limited to 14 characters in home,

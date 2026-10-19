@@ -14,6 +14,8 @@ namespace Ball.Runtime
         // Player-facing release notes, newest first. Keep experimental models
         // and development-only validation details out of the shipped history.
         private static readonly UpdateHistoryEntry[] UpdateHistory={
+            new UpdateHistoryEntry("1.0.47","抹茶孢子配色与人机优化",
+                "· 修复抹茶狍子的灰白色显示，恢复黄绿色并保留高光，魔法屋预览与局内孢子颜色一致。\n· 自由模式仅少量人机短时追击附近较小的真人，拉开距离或遇到危险就会放弃。\n· 自由模式人机不主动分身攻击，并保留偶尔主动送球的行为。"),
             new UpdateHistoryEntry("1.0.46","王者专属抹茶狍子",
                 "· 新增王者专属孢子「抹茶狍子」，达到王者或超神段位后自动解锁，可在魔法屋装备。\n· 孢子图片随安装包内置，首次使用无需下载资源包。\n· 优化轮盘回拉经过死区时的持续控制，保留高灵敏度下轻点松手停球。"),
             new UpdateHistoryEntry("1.0.45","轮盘与留言页优化",

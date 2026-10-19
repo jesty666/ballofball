@@ -13,8 +13,23 @@ namespace Ball.Runtime
             get
             {
                 if(bundledKingMatcha!=null)return bundledKingMatcha;
-                var texture=Resources.Load<Texture2D>("Art/Spores/spore_matcha_moose");
-                if(texture==null)return null;
+                var source=Resources.Load<Texture2D>("Art/Spores/spore_matcha_moose");
+                if(source==null)return null;
+                // This bundled source is a neutral lighting plate. Rebuild its
+                // matcha body colour once, retaining the bright speculars and
+                // alpha. UI sprites and the world atlas share this same result.
+                var pixels=source.GetPixels32();
+                for(int i=0;i<pixels.Length;i++)
+                {
+                    Color original=pixels[i];
+                    float light=original.r*.2126f+original.g*.7152f+original.b*.0722f;
+                    float highlight=Mathf.Pow(Mathf.Clamp01((light-.72f)/.28f),4)*.95f;
+                    Color matcha=new Color(original.r*.62f,original.g*.83f,original.b*.04f,original.a);
+                    pixels[i]=Color.Lerp(matcha,original,highlight);
+                }
+                var texture=new Texture2D(source.width,source.height,TextureFormat.RGBA32,false);
+                texture.name="KingMatchaSpore";texture.wrapMode=TextureWrapMode.Clamp;texture.filterMode=FilterMode.Bilinear;
+                texture.SetPixels32(pixels);texture.Apply(false,false);
                 bundledKingMatcha=Sprite.Create(texture,new Rect(0,0,texture.width,texture.height),new Vector2(.5f,.5f),100,0,SpriteMeshType.FullRect);
                 return bundledKingMatcha;
             }

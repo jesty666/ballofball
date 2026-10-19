@@ -82,6 +82,7 @@ namespace Ball.Domain
             Body self = Bodies[id]; danger = new V2(); int best = -1; float bestScore = 0;
             float sight = Math.Max(55, self.Radius + aiLargestRadius + 30);
             bool relaxedFreeAI=Config.Mode==GameMode.Free;
+            bool freePursuit=relaxedFreeAI&&FreeBotPursuitWindow(self.Owner)&&SpawnProtectionRemaining(self.Owner)<=0;
             if(relaxedFreeAI)sight=Math.Max(48,sight*.82f);
             int x0 = aiGrid.Cell(self.Position.X - sight), x1 = aiGrid.Cell(self.Position.X + sight);
             int y0 = aiGrid.Cell(self.Position.Y - sight), y1 = aiGrid.Cell(self.Position.Y + sight);
@@ -102,16 +103,19 @@ namespace Ball.Domain
                     V2 away = delta.LengthSquared > .0001f ? delta * -1f / Math.Max(.01f, distance) : new V2(1, 0);
                     danger += away * (1 + (dangerRange - gap) / dangerRange * 3);
                 }
-                // Free-mode bots do not hunt new players. Keep an edible
-                // human outside the ordinary wander corridor; the deliberate
-                // rare offer path below is the only normal approach.
-                if (relaxedFreeAI && humanControlled[other.Owner] && self.Mass > other.Mass * 1.3f && gap < 18)
+                // Only a few rotating free bots may pursue a nearby human,
+                // for a bounded clock window. Everyone else keeps clearance.
+                bool retained=j==aiTargets[id]&&other.Generation==aiTargetGenerations[id];
+                bool freePrey=freePursuit&&humanControlled[other.Owner]&&self.Mass>other.Mass*1.42f&&
+                    SpawnProtectionRemaining(other.Owner)<=0&&
+                    Math.Max(0,(other.Position-self.Position).Length-self.Radius-other.Radius)<(retained?20:12);
+                if (relaxedFreeAI && humanControlled[other.Owner] && self.Mass > other.Mass * 1.3f && gap < 18 && !freePrey)
                 {
                     V2 away = delta.LengthSquared > .0001f ? delta * -1f / Math.Max(.01f, distance) : new V2(1, 0);
                     danger += away * (1 + (18 - gap) / 18 * 2);
                 }
                 if (self.Mass <= other.Mass * (relaxedFreeAI ? 1.42f : 1.3f)) continue;
-                if (relaxedFreeAI && humanControlled[other.Owner]) continue;
+                if (relaxedFreeAI && !freePrey) continue;
                 // Smaller prey outrun big balls. Value nearby intercepts, not an
                 // endless straight chase of a faster target far across the map.
                 float score = other.Mass / (8 + gap * gap);
@@ -199,6 +203,11 @@ namespace Ball.Domain
             {
                 desired = new V2(); intent = BotIntent.Regroup;
             }
+            else if (Config.Mode == GameMode.Free && attackTarget >= 0)
+            {
+                desired=(Bodies[attackTarget].Position+Bodies[attackTarget].Velocity*.12f-main.Position).Normalized*.65f;
+                intent=BotIntent.Pursue;
+            }
             else if (Config.Mode != GameMode.Free && attackTarget >= 0 &&
                 (Bodies[attackTarget].Position - main.Position).Length < 28 + main.Radius)
             {
@@ -279,6 +288,24 @@ namespace Ball.Domain
             return heading.Normalized;
         }
 
+        private bool FreeBotPursuitWindow(int owner)
+        {
+            // Three seats rotate every 24 seconds, with staggered five-second
+            // turns. At most two are active together, followed by a quiet gap.
+            // Clock/seed/roster derivation needs no new checkpoint fields.
+            int window=(int)(Elapsed/24f),first=(int)(((uint)Config.Seed+(uint)window*17u)%(uint)Config.Players);
+            float phase=Elapsed-window*24f;int role=0;
+            for(int offset=0;offset<Config.Players&&role<3;offset++)
+            {
+                int candidate=(first+offset)%Config.Players;
+                if(humanControlled[candidate])continue;
+                float start=2+role*3;
+                if(candidate==owner)return phase>=start&&phase<start+5;
+                role++;
+            }
+            return false;
+        }
+
         // One bot per short round window may deliberately approach a nearby
         // human who can eat it. This is a rare, readable blunder, not a global
         // behavior shared by every bot or a free-mode rule change.
@@ -293,7 +320,7 @@ namespace Ball.Domain
                 int candidate=(first+offset)%Config.Players;
                 if(!humanControlled[candidate]&&fragmentCounts[candidate]>0){selected=candidate;break;}
             }
-            if(owner!=selected||Elapsed-window*45f>=2.2f)return false;
+            if(owner!=selected||Elapsed-window*45f>=4.5f)return false;
             Body main=Bodies[largest];int target=-1;float nearest=float.MaxValue;
             for(int id=0;id<Bodies.Length;id++)
             {

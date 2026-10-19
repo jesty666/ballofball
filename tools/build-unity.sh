@@ -15,7 +15,8 @@ case "$ball_target" in
     android-debug) ball_method=Ball.Editor.NetworkVerification.BuildAndroidDebug ;;
     mac) ball_method=Ball.Editor.NetworkVerification.BuildDesktop ;;
     verify) ball_method=Ball.Editor.BuildEnvironment.VerifyProject ;;
-    *) echo '用法：tools/build-unity.sh android|android-debug|mac|verify' >&2; exit 2 ;;
+    spore-preview) ball_method=Ball.Editor.NetworkVerification.CaptureKingRewardSpore ;;
+    *) echo '用法：tools/build-unity.sh android|android-debug|mac|verify|spore-preview' >&2; exit 2 ;;
 esac
 
 # Build from a reusable copy so the main Unity Editor may remain open.

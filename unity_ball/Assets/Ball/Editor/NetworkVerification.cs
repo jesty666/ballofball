@@ -84,11 +84,7 @@ namespace Ball.Editor
         public static void Verify()
         {
             TeamPresentationVerification.Verify();
-            var rewardSpore=Ball.Runtime.SporeCatalog.Icon(Ball.Runtime.SporeCatalog.KingMatchaMooseId);
-            if(!Ball.Runtime.SporeCatalog.ResourceReady(Ball.Runtime.SporeCatalog.KingMatchaMooseId)||rewardSpore==null||
-                !rewardSpore.texture.isReadable||rewardSpore.texture.GetPixels32().Length!=128*128)
-                throw new Exception("Bundled King reward spore must be readable for the world atlas");
-            Debug.Log("BALL_KING_REWARD_SPORE PASSED bundled readable pixels=16384");
+            VerifyKingRewardSpore();
             VerifyBusinessMutationGuard();
             VerifyProfileInput();
             float oneTick = NetworkInterpolation.SmoothSpan(MatchConfig.Step, 1, false);
@@ -125,6 +121,29 @@ namespace Ball.Editor
             VerifySceneReuse(parsed);
             VerifyPresentationMotion(parsed);
             VerifyNetworkPrediction();
+        }
+
+        private static void VerifyKingRewardSpore()
+        {
+            var rewardSpore=Ball.Runtime.SporeCatalog.Icon(Ball.Runtime.SporeCatalog.KingMatchaMooseId);
+            if(!Ball.Runtime.SporeCatalog.ResourceReady(Ball.Runtime.SporeCatalog.KingMatchaMooseId)||rewardSpore==null||
+                !rewardSpore.texture.isReadable||rewardSpore.texture.GetPixels32().Length!=128*128)
+                throw new Exception("Bundled King reward spore must be readable for the world atlas");
+            int opaque=0,green=0,highlights=0;
+            foreach(var pixel in rewardSpore.texture.GetPixels32())if(pixel.a>200)
+            {
+                opaque++;if(pixel.g>pixel.r+12&&pixel.g>pixel.b+45)green++;
+                if(pixel.r>220&&pixel.g>220&&pixel.b>200)highlights++;
+            }
+            if(green<opaque/2||highlights<10)throw new Exception("King reward spore lost matcha green or specular highlights");
+            Debug.Log("BALL_KING_REWARD_SPORE PASSED green="+green+" opaque="+opaque+" highlights="+highlights);
+        }
+
+        public static void CaptureKingRewardSpore()
+        {
+            VerifyKingRewardSpore();Directory.CreateDirectory("Builds/Verification");
+            File.WriteAllBytes("Builds/Verification/king-matcha-spore.png",
+                Ball.Runtime.SporeCatalog.Icon(Ball.Runtime.SporeCatalog.KingMatchaMooseId).texture.EncodeToPNG());
         }
 
         private static void VerifyBusinessMutationGuard()
