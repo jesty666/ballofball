@@ -219,6 +219,7 @@ namespace Ball.Runtime
         private int pointer = int.MinValue;
         private int blockedPressTouchID = int.MinValue;
         private bool dragging;
+        private bool tapCandidate;
         private bool targetRelativeFeed = true;
         public bool IsTouching { get { return pointer != int.MinValue; } }
         public bool IsDragging { get { return dragging; } }
@@ -317,6 +318,7 @@ namespace Ball.Runtime
             if (blockedPressTouchID != int.MinValue) return;
             pointer = data.pointerId;
             dragging = false;
+            tapCandidate = true;
             targetRelativeFeed = true;
             BeginPointer(data.pointerId, data.position, data.pressEventCamera);
         }
@@ -343,6 +345,7 @@ namespace Ball.Runtime
         {
             pointer = pointerId;
             dragging = false;
+            tapCandidate = true;
             RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform,position,eventCamera,out center);
             if(Ring!=null)
             {
@@ -367,6 +370,10 @@ namespace Ball.Runtime
             if (Knob != null) Knob.anchoredPosition = local-center;
             Vector2 direction = (local-center) / travel;
             float magnitude = direction.magnitude;
+            // Keep a small, sensitivity-independent tap zone so a light tap
+            // can always issue the centered stop command, including when the
+            // configured sensitivity is very high or the finger jitters.
+            if (magnitude > .12f) tapCandidate = false;
             // Sensitivity is only the activation dead zone. Once a drag has
             // crossed it, keep reporting the analog direction all the way
             // back toward the center; applying the threshold again would
@@ -404,7 +411,7 @@ namespace Ball.Runtime
             pointer=int.MinValue;
             targetRelativeFeed = true;
             bool wasDragging=dragging; dragging=false;
-            if(!wasDragging) OnClick();
+            if(!wasDragging || tapCandidate) OnClick();
             // The native movement controller keeps its last steering vector
             // after the touch ends. Reset only the visual control; a later
             // touch can replace this vector from its first non-center sample.
@@ -420,7 +427,7 @@ namespace Ball.Runtime
         private void OnDisable() { ResetJoystick(); }
         public void ResetJoystick()
         {
-            pointer = int.MinValue; blockedPressTouchID = int.MinValue; dragging=false; targetRelativeFeed = true;
+            pointer = int.MinValue; blockedPressTouchID = int.MinValue; dragging=false; tapCandidate=false; targetRelativeFeed = true;
             if (Knob != null) Knob.anchoredPosition = Vector2.zero;
             if(Ring!=null) Ring.gameObject.SetActive(ControlSettings.FixedStick);
             if (InputSource != null) InputSource.ResetTouch();
