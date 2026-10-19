@@ -162,6 +162,7 @@ namespace Ball.Runtime
             int generation=NewNetworkPage(); profileBack=back; currentProfile=null;
             ui.NetworkProfile(null,LoadProfileHistory,back,ChangeProfileFollow,ChangeProfileLike,JoinProfileGame,WatchProfileGame);
             ui.BindProfileAvatar(SaveProfileAvatar);
+            ui.BindProfileMessages(LoadProfileMessages,PostProfileMessage,LikeProfileMessage,DeleteProfileMessage);
             try
             {
                 var value=await business.SocialProfile(accountId,networkLifetime.Token);

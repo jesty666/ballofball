@@ -115,10 +115,13 @@ public sealed partial class RoomActor : IAsyncDisposable
     private long splitActions, feedActions;
     private long maxInputMailboxMicros, maxInputQueueMicros, maxInputSimulationMicros;
     private bool ended;
+    private string? actorFailure;
+    private bool authorityMetricsDisabled;
+    public bool IsFaulted => Volatile.Read(ref actorFailure) is not null;
     public RoomSpec Spec { get; }
     public int CurrentTick => Volatile.Read(ref tick);
     public object RuntimeMetrics => runtimeMetrics.Snapshot(Spec);
-    public object Status => new { Spec.RoomId, Spec.RoomGeneration, Spec.RequestId, Spec, Tick = Volatile.Read(ref tick), Connected = Volatile.Read(ref connected),
+    public object Status => new { Faulted=IsFaulted, AuthorityMetricsAvailable=!authorityMetricsDisabled, Spec.RoomId, Spec.RoomGeneration, Spec.RequestId, Spec, Tick = Volatile.Read(ref tick), Connected = Volatile.Read(ref connected),
         MaxUncommittedStates, MaxLatestUncommittedStates, MaxUncommittedDeltaBytes, PeakUncommittedStates = Volatile.Read(ref peakUncommittedStates),
         PeakUncommittedBytes = Volatile.Read(ref peakUncommittedBytes), LatestStatesSent = Interlocked.Read(ref latestStatesSent),
         LatestStatesRetired = Interlocked.Read(ref latestStatesRetired),
@@ -250,6 +253,7 @@ public sealed partial class RoomActor : IAsyncDisposable
                             catch(VoiceRequestException error){voice.Result.TrySetException(error);}break;
                         case VoiceUpload upload: UploadVoiceNow(upload);break;
                         case VoiceFloorChange floor: VoiceFloorNow(floor);break;
+                        case WatchChatWork chat: WatchChatNow(chat);break;
                         case VoiceRead voiceRead: ReadVoiceNow(voiceRead);break;
                         case ReadParticipants read: read.Result.TrySetResult(Participation()); break;
                         case LateRosterPersisted roster: RosterPersistenceFinished(roster); break;
@@ -347,6 +351,7 @@ public sealed partial class RoomActor : IAsyncDisposable
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error)
         {
+            Volatile.Write(ref actorFailure,error.GetType().Name);
             logger.LogError(error, "Room actor stopped: {RoomId}", Spec.RoomId);
         }
         finally
@@ -356,6 +361,7 @@ public sealed partial class RoomActor : IAsyncDisposable
             {
                 if (remaining is VoiceAuthorize auth) auth.Result.TrySetException(new IOException("room_stopped"));
                 if (remaining is VoiceUpload upload) upload.Result.TrySetException(new IOException("room_stopped"));
+                if (remaining is WatchChatWork chat) chat.Result.TrySetException(new IOException("room_stopped"));
                 if (remaining is VoiceRead voice) voice.Result.TrySetException(new IOException("room_stopped"));
                 if (remaining is VoiceFloorChange floor) floor.Result.TrySetException(new IOException("room_stopped"));
                 if (remaining is Attach attach) attach.Result.TrySetResult(false);
@@ -1100,7 +1106,7 @@ public sealed partial class RoomActor : IAsyncDisposable
             foreach (var session in sessions.Values)
                 if (ActionBirthsEnabled(session) && !session.BirthWindowClosed) CollectActionBirths(session);
             runtimeMetrics.Simulation.Observe(simulationMicros);
-            runtimeMetrics.ObserveAuthority(simulation);
+            ObserveAuthorityMetrics();
             PublishMatchFeedback();
         }
         long resultsStarted = Stopwatch.GetTimestamp();
@@ -1258,6 +1264,17 @@ public sealed partial class RoomActor : IAsyncDisposable
     private void SendControlResult(Session session, ControlResult result) =>
         Send(session, Make(session, envelope => envelope.ControlResult = result),
             priority: session.HasCommittedBaseline && session.PriorityResultsAllowed);
+
+    private void ObserveAuthorityMetrics()
+    {
+        if(authorityMetricsDisabled)return;
+        try { runtimeMetrics.ObserveAuthority(simulation); }
+        catch(Exception error) when(error is not OutOfMemoryException)
+        {
+            authorityMetricsDisabled=true;
+            logger.LogError(error,"Authority metrics disabled; room continues: {RoomId}",Spec.RoomId);
+        }
+    }
 
     private void Publish(Session session)
     {

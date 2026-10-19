@@ -183,6 +183,27 @@ namespace Ball.Runtime
             stick.OnPointerDown(pointer);pointer.position=open+new Vector2(75,0);stick.OnDrag(pointer);stick.OnPointerUp(pointer);
             V2 moving=input.Consume(world.Camera,new V2()).Direction;
             Check(moving.LengthSquared>0,"drag_release_did_not_latch_movement");
+            int savedSensitivity=ControlSettings.JoystickSensitivity;
+            bool savedFixed=ControlSettings.FixedStick;
+            try
+            {
+                foreach(bool fixedWheel in new[]{false,true})
+                foreach(int sensitivity in new[]{0,50,100})
+                {
+                    ControlSettings.FixedStick=fixedWheel;ControlSettings.JoystickSensitivity=sensitivity;
+                    input.SetTouchDirection(new V2(1,0),false);input.ReleaseTouch();
+                    Vector2 tap=fixedWheel?RectTransformUtility.WorldToScreenPoint(null,stick.Ring.position):open;
+                    pointer.position=tap;stick.OnPointerDown(pointer);
+                    // Two reference pixels of finger jitter must still be a tap.
+                    pointer.position=tap+(Vector2)stick.Ring.TransformVector(new Vector3(stick.Ring.rect.width*2f/138f,0,0));
+                    stick.OnDrag(pointer);stick.OnPointerUp(pointer);
+                    var stopped=input.SteeringOnlyCommand();
+                    Check(stopped.Direction.LengthSquared==0&&!stopped.KeepLastDirection&&stopped.CenteredFeed,
+                        "short_tap_did_not_stop_fixed="+fixedWheel+"_sensitivity="+sensitivity);
+                }
+            }
+            finally{ControlSettings.FixedStick=savedFixed;ControlSettings.JoystickSensitivity=savedSensitivity;}
+            input.SetTouchDirection(moving,false);input.ReleaseTouch();
             int clicks=0;ui.BindMatchVoice(()=>clicks++);ui.UpdateMatchVoice(MatchVoiceButtonState.Ready,0,false);
             var microphone=Find<Button>("MatchMicrophone");
             pointer.position=RectTransformUtility.WorldToScreenPoint(null,microphone.transform.position);

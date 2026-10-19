@@ -128,6 +128,11 @@ internal sealed class RoomRuntimeMetrics
         }
         lock (gate)
         {
+            // Feed pools grow at runtime. New slots have no previous life;
+            // preserve existing generations and mark only added slots absent.
+            GrowHistory(ref previousBodies, simulation.Bodies.Length);
+            GrowHistory(ref previousPellets, simulation.Pellets.Length);
+            GrowHistory(ref previousViruses, simulation.Viruses.Length);
             Array.Clear(owners);
             for (int i = 0; i < simulation.Bodies.Length; i++)
             {
@@ -157,6 +162,12 @@ internal sealed class RoomRuntimeMetrics
             foreach (var item in coverage) item.Observe(bodies, elapsed);
             lastAuthorityStamp = now; samples++; bodyCount.Observe(bodies);
         }
+    }
+    private static void GrowHistory(ref int[] history, int required)
+    {
+        if(history.Length>=required)return;
+        int previous=history.Length;Array.Resize(ref history,required);
+        Array.Fill(history,-1,previous,required-previous);
     }
     public void CompleteLoop(long started, bool advanced)
     {

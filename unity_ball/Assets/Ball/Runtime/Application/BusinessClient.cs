@@ -65,6 +65,7 @@ namespace Ball.Runtime
         [Serializable] private sealed class ModeNicknameBody { public string mode,nickname; }
         [Serializable] private sealed class RoomNicknameBody { public string mode,name,nickname; public bool allowSpectators; }
         [Serializable] private sealed class TeamNicknameBody { public int team; public string nickname; }
+        [Serializable] private sealed class MessageBody { public string content; }
         [Serializable] private sealed class SocialBody { public bool enabled; }
         [Serializable] private sealed class FollowersReadBody { public string[] eventIds; }
         private readonly MonoBehaviour runner;
@@ -223,6 +224,14 @@ namespace Ball.Runtime
         { return string.IsNullOrWhiteSpace(nickname)?AcceptPartyInvite(id,token):Auth<AcceptedPartyInviteDto>("POST","/v1/party-invites/"+Uri.EscapeDataString(id)+"/accept",new NicknameBody {nickname=nickname.Trim()},token); }
         public Task RejectPartyInvite(string id,CancellationToken token)
         { return AuthNoContent("POST","/v1/party-invites/"+Uri.EscapeDataString(id)+"/reject",null,token); }
+        public Task<GuestMessagesDto> ProfileMessages(string owner,int offset,CancellationToken token)
+        {return Auth<GuestMessagesDto>("GET","/v1/players/"+Uri.EscapeDataString(owner)+"/messages?offset="+offset+"&limit=6",null,token);}
+        public Task<MessageResultDto> PostProfileMessage(string owner,string content,CancellationToken token)
+        {return Auth<MessageResultDto>("POST","/v1/players/"+Uri.EscapeDataString(owner)+"/messages",new MessageBody{content=content},token);}
+        public Task<MessageResultDto> LikeProfileMessage(string owner,string id,bool enabled,CancellationToken token)
+        {return Auth<MessageResultDto>("POST","/v1/players/"+Uri.EscapeDataString(owner)+"/messages/"+Uri.EscapeDataString(id)+"/like",new SocialBody{enabled=enabled},token);}
+        public Task<MessageResultDto> DeleteProfileMessage(string owner,string id,CancellationToken token)
+        {return Auth<MessageResultDto>("DELETE","/v1/players/"+Uri.EscapeDataString(owner)+"/messages/"+Uri.EscapeDataString(id),null,token);}
         public Task<ProfileDto> Profile(string accountId,CancellationToken token)
         { return Auth<ProfileDto>("GET","/v1/players/"+Uri.EscapeDataString(accountId)+"/profile",null,token); }
         public Task<ProfileDto> SocialProfile(string accountId,CancellationToken token)

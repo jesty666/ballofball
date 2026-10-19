@@ -18,6 +18,7 @@ import type { SporeView } from './spore-library.js';
 import { AVATAR_SKIN_IDS } from './avatar-catalog.js';
 import { SpectatingService } from './spectating.js';
 import { ROUND_NICKNAME_LIMIT } from './round-nickname.js';
+import { GuestbookService, ensureGuestbookSchema } from './guestbook.js';
 
 type Config = { database: Database; roomHost: RoomHost; ticketKey: string; publicRoomUrl: string; publicUdpUrl?: string; maintenance?: boolean; logger?: boolean };
 const string = (maxLength: number, minLength = 1) => ({ type: 'string', minLength, maxLength });
@@ -38,6 +39,8 @@ const optionalNickname = (body: unknown): string | undefined => {
 export async function createApp(config: Config) {
   const app = Fastify({ bodyLimit: 16 * 1024, logger: config.logger === false ? false : { redact: ['req.headers.authorization', 'password', 'refreshToken', 'ticket'] },
     requestTimeout: 10000 });
+  await ensureGuestbookSchema(config.database);
+  const guestbook=new GuestbookService(config.database);
   await ensurePartySchema(config.database);
   await ensurePlayerSocialSchema(config.database);
   await ensureHistorySchema(config.database);
@@ -225,6 +228,19 @@ export async function createApp(config: Config) {
   };
   app.get<{ Params: { id: string } }>('/v1/social/players/:id/profile', { preHandler: authorize, schema: relationParams },
     async request => socialProfile(account(request), request.params.id));
+  const messageParams={params:object({id:string(64),messageId:string(64)},['id','messageId'])};
+  app.get<{Params:{id:string};Querystring:{offset?:number;limit?:number}}>('/v1/players/:id/messages',{
+    preHandler:authorize,schema:{...relationParams,querystring:object({offset:{type:'integer',minimum:0,maximum:1000000},limit:{type:'integer',minimum:1,maximum:20}},[])}},
+    request=>guestbook.list(account(request),request.params.id,request.query.offset??0,request.query.limit??6));
+  app.post<{Params:{id:string};Body:{content:string}}>('/v1/players/:id/messages',{
+    preHandler:authorize,schema:{...relationParams,body:object({content:string(240)},['content'])}},async request=>{
+      await guestbook.post(account(request),request.params.id,request.body.content);return {ok:true};});
+  app.post<{Params:{id:string;messageId:string};Body:{enabled:boolean}}>('/v1/players/:id/messages/:messageId/like',{
+    preHandler:authorize,schema:{...messageParams,body:object({enabled:{type:'boolean'}},['enabled'])}},async request=>{
+      await guestbook.like(account(request),request.params.id,request.params.messageId,request.body.enabled);return {ok:true};});
+  app.delete<{Params:{id:string;messageId:string}}>('/v1/players/:id/messages/:messageId',{
+    preHandler:authorize,schema:messageParams},async request=>{
+      await guestbook.remove(account(request),request.params.id,request.params.messageId);return {ok:true};});
   app.get<{ Params: { id: string } }>('/v1/players/:id/profile', { preHandler: authorize, schema: relationParams },
     async request => profile(account(request), request.params.id));
   app.post<{ Params:{id:string};Body:{nickname?:string} }>('/v1/players/:id/join-game',{preHandler:authorize,

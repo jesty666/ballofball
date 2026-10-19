@@ -15,7 +15,7 @@ namespace Ball.Runtime
             public RectTransform Rect;
             public float PreferredWidth;
             public string Eater,Victim,SocialText;
-            public bool Social;
+            public bool Social,Chat;
             public SocialNoticeKind SocialKind;
             public uint Tick,Bodies;
             public int EaterSlot,VictimSlot;
@@ -78,7 +78,7 @@ namespace Ball.Runtime
             foreach(var banner in ingestionBanners)
             {
                 if(banner==null||banner.Group==null) continue;
-                banner.Age=SocialHold+SocialFade;banner.Group.alpha=0;
+                banner.Age=12;banner.Group.alpha=0;
             }
         }
         public void ShowIngestion(string eater,string victim,uint tick,uint bodies=1,int eaterSlot=-1,int victimSlot=-1)
@@ -93,13 +93,13 @@ namespace Ball.Runtime
             ShiftMatchBanners();
             var current=ingestionBanners[0];current.Eater=eater;current.Victim=victim;current.Tick=tick;
             current.EaterSlot=eaterSlot;current.VictimSlot=victimSlot;
-            current.Social=false;current.SocialText=null;current.Bodies=bodies;current.Age=0;current.Group.alpha=1;SetBannerText(current);
+            current.Social=false;current.Chat=false;current.SocialText=null;current.Bodies=bodies;current.Age=0;current.Group.alpha=1;SetBannerText(current);
         }
         public void ShowSocialNotice(string name,SocialNoticeKind kind)
         {
             if(ingestionBanners[0]==null)return;
             ShiftMatchBanners();
-            var banner=ingestionBanners[0];banner.Social=true;banner.SocialKind=kind;
+            var banner=ingestionBanners[0];banner.Social=true;banner.Chat=false;banner.SocialKind=kind;
             banner.SocialText=name+(kind==SocialNoticeKind.Watching?" 正在偷窥你":" 因你而加入比赛");
             banner.Age=0;banner.Group.alpha=1;SetBannerText(banner);
         }
@@ -109,16 +109,16 @@ namespace Ball.Runtime
             {
                 var to=ingestionBanners[i];var from=ingestionBanners[i-1];
                 to.Eater=from.Eater;to.Victim=from.Victim;to.Tick=from.Tick;to.Bodies=from.Bodies;to.Age=from.Age;
-                to.Social=from.Social;to.SocialKind=from.SocialKind;to.SocialText=from.SocialText;to.Rect.GetComponent<Image>().color=from.Rect.GetComponent<Image>().color;
+                to.Social=from.Social;to.Chat=from.Chat;to.SocialKind=from.SocialKind;to.SocialText=from.SocialText;to.Rect.GetComponent<Image>().color=from.Rect.GetComponent<Image>().color;
                 to.Label.color=from.Label.color;to.EaterSlot=from.EaterSlot;to.VictimSlot=from.VictimSlot;
                 to.Label.text=from.Label.text;to.Group.alpha=from.Group.alpha;to.PreferredWidth=from.PreferredWidth;FitIngestionBanner(to);
             }
         }
         private void SetBannerText(IngestionBanner banner)
         {
-            banner.Rect.GetComponent<Image>().color=!banner.Social?new Color(.06f,.13f,.16f,.72f):
+            banner.Rect.GetComponent<Image>().color=banner.Chat?new Color(.30f,.12f,.55f,.94f):!banner.Social?new Color(.06f,.13f,.16f,.72f):
                 banner.SocialKind==SocialNoticeKind.Watching?new Color(.03f,.38f,.66f,.96f):new Color(.66f,.19f,.40f,.96f);
-            banner.Label.color=!banner.Social?new Color(.93f,1f,.96f):
+            banner.Label.color=banner.Chat?new Color(1f,.94f,.69f):!banner.Social?new Color(.93f,1f,.96f):
                 banner.SocialKind==SocialNoticeKind.Watching?new Color(.72f,1f,1f):new Color(1f,.94f,.62f);
             banner.Label.text=banner.Social?banner.SocialText:banner.Eater+"  吞噬  "+banner.Victim+(banner.Bodies>1?"  ×"+banner.Bodies:"");
             // Measure once at the intended font size, independently of the
@@ -133,7 +133,14 @@ namespace Ball.Runtime
         {
             if(ingestionArea==null) return;
             float width=Mathf.Min(Mathf.Max(1,ingestionArea.rect.width),Mathf.Max(96,Mathf.Ceil(banner.PreferredWidth)));
-            banner.Rect.sizeDelta=new Vector2(width,BannerHeight);
+            float height=BannerHeight;
+            if(banner.Chat)
+            {
+                var settings=banner.Label.GetGenerationSettings(new Vector2(Mathf.Max(1,width-BannerPadding*2),0));
+                settings.resizeTextForBestFit=false;settings.horizontalOverflow=HorizontalWrapMode.Wrap;settings.verticalOverflow=VerticalWrapMode.Overflow;
+                height=Mathf.Max(BannerHeight,banner.Label.cachedTextGeneratorForLayout.GetPreferredHeight(banner.Label.text,settings)/banner.Label.pixelsPerUnit+10);
+            }
+            banner.Rect.sizeDelta=new Vector2(width,height);
         }
         public void TickIngestionBanners(float delta)
         {
@@ -150,9 +157,12 @@ namespace Ball.Runtime
                 if(!banner.Social&&!AppearanceSettings.ShowIngestionBanners)
                 {banner.Age=BannerHold+BannerFade;banner.Group.alpha=0;continue;}
                 banner.Age+=Mathf.Max(0,delta);
-                float hold=banner.Social?SocialHold:BannerHold,fade=banner.Social?SocialFade:BannerFade;
+                float hold=banner.Chat?10:banner.Social?SocialHold:BannerHold,fade=banner.Chat?2:banner.Social?SocialFade:BannerFade;
                 banner.Group.alpha=banner.Age>=hold+fade?0:1-Mathf.Clamp01((banner.Age-hold)/fade);
             }
+            float y=0;
+            foreach(var banner in ingestionBanners)
+                if(banner!=null&&banner.Rect!=null){banner.Rect.anchoredPosition=new Vector2(0,-y);y+=banner.Rect.sizeDelta.y+4;}
         }
     }
 }

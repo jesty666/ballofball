@@ -177,7 +177,7 @@ public sealed class UdpRoomHost : IAsyncDisposable
         catch (InvalidProtocolBufferException) { return; }
         if (hello.ProtocolVersion != 1 || hello.PayloadCase != Envelope.PayloadOneofCase.Hello) return;
         var room = registry.Find(hello.RoomId);
-        if (room is null || hello.RoomGeneration != room.Spec.RoomGeneration) return;
+        if (room is null || room.IsFaulted || hello.RoomGeneration != room.Spec.RoomGeneration) return;
         AdmissionClaims claims;
         try { claims = admission.Verify(hello.Hello.Ticket); }
         catch (Exception error) when (error is InvalidDataException or FormatException or System.Text.Json.JsonException) { return; }

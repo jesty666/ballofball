@@ -43,6 +43,8 @@ public sealed class RoomRegistry : IAsyncDisposable
         }
     }
     public RoomActor? Find(string id) { lock (provisionLock) return closing.ContainsKey(id) ? null : rooms.GetValueOrDefault(id); }
+    public bool Healthy
+    {get {lock(provisionLock)return rooms.Values.All(room=>closing.ContainsKey(room.Spec.RoomId)||!room.IsFaulted);}}
     public object[] Status() { lock (provisionLock) return rooms.Values.Where(room => !closing.ContainsKey(room.Spec.RoomId)).Select(room => room.Status).ToArray(); }
     public object[] RuntimeMetrics()
     {
@@ -53,7 +55,7 @@ public sealed class RoomRegistry : IAsyncDisposable
     public int PendingCreationPermits => permits.PendingCount;
     public RoomSpectatingSnapshot[] Spectating()
     {
-        lock(provisionLock) return rooms.Values.Where(room=>!closing.ContainsKey(room.Spec.RoomId))
+        lock(provisionLock) return rooms.Values.Where(room=>!closing.ContainsKey(room.Spec.RoomId)&&!room.IsFaulted)
             .Select(room=>room.Spectating).OfType<RoomSpectatingSnapshot>().Where(room=>room.Players.Length>0).ToArray();
     }
 

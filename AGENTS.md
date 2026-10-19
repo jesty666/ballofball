@@ -491,3 +491,23 @@ Closing/reapplying control layout must not clear steering. New raw-touch fallbac
 ownership requires the top EventSystem hit to belong to that VirtualStick; mic,
 settings and other overlay touches must never become centered stop gestures.
 Keep explicit centered-stick stops and background/focus/departure full clears.
+
+Profile guestbooks use durable message/like/send-time tables, authenticated bounded
+pagination, and server-checked author-or-profile-owner deletion. Keep the persisted
+five-second sender cooldown independent of deleted messages and idempotent like
+keys. Render user content with rich text disabled and wrap rows by measured height.
+Pinned spectators may send short text only to their signed watch target via the
+room /chat endpoint and current committed voice session token. Actor work checks
+roles, target, session and cooldown; replies are scoped to the target's current
+peer, bounded to 64 messages/30 seconds and deduplicated by sender peer/request ID.
+Do not persist these messages in checkpoints. Poll only in foreground; reset the
+cursor and cancel HTTP on background/reconnect/departure so stale banners do not
+replay. The distinct purple text banner holds ten seconds and fades over two.
+
+Authority runtime observation must grow its slot-history arrays with dynamic
+entity pools, preserving old generations and initializing added slots to -1.
+An optional authority-observation failure disables that observation and logs once;
+it must not terminate valid physics/transport or hide physics exceptions. Actor
+fault state is explicit: health becomes degraded, new watch/transport admission
+is rejected, and closed-mailbox operations return service unavailable. Business
+must never treat a faulted existing room as absent and discard its durable seats.

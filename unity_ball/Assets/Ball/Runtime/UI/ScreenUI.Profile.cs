@@ -29,7 +29,7 @@ namespace Ball.Runtime
         public void NetworkProfile(ProfileDto profile,Action<int> historyOffset,UnityAction back,
             Action<bool> follow=null,Action<bool> like=null,UnityAction joinGame=null,UnityAction watchGame=null)
         {
-            profileData=null; profileTargetId=profile==null?null:profile.accountId;
+            profileMessages=null; profileData=null; profileTargetId=profile==null?null:profile.accountId;
             profileFollow=follow; profileLike=like;
             profileJoinGame=joinGame;profileWatchGame=watchGame;
             BuildNetworkProfile(profile==null?null:profile.nickname,profile==null?null:profile.username,historyOffset,back);
@@ -42,7 +42,7 @@ namespace Ball.Runtime
             if(profile!=null&&profileTargetId!=null&&profile.accountId!=profileTargetId) return;
             if(profile!=null) profileTargetId=profile.accountId;
             profileData=profile; profileLoaded=profile!=null; profileHistoryLoaded=profile!=null&&!profile.isSummaryOnly&&profile.history!=null;
-            if(profile!=null&&profile.isSummaryOnly) profileSection=0;
+            if(profile!=null&&profile.isSummaryOnly&&profileSection==1) profileSection=0;
             profileNameValue=profile==null?null:profile.nickname; profileUsernameValue=profile==null?null:profile.username;
             profileNickname.text=ProfileText(profileNameValue);
             profileUsername.text=string.IsNullOrWhiteSpace(profileUsernameValue)?"--":"@"+profileUsernameValue;
@@ -81,6 +81,7 @@ namespace Ball.Runtime
             UpdateProfileAvatar();
             DrawProfileContent();
             if(profileGameNav!=null) profileGameNav.interactable=profile!=null&&!profile.isSummaryOnly;
+            if(profileSection==2&&profileMessages==null&&profile!=null)profileMessagesLoad?.Invoke(0);
         }
 
         private void BuildNetworkProfile(string nickname,string username,Action<int> loadHistory,UnityAction back)
@@ -99,6 +100,10 @@ namespace Ball.Runtime
                 profileSection=1; DrawProfileContent();
             });
             profileGameNav.name="ProfileGameNav";
+            profileMessageNav=NetworkButton(networkLayout,"留言",new Vector2(-492,12),new Vector2(120,60),()=>{
+                profileSection=2;DrawProfileContent();profileMessagesLoad?.Invoke(0);
+            });
+            profileMessageNav.name="ProfileMessageNav";
             var identity=Box(networkLayout,"ProfileIdentity",new Vector2(80,160),new Vector2(960,130),new Color(.91f,.99f,.78f,.86f));
             profileIdentity=identity;
             SettingsPanel.Round(identity.GetComponent<Image>()); identity.GetComponent<Image>().raycastTarget=false;
@@ -134,11 +139,13 @@ namespace Ball.Runtime
             { var child=profileBody.GetChild(i).gameObject; child.SetActive(false); UnityEngine.Object.Destroy(child); }
             SetProfileTab(profileHomeNav,profileSection==0); SetProfileTab(profileGameNav,profileSection==1);
             profileIdentity.gameObject.SetActive(profileSection==1);
-            profileBody.anchoredPosition=new Vector2(80,profileSection==0?-15:-130);
-            profileBody.sizeDelta=new Vector2(960,profileSection==0?550:350);
+            SetProfileTab(profileMessageNav,profileSection==2);
+            profileBody.anchoredPosition=new Vector2(80,profileSection!=1?-15:-130);
+            profileBody.sizeDelta=new Vector2(960,profileSection!=1?550:350);
             profileDataTab.gameObject.SetActive(profileSection==1); profileHistoryTab.gameObject.SetActive(profileSection==1);
             SetProfileTab(profileDataTab,profileGameSection==0); SetProfileTab(profileHistoryTab,profileGameSection==1);
-            if(profileSection==0) DrawProfileHome();
+            if(profileSection==2) DrawProfileMessages();
+            else if(profileSection==0) DrawProfileHome();
             else if(profileGameSection==0) DrawProfileStatistics();
             else DrawProfileHistory();
         }

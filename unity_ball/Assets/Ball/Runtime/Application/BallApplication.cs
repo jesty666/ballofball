@@ -149,7 +149,7 @@ namespace Ball.Runtime
             Screen.orientation=ScreenOrientation.LandscapeLeft;
             Screen.autorotateToPortrait=false; Screen.autorotateToPortraitUpsideDown=false;
             Screen.autorotateToLandscapeLeft=true; Screen.autorotateToLandscapeRight=true;
-            ui=new ScreenUI(); gameplayAudio=new GameplayAudio();matchVoice=new MatchVoice(ui);ui.BindMatchVoice(matchVoice.Click); Route=AppRoute.Splash; ui.Splash();
+            ui=new ScreenUI(); gameplayAudio=new GameplayAudio();matchVoice=new MatchVoice(ui);matchChat=new MatchChat(ui);ui.BindSpectatorChat(matchChat.Send);ui.BindMatchVoice(matchVoice.Click); Route=AppRoute.Splash; ui.Splash();
             gameObject.AddComponent<AppUpdateController>().Configure(ui,()=>Route==AppRoute.Home&&ui.HomeVisible&&!ui.HasModal&&
                 !networkOperation&&!restoringSavedSession&&pendingHomeNetworkMode==null&&!applicationPaused&&applicationFocused);
             if(Debug.isDebugBuild)
@@ -822,7 +822,7 @@ namespace Ball.Runtime
             if(reconnecting||activeRoom==null) return;
             reconnecting=true; int generation=networkPageGeneration;
             bool spectator=networkSpectator;
-            matchVoice?.Reset();
+            matchVoice?.Reset();matchChat?.Reset();
             ClearNetworkInput(); roomConnection?.Dispose(); roomConnection=null;
             ui.NetworkHudMessage("连接中断，正在重连…",ScreenUI.NetworkHudSource.Recovery,true);
             double deadline=NetworkRecoveryNow+30;
@@ -957,6 +957,7 @@ namespace Ball.Runtime
                 var scene=roomConnection.Scene;
                 if(!scene.Ready) return;
                 matchVoice?.Tick(roomConnection,applicationFocused&&!applicationPaused);
+                matchChat?.Tick(roomConnection,applicationFocused&&!applicationPaused);
                 ui.ObserveMatchFeedback(scene);
                 if(scene.Remaining<=0) { OnNetworkEnded("duration");return; }
                 if(displayedState!=scene.StateId||displayedBaseline!=scene.BaselineId||displayedSubscription!=scene.SubscriptionGeneration)
@@ -1083,12 +1084,13 @@ namespace Ball.Runtime
             }
         }
         private MatchVoice matchVoice;
+        private MatchChat matchChat;
         private void OnApplicationFocus(bool focused)
         {
             applicationFocused = focused;
             if(!focused) CancelHomeServerProbe();
             else { nextHomeProbe=0; if(ui!=null&&ui.HomeVisible)ui.ResetHomeServerProbe(); }
-            if(!focused)matchVoice?.Suspend();
+            if(!focused){matchVoice?.Suspend();matchChat?.Suspend();}
             if (!focused) androidNetworkLatency.SetActive(false);
             if(!focused && Match!=null && Match.Phase==MatchPhase.Playing) TogglePause();
             if(!focused) ClearNetworkInput();
@@ -1106,7 +1108,7 @@ namespace Ball.Runtime
             applicationPaused=paused;
             if(paused) CancelHomeServerProbe();
             else { nextHomeProbe=0; if(ui!=null&&ui.HomeVisible)ui.ResetHomeServerProbe(); }
-            if(paused)matchVoice?.Suspend();
+            if(paused){matchVoice?.Suspend();matchChat?.Suspend();}
             SetCommunityNotificationsPaused(paused);
             if (paused) androidNetworkLatency.SetActive(false);
             if(paused) PauseNetworkMatch();
@@ -1119,7 +1121,7 @@ namespace Ball.Runtime
         }
         private void SuspendNetworkConnection()
         {
-            matchVoice?.Reset();
+            matchVoice?.Reset();matchChat?.Reset();
             StopBackgroundMatch();
             ClearNetworkInput();
             if(trainingCamp||Route!=AppRoute.Gameplay||activeRoom==null) return;
@@ -1129,7 +1131,7 @@ namespace Ball.Runtime
             if(Debug.isDebugBuild) Debug.Log("BALL_NETWORK_SUSPENDED version="+networkSuspendVersion);
         }
         private void ReleaseMatch()
-        { matchVoice?.Reset();StopBackgroundMatch();gameplayAudio?.Reset(); androidNetworkLatency.SetActive(false); input.Clear(); networkPrediction.Reset(); BindNetworkPresentation(null); networkReconnectOnResume=false; roomConnection?.Dispose(); roomConnection=null; PlayerIdentity.SetNetworkNames(null); if(worldRenderer!=null) worldRenderer.Dispose(); worldRenderer=null; Match=null; trainingCamp=false; clock.Reset(); }
-        private void OnDestroy() { CancelHomeServerProbe();resourceRun++;resourceDownload?.Cancel();resourceDownload?.Dispose();DisposeCommunityNotifications(); ReleaseMatch(); matchVoice?.Dispose();gameplayAudio?.Dispose(); roomConnection?.Dispose(); business?.Dispose(); networkLifetime?.Cancel(); if(ui!=null) ui.Dispose(); }
+        { matchVoice?.Reset();matchChat?.Reset();StopBackgroundMatch();gameplayAudio?.Reset(); androidNetworkLatency.SetActive(false); input.Clear(); networkPrediction.Reset(); BindNetworkPresentation(null); networkReconnectOnResume=false; roomConnection?.Dispose(); roomConnection=null; PlayerIdentity.SetNetworkNames(null); if(worldRenderer!=null) worldRenderer.Dispose(); worldRenderer=null; Match=null; trainingCamp=false; clock.Reset(); }
+        private void OnDestroy() { CancelHomeServerProbe();resourceRun++;resourceDownload?.Cancel();resourceDownload?.Dispose();DisposeCommunityNotifications(); ReleaseMatch(); matchVoice?.Dispose();matchChat?.Dispose();gameplayAudio?.Dispose(); roomConnection?.Dispose(); business?.Dispose(); networkLifetime?.Cancel(); if(ui!=null) ui.Dispose(); }
     }
 }

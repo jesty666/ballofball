@@ -368,12 +368,15 @@ namespace Ball.Runtime
                 var watching=Label(page,"正在观战所选玩家",Vector2.zero,new Vector2(380,32),20,Color.white);
                 watching.name="PinnedWatchLabel";Anchor(watching.rectTransform,new Vector2(.5f,0),new Vector2(0,110));
                 var exit=Button(page,"退出观战",Vector2.zero,new Vector2(220,56),leave);
-                exit.name="SpectatorExit";Anchor((RectTransform)exit.transform,new Vector2(.5f,0),new Vector2(canJoin?-124:0,60));
+                exit.name="SpectatorExit";Anchor((RectTransform)exit.transform,new Vector2(.5f,0),new Vector2(canJoin?-244:-124,60));
+                spectatorChatButton=Button(page,"发送信息",Vector2.zero,new Vector2(220,56),()=>OpenMessageComposer("给被观战玩家发消息",80,spectatorChatSend));
+                spectatorChatButton.name="SpectatorChat";Anchor((RectTransform)spectatorChatButton.transform,new Vector2(.5f,0),new Vector2(canJoin?244:124,60));
+                spectatorChatButton.interactable=false;
                 exit.GetComponent<Image>().color=new Color(.05f,.10f,.12f,.9f);exit.GetComponentInChildren<Text>().color=Color.white;
                 if(canJoin)
                 {
                     var join=Button(page,"加入比赛",Vector2.zero,new Vector2(220,56),joinGame);
-                    join.name="SpectatorJoinGame";Anchor((RectTransform)join.transform,new Vector2(.5f,0),new Vector2(124,60));
+                    join.name="SpectatorJoinGame";Anchor((RectTransform)join.transform,new Vector2(.5f,0),new Vector2(0,60));
                 }
             }
         }

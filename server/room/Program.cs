@@ -45,8 +45,9 @@ app.Use(async (context, next) =>
     await next();
 });
 app.MapRoomVoice();
-app.MapGet("/health", () => new { status = "ok", protocolVersion = 1, udpPort = udpHost.Port,
-    udpBindHost = udpHost.BindHost, udpDualMode = udpHost.DualMode, simulationVersion = SceneReplication.SimulationVersion });
+app.MapRoomChat();
+app.MapGet("/health", () => Results.Json(new { status = roomRegistry.Healthy?"ok":"degraded", protocolVersion = 1, udpPort = udpHost.Port,
+    udpBindHost = udpHost.BindHost, udpDualMode = udpHost.DualMode, simulationVersion = SceneReplication.SimulationVersion },statusCode:roomRegistry.Healthy?200:503));
 app.MapGet("/internal/rooms", (RoomRegistry registry) => registry.Status());
 app.MapGet("/internal/spectating", (RoomRegistry registry) => registry.Spectating());
 app.MapGet("/internal/rooms/{id}/{generation:int}/participants", async Task<IResult>
@@ -54,13 +55,17 @@ app.MapGet("/internal/rooms/{id}/{generation:int}/participants", async Task<IRes
 {
     var actor = registry.Find(id);
     if (actor is null || actor.Spec.RoomGeneration != generation) return Results.NotFound();
-    return Results.Ok(await actor.ParticipantsAsync(context.RequestAborted));
+    if(actor.IsFaulted)return Results.Json(new{code="room_unavailable"},statusCode:503);
+    try { return Results.Ok(await actor.ParticipantsAsync(context.RequestAborted)); }
+    catch(Exception error) when(error is IOException or System.Threading.Channels.ChannelClosedException)
+    {return Results.Json(new{code="room_unavailable"},statusCode:503);}
 });
 app.MapPost("/internal/rooms/{id}/{generation:int}/participants", async Task<IResult>
     (string id, uint generation, RoomLateJoinRequest request, RoomRegistry registry, HttpContext context) =>
 {
     var actor = registry.Find(id);
     if (actor is null || actor.Spec.RoomGeneration != generation) return Results.NotFound(new { code = "room_not_running" });
+    if(actor.IsFaulted)return Results.Json(new{code="room_unavailable"},statusCode:503);
     try { return Results.Ok(await actor.AdmitLatePlayerAsync(request.AccountId, request.Nickname, request.TargetAccountId, context.RequestAborted)); }
     catch (ArgumentException) { return Results.BadRequest(new { code = "invalid_participant" }); }
     catch (InvalidOperationException error) { return Results.Conflict(new { code = error.Message }); }
@@ -107,14 +112,16 @@ app.MapPost("/internal/rooms/{id}/retire", async (string id, Dictionary<string, 
 {
     var room = registry.Find(id);
     if (room is null || !body.TryGetValue("accountId", out var accountId)) return Results.NotFound();
+    if(room.IsFaulted)return Results.Json(new{code="room_unavailable"},statusCode:503);
     try { return await room.RetireAsync(accountId, context.RequestAborted) ? Results.NoContent() : Results.NotFound(); }
-    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Threading.Channels.ChannelClosedException)
     { return Results.Json(new { code = "room_persistence_unavailable" }, statusCode: 503); }
 });
 app.MapGet("/rooms/{id}", async (string id, HttpContext context, RoomRegistry registry, Admission admission) =>
 {
     var room = registry.Find(id);
     if (room is null) { context.Response.StatusCode = 404; return; }
+    if(room.IsFaulted){context.Response.StatusCode=503;return;}
     if (!context.WebSockets.IsWebSocketRequest) { context.Response.StatusCode = 400; return; }
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
     var peer = new Peer(socket, runtimeTransports);

@@ -37,6 +37,8 @@ namespace Ball.Runtime
         {
             if(appUpdateOverlay!=null){appUpdateDismiss?.Invoke();return true;}
             if(DismissRecoveryDialog()) return true;
+            if(messageComposer!=null)
+            {messageComposer.gameObject.SetActive(false);UnityEngine.Object.Destroy(messageComposer.gameObject);messageComposer=null;return true;}
             if(networkAuthBack!=null) {
                 var back=networkAuthBack; networkAuthBack=null; CloseHomeModal(); back(); return true;
             }

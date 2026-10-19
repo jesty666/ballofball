@@ -14,6 +14,10 @@ namespace Ball.Runtime
         // Player-facing release notes, newest first. Keep experimental models
         // and development-only validation details out of the shipped history.
         private static readonly UpdateHistoryEntry[] UpdateHistory={
+            new UpdateHistoryEntry("1.0.45","轮盘与留言页优化",
+                "· 修复高灵敏度下轮盘轻点无法停球的问题，短按松手即可停止。\n· 重新设计个人资料留言页，优化留言卡片、作者标识、点赞和分页布局。"),
+            new UpdateHistoryEntry("1.0.44","留言与观战消息",
+                "· 个人资料新增留言页，支持滚动、分页、点赞；留言作者和资料主人均可删除。\n· 观战底部新增发送信息，只发给被观战玩家；顶部彩色横幅显示10秒后淡出。\n· 留言和观战消息加入5秒发送间隔，减少重复发送；重连不重播过期观战消息。\n· 优化小球时的相机视野，移除额外的最小缩放限制，分身散开仍保持完整可见。\n· 同步控制设置布局优化与吐出孢子按需扩容，支持超过原有1024颗的数量。"),
             new UpdateHistoryEntry("1.0.43","控制设置与吐球优化",
                 "· 摇杆灵敏度和响应速度改为百分比滑动条，新增按下或抬起分身设置。\n· 修复控制设置的行重叠、底部越界和选项文字换行，扩大滑动条触控区域。\n· 吐出孢子改为按需扩容，支持超过原有1024颗的数量，并修复扩容后的显示边界问题。"),
             new UpdateHistoryEntry("1.0.42","轮盘操作优化",

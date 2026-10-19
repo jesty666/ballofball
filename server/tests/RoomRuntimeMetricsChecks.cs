@@ -12,7 +12,7 @@ using Ball.RoomServer;
 using Google.Protobuf;
 using Microsoft.Extensions.Logging;
 
-internal static class RoomRuntimeMetricsChecks
+internal static partial class RoomRuntimeMetricsChecks
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static void Check(bool value, string message)

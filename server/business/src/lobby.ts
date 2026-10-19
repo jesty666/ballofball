@@ -141,9 +141,10 @@ export class HttpRoomHost implements RoomHost {
     const reply = await fetch(`${this.url}/internal/rooms`, { headers: { 'x-ball-internal-key': this.key },
       signal: AbortSignal.timeout(5000) });
     if (!reply.ok) throw new ApiError(503, 'room_host_unavailable');
-    const rooms = await reply.json() as { roomId: string; roomGeneration: number; requestId: string; spec: Record<string, unknown> }[];
+    const rooms = await reply.json() as { roomId: string; roomGeneration: number; requestId: string; spec: Record<string, unknown>; faulted?:boolean }[];
     const room = rooms.find(room => room.roomId === roomId && room.roomGeneration === generation && room.requestId === requestId);
     if (!room) return false;
+    if (room.faulted) throw new ApiError(503, 'room_host_unavailable');
     if (specification) {
       // C# supplies default fields (for example Seed) that older Node specs
       // omit. Compare every persisted field, including the complete roster.

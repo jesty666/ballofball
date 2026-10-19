@@ -367,7 +367,11 @@ namespace Ball.Runtime
             if (Knob != null) Knob.anchoredPosition = local-center;
             Vector2 direction = (local-center) / travel;
             float magnitude = direction.magnitude;
-            bool centered = magnitude < ControlSettings.TouchDragThreshold;
+            // Even at 100% sensitivity, a tap needs a small positional
+            // tolerance. A zero threshold classified the exact center as a
+            // drag and ReleaseTouch restored the previously latched direction.
+            float centerThreshold=Mathf.Max(3f/90f,ControlSettings.TouchDragThreshold);
+            bool centered = magnitude <= centerThreshold;
             if(!dragging && !centered)
             {
                 dragging=true;

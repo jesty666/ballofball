@@ -26,6 +26,7 @@ if (args.Contains("--feed-click")) { await FeedClickChecks.Run(); return; }
 if (args.Contains("--team-ai-difficulty")) { TeamAIDifficultyChecks.Run(); return; }
 if (args.Contains("--team-ai-evaluate")) { TeamAIEvaluation.Run(args.ElementAtOrDefault(Array.IndexOf(args,"--team-ai-evaluate")+1)??"work/team-ai-evaluation.json"); return; }
 
+if (args.Contains("--watch-chat")) { await MatchVoiceChecks.RunChat(); return; }
 if (args.Contains("--match-voice")) { await MatchVoiceChecks.Run(); return; }
 if (args.Contains("--udp-allocation")) { DatagramAllocationChecks.Run(); return; }
 if (args.Contains("--room-final-leaderboard")) { await RoomFinalLeaderboardChecks.Run(); return; }
@@ -90,6 +91,7 @@ if (args.Contains("--camera-view-client")) { await CameraViewClientChecks.Run();
 if (args.Contains("--camera-view-aoi")) { await CameraViewAoiChecks.Run(); return; }
 if (args.Contains("--checkpoint-scaling")) { CheckpointScalingProbe.Run(args.ElementAtOrDefault(Array.IndexOf(args, "--checkpoint-scaling") + 1) ?? "work/checkpoint-scaling.json"); return; }
 if (args.Contains("--checkpoint-runtime-metrics")) { await CheckpointRuntimeMetricsChecks.Run(); return; }
+if (args.Contains("--room-metrics-growth")) { await RoomRuntimeMetricsChecks.RunGrowth(); return; }
 if (args.Contains("--room-runtime-metrics")) { await RoomRuntimeMetricsChecks.Run(); return; }
 if (args.Contains("--rejoin-social")) { await RejoinSocialChecks.Run(); return; }
 if (args.Contains("--late-participation")) { await LateParticipationChecks.Run(); return; }
