@@ -72,9 +72,10 @@ export class SporeService {
       const query=view.query.trim().toLowerCase();
       matching=universe.filter(s=>{
         const has=s.id<5||owned.has(s.id),price=s.id===KING_MATCHA_MOOSE_ID?0:SPORE_PRICES[s.id]??0;
+        const name=s.id===KING_MATCHA_MOOSE_ID?'抹茶狍子':s.name,category=s.id===KING_MATCHA_MOOSE_ID?'forest':s.category??'classic';
         return (view.filter==='owned'?has:view.filter==='locked'?!has:view.filter==='achievements'?!!s.achievementTarget:price>0||s.id===KING_MATCHA_MOOSE_ID)&&
-          (view.category==='all'||(s.category??'classic')===view.category)&&
-          (!query||s.name.toLowerCase().includes(query)||s.resource.toLowerCase().includes(query)||String(s.id)===query);
+          (view.category==='all'||category===view.category)&&
+          (!query||name.toLowerCase().includes(query)||s.resource.toLowerCase().includes(query)||String(s.id)===query);
       });
       matching=[...matching].sort((a,b)=>view.sort==='priceAsc'?(SPORE_PRICES[a.id]??0)-(SPORE_PRICES[b.id]??0)||a.id-b.id:
         view.sort==='priceDesc'?(SPORE_PRICES[b.id]??0)-(SPORE_PRICES[a.id]??0)||a.id-b.id:
@@ -123,7 +124,7 @@ export class SporeService {
 
 
   purchase(accountId:string,id:number) {
-    if(!Number.isSafeInteger(id)||!SPORE_PRICES[id])throw new ApiError(400,'spore_not_for_sale');
+    if(!Number.isSafeInteger(id)||id===KING_MATCHA_MOOSE_ID||!SPORE_PRICES[id])throw new ApiError(400,'spore_not_for_sale');
     return this.database.transaction(async db=>{
       const collection=await this.read(accountId,db);
       // Permanent ownership is the idempotency key: retries after a lost HTTP

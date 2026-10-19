@@ -14,6 +14,8 @@ namespace Ball.Runtime
         // Player-facing release notes, newest first. Keep experimental models
         // and development-only validation details out of the shipped history.
         private static readonly UpdateHistoryEntry[] UpdateHistory={
+            new UpdateHistoryEntry("1.0.46","王者专属抹茶狍子",
+                "· 新增王者专属孢子「抹茶狍子」，达到王者或超神段位后自动解锁，可在魔法屋装备。\n· 孢子图片随安装包内置，首次使用无需下载资源包。\n· 优化轮盘回拉经过死区时的持续控制，保留高灵敏度下轻点松手停球。"),
             new UpdateHistoryEntry("1.0.45","轮盘与留言页优化",
                 "· 修复高灵敏度下轮盘轻点无法停球的问题，短按松手即可停止。\n· 重新设计个人资料留言页，优化留言卡片、作者标识、点赞和分页布局。"),
             new UpdateHistoryEntry("1.0.44","留言与观战消息",

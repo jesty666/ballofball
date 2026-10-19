@@ -84,6 +84,11 @@ namespace Ball.Editor
         public static void Verify()
         {
             TeamPresentationVerification.Verify();
+            var rewardSpore=Ball.Runtime.SporeCatalog.Icon(Ball.Runtime.SporeCatalog.KingMatchaMooseId);
+            if(!Ball.Runtime.SporeCatalog.ResourceReady(Ball.Runtime.SporeCatalog.KingMatchaMooseId)||rewardSpore==null||
+                !rewardSpore.texture.isReadable||rewardSpore.texture.GetPixels32().Length!=128*128)
+                throw new Exception("Bundled King reward spore must be readable for the world atlas");
+            Debug.Log("BALL_KING_REWARD_SPORE PASSED bundled readable pixels=16384");
             VerifyBusinessMutationGuard();
             VerifyProfileInput();
             float oneTick = NetworkInterpolation.SmoothSpan(MatchConfig.Step, 1, false);

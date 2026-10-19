@@ -40,6 +40,20 @@ test('remote purchases are durable and idempotent; loadouts accept the new IDs w
   assert.equal((await db.query("SELECT * FROM player_currency_ledger WHERE reason='spore_purchase'")).rows.length,1);
  }finally{await db.close();}
 });
+test('King matcha moose is granted at King rank and cannot be bought through its legacy shop ID',async()=>{
+ const db=await fixture(),service=new SporeService(db);try{
+  const locked=await service.page('p',{filter:'shop',query:'抹茶狍子',category:'forest'}),item=locked.items.find(s=>s.id===6152)!;
+  assert.equal(item.name,'抹茶狍子');assert.equal(item.price,0);assert.equal(item.owned,false);
+  assert.equal((await service.page('p',{filter:'shop',query:'6152',category:'snow'})).filteredTotal,0);
+  await assert.rejects(async()=>service.purchase('p',6152),/spore_not_for_sale/);
+  await assert.rejects(async()=>service.equip('p',6152),/spore_locked/);
+  await db.query("UPDATE player_rank_seasons SET points=61,peak_points=61 WHERE account_id='p'");
+  const unlocked=await service.page('p',{filter:'shop',query:'6152'});
+  assert.equal(unlocked.items.find(s=>s.id===6152)?.owned,true);
+  assert.equal(unlocked.items.find(s=>s.id===6152)?.progress,1);
+  await service.equip('p',6152);assert.equal((await service.loadouts(['p'])).get('p'),6152);
+ }finally{await db.close();}
+});
 test('achievement redemption checks only finished authoritative history, never debits beans and cannot grant twice',async()=>{
  const db=await fixture(),now=Date.now()+1000,service=new SporeService(db,()=>now),history=new HistoryService(db,()=>now);try{
   const reward=ALL_SPORES.find(s=>s.achievementMetric==='matches'&&s.achievementTarget===5)!;
