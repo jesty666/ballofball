@@ -12,7 +12,6 @@ namespace Ball.Network
         public const double MaxBufferSeconds = .16;
         public const double MaxExtrapolationSeconds = .06;
         public const double MaxOwnedLeadSeconds = .04;
-        private const int FeedCapacity = 1024;
         private const float TeleportDistance = 4f;
         private struct Pose
         {
@@ -68,9 +67,9 @@ namespace Ball.Network
         private readonly uint[] ownedCorrectionEpochs = new uint[16];
         private V2[] bodyCorrections, bodyRecoveryOrigins;
         private uint[] bodyCorrectionEpochs, bodyRecoveryEpochs;
-        private readonly V2[] feedCorrections = new V2[FeedCapacity], feedRecoveryOrigins = new V2[FeedCapacity];
-        private readonly uint[] feedCorrectionEpochs = new uint[FeedCapacity], feedRecoveryEpochs = new uint[FeedCapacity];
-        private int start, count, bodyCount, virusCount;
+        private V2[] feedCorrections = Array.Empty<V2>(), feedRecoveryOrigins = Array.Empty<V2>();
+        private uint[] feedCorrectionEpochs = Array.Empty<uint>(), feedRecoveryEpochs = Array.Empty<uint>();
+        private int start, count, bodyCount, feedCount, virusCount;
         private string roomId;
         private uint roomGeneration, sessionGeneration, subscriptionGeneration, baselineId, stateId;
         private uint epochSerial;
@@ -117,7 +116,7 @@ namespace Ball.Network
             if (scene == null || !scene.Ready || !Finite(localArrivalSeconds)) return;
             if (!SameIdentity(scene))
             {
-                Reset(); EnsureStorage(scene.Bodies.Length, scene.Viruses.Length);
+                Reset(); EnsureStorage(scene.Bodies.Length, scene.Pellets.Length - scene.Config.FoodCount, scene.Viruses.Length);
                 roomId = scene.RoomId; roomGeneration = scene.RoomGeneration;
                 sessionGeneration = scene.SessionGeneration; subscriptionGeneration = scene.SubscriptionGeneration;
                 baselineId = scene.BaselineId; observedSlot = scene.ObservedSlot; controlledSlot = scene.ControlledSlot;
@@ -130,12 +129,12 @@ namespace Ball.Network
             if (recover)
                 for (int i = 0; i < slots.Length; i++)
                 {
-                    if (i >= bodyCount && i < bodyCount + FeedCapacity) continue;
+                    if (i >= bodyCount && i < bodyCount + feedCount) continue;
                     recoveryEpochs[i] = slots[i].Active ? slots[i].Epoch : 0;
                     if (slots[i].Active) recoveryOrigins[i] = Sample(i) + slots[i].Correction;
                 }
             if (recover)
-                for (int n = 0; n < FeedCapacity; n++)
+                for (int n = 0; n < feedCount; n++)
                 {
                     Pose pose; V2 point;
                     bool visible = RawFeedSample(n, out pose, out point);
@@ -197,7 +196,7 @@ namespace Ball.Network
                 int spawn = body.Owner >= 0 && body.Owner < scene.SpawnVersions.Length ? scene.SpawnVersions[body.Owner] : 0;
                 CapturePose(snapshot, previousSnapshot, previousTime, i, body.Position, body.Velocity, body.Active, (uint)body.Generation, spawn, serverTime, body.Mass, 0, body.Owner);
             }
-            for (int i = 0; i < FeedCapacity; i++)
+            for (int i = 0; i < feedCount; i++)
             {
                 var feed = scene.Pellets[scene.Config.FoodCount + i];
                 // Main FixedScene advances feeds once with the full 40ms dt.
@@ -207,7 +206,7 @@ namespace Ball.Network
                     scene.FeedProducerSlots[i]);
             }
             for (int i = 0; i < virusCount; i++)
-                CapturePose(snapshot, previousSnapshot, previousTime, bodyCount + FeedCapacity + i, scene.Viruses[i], scene.VirusVelocity[i],
+                CapturePose(snapshot, previousSnapshot, previousTime, bodyCount + feedCount + i, scene.Viruses[i], scene.VirusVelocity[i],
                     scene.VirusActive[i], scene.VirusLifeGeneration(i), 0, serverTime);
             // Player-wide teammate centers share the remote-body playhead,
             // jitter buffer and lifecycle resets; they are never physics bodies.
@@ -215,13 +214,13 @@ namespace Ball.Network
             {
                 V2 position;
                 bool active = scene.TryGetTeamLocation(owner, out position);
-                CapturePose(snapshot, previousSnapshot, previousTime, bodyCount + FeedCapacity + virusCount + owner,
+                CapturePose(snapshot, previousSnapshot, previousTime, bodyCount + feedCount + virusCount + owner,
                     position, default, active, (uint)scene.SpawnVersions[owner], scene.SpawnVersions[owner], serverTime);
             }
             if (recover)
                 for (int i = 0; i < slots.Length; i++)
                 {
-                    if (i >= bodyCount && i < bodyCount + FeedCapacity) continue;
+                    if (i >= bodyCount && i < bodyCount + feedCount) continue;
                     var slot = slots[i];
                     if (!slot.Active || slot.Epoch != recoveryEpochs[i]) continue;
                     V2 error = recoveryOrigins[i] - Sample(i);
@@ -241,7 +240,7 @@ namespace Ball.Network
                     }
                 }
             if (recover)
-                for (int n = 0; n < FeedCapacity; n++)
+                for (int n = 0; n < feedCount; n++)
                 {
                     Pose pose; V2 point;
                     if (feedRecoveryEpochs[n] == 0 || !RawFeedSample(n, out pose, out point) || pose.Epoch != feedRecoveryEpochs[n]) continue;
@@ -291,7 +290,7 @@ namespace Ball.Network
             RenderServerTimeSeconds += elapsed * RenderClockRate;
             for (int i = 0; i < slots.Length; i++)
             {
-                if (i >= bodyCount && i < bodyCount + FeedCapacity) continue;
+                if (i >= bodyCount && i < bodyCount + feedCount) continue;
                 var slot = slots[i];
                 if (!slot.Active || slot.Correction.LengthSquared == 0) continue;
                 var latest = snapshots[(start + count - 1) % SnapshotCapacity].Poses[i];
@@ -302,7 +301,7 @@ namespace Ball.Network
                 slot.Correction = step >= distance ? new V2() : slot.Correction * ((distance - step) / distance);
                 slots[i] = slot;
             }
-            for (int n = 0; n < FeedCapacity; n++)
+            for (int n = 0; n < feedCount; n++)
             {
                 if (feedCorrections[n].LengthSquared == 0) continue;
                 Pose pose; V2 point;
@@ -435,7 +434,7 @@ namespace Ball.Network
         public bool TryFeedSample(int dynamicFeedIndex, out FeedPresentationSample sample)
         {
             sample = new FeedPresentationSample();
-            if (!initialized || dynamicFeedIndex < 0 || dynamicFeedIndex >= FeedCapacity) return false;
+            if (!initialized || dynamicFeedIndex < 0 || dynamicFeedIndex >= feedCount) return false;
             presented = true;
             Pose pose; V2 point;
             if (!RawFeedSample(dynamicFeedIndex, out pose, out point)) return false;
@@ -446,7 +445,7 @@ namespace Ball.Network
         }
         public bool BridgeFeedFromRendered(int dynamicFeedIndex,int lifeGeneration,V2 renderedPosition)
         {
-            if(!initialized || dynamicFeedIndex<0 || dynamicFeedIndex>=FeedCapacity ||
+            if(!initialized || dynamicFeedIndex<0 || dynamicFeedIndex>=feedCount ||
                 !Finite(renderedPosition.X) || !Finite(renderedPosition.Y)) return false;
             Pose pose; V2 point;
             if(!RawFeedSample(dynamicFeedIndex,out pose,out point) || pose.LifeGeneration!=lifeGeneration) return false;
@@ -484,7 +483,7 @@ namespace Ball.Network
         }
         private void SelectFeedSnapshots()
         {
-            // Every one of the 1024 feed slots uses the same frame bracket.
+            // Every dynamic feed slot uses the same frame bracket.
             // A commit changes stateId before post-capture recovery samples;
             // advancing the clock changes the other key. Reset clears refs.
             if (feedSelectionState == stateId && feedSelectionTime == RenderServerTimeSeconds) return;
@@ -499,13 +498,13 @@ namespace Ball.Network
         }
         public V2 VirusPosition(int index, V2 authority, uint lifeGeneration, bool active)
         {
-            return Position(bodyCount + FeedCapacity + index, authority, active, lifeGeneration);
+            return Position(bodyCount + feedCount + index, authority, active, lifeGeneration);
         }
         public bool TryTeamLocation(int owner, out V2 position)
         {
             position = default;
             if (!initialized || owner < 0 || owner >= bodyCount / 16) return false;
-            int index = bodyCount + FeedCapacity + virusCount + owner;
+            int index = bodyCount + feedCount + virusCount + owner;
             if (!slots[index].Active) return false;
             presented = true;
             position = Bound(Sample(index) + slots[index].Correction);
@@ -568,17 +567,23 @@ namespace Ball.Network
             return initialized && roomId == scene.RoomId && roomGeneration == scene.RoomGeneration &&
                 sessionGeneration == scene.SessionGeneration && subscriptionGeneration == scene.SubscriptionGeneration &&
                 baselineId == scene.BaselineId && observedSlot == scene.ObservedSlot && controlledSlot == scene.ControlledSlot &&
-                bodyCount == scene.Bodies.Length && virusCount == scene.Viruses.Length;
+                bodyCount == scene.Bodies.Length && feedCount == scene.Pellets.Length - scene.Config.FoodCount &&
+                virusCount == scene.Viruses.Length;
         }
-        private void EnsureStorage(int bodies, int viruses)
+        private void EnsureStorage(int bodies, int feeds, int viruses)
         {
-            bodyCount = bodies; virusCount = viruses;
+            bodyCount = bodies; feedCount = Math.Max(0, feeds); virusCount = viruses;
             if (bodyCorrections == null || bodyCorrections.Length != bodies)
             {
                 bodyCorrections = new V2[bodies]; bodyRecoveryOrigins = new V2[bodies];
                 bodyCorrectionEpochs = new uint[bodies]; bodyRecoveryEpochs = new uint[bodies];
             }
-            int total = bodies + FeedCapacity + viruses + bodies / 16;
+            if (feedCorrections.Length != feedCount)
+            {
+                feedCorrections = new V2[feedCount]; feedRecoveryOrigins = new V2[feedCount];
+                feedCorrectionEpochs = new uint[feedCount]; feedRecoveryEpochs = new uint[feedCount];
+            }
+            int total = bodies + feedCount + viruses + bodies / 16;
             if (slots != null && slots.Length == total) return;
             slots = new Slot[total]; recoveryOrigins = new V2[total]; recoveryEpochs = new uint[total];
             for (int i = 0; i < snapshots.Length; i++) snapshots[i] = new Snapshot { Poses = new Pose[total] };

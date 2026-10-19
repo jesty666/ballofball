@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Ball.Domain;
 using Ball.Network.V1;
 
 namespace Ball.Network
@@ -57,7 +58,7 @@ namespace Ball.Network
                         birth.ChildLifeGeneration == 0 || birth.ChildLifeGeneration > int.MaxValue ||
                         !parents.Add(birth.ParentSlot) || !children.Add(birth.ChildEntityId) ||
                         (receipt.Kind == ActionBirthKind.Split && (type != 1 || slot < owner * 16 + 1 || slot > (owner + 1) * 16 || slot == birth.ParentSlot + 1)) ||
-                        (receipt.Kind == ActionBirthKind.Feed && (type != 2 || slot <= foodCapacity || slot > foodCapacity + 1024)))
+                        (receipt.Kind == ActionBirthKind.Feed && (type != 2 || slot <= foodCapacity || slot > foodCapacity + MatchSimulation.MaxNetworkDynamicFeedSlots)))
                         throw new InvalidOperationException("Invalid action birth parent or child");
                     var mapping = new ActionBirthMapping { ParentSlot = birth.ParentSlot, ParentLifeGeneration = birth.ParentLifeGeneration,
                         ChildEntityId = birth.ChildEntityId, ChildLifeGeneration = birth.ChildLifeGeneration, PostStepAlive = birth.PostStepAlive };

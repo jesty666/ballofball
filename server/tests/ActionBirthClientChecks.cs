@@ -153,7 +153,8 @@ public static class ActionBirthClientChecks
             s.Receipts[2].AppliedTick = 0; s.Receipts[2].ActionClockMillis = 0; });
         Reject("parent outside owner", s => s.Receipts[1].Births[0].ParentSlot = 16);
         Reject("zero child life", s => s.Receipts[1].Births[0].ChildLifeGeneration = 0);
-        Reject("feed child outside capacity", s => s.Receipts[1].Births[0].ChildEntityId = (2ul << 32) | 1025);
+        Reject("feed child outside capacity", s => s.Receipts[1].Births[0].ChildEntityId =
+            (2ul << 32) | (uint)(MatchSimulation.MaxNetworkDynamicFeedSlots + 1));
         Reject("duplicate child/parent", s => s.Receipts[1].Births.Add(s.Receipts[1].Births[0].Clone()));
         Reject("wrong spawn", s => s.SpawnVersion++);
         Reject("feed ordinal not advanced", s => s.NextEmissionOrdinal = 2);

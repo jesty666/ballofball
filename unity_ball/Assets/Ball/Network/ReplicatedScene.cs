@@ -108,7 +108,7 @@ namespace Ball.Network
         private Dictionary<uint, PlayerView> players = new Dictionary<uint, PlayerView>();
         private Dictionary<ulong, Entity> stagingEntities = new Dictionary<ulong, Entity>();
         private Dictionary<uint, PlayerView> stagingPlayers = new Dictionary<uint, PlayerView>();
-        private const int MaxEntityRecords = 64 * 16 + 10000 + 1024 + 64;
+        private const int MaxEntityRecords = 64 * 16 + 10000 + MatchSimulation.MaxNetworkDynamicFeedSlots + 64;
         private readonly Stack<Entity> entityPool = new Stack<Entity>();
         private readonly Stack<PlayerView> playerPool = new Stack<PlayerView>();
         private readonly HashSet<ulong> changedEntities = new HashSet<ulong>();
@@ -154,7 +154,8 @@ namespace Ball.Network
             alpha = Math.Max(0, Math.Min(1, alpha));
             if (bodyPresentation == null || bodyPresentation.Length != Bodies.Length)
                 bodyPresentation = new PresentationPoint[Bodies.Length];
-            if (feedPresentation == null) feedPresentation = new PresentationPoint[1024];
+            int dynamicFeedCount = Math.Max(0, Pellets.Length - Config.FoodCount);
+            if (feedPresentation == null || feedPresentation.Length != dynamicFeedCount) feedPresentation = new PresentationPoint[dynamicFeedCount];
             if (virusPresentation == null) virusPresentation = new PresentationPoint[64];
             for (int i = 0; i < Bodies.Length; i++)
                 bodyPresentation[i] = new PresentationPoint { Active = Bodies[i].Active,
@@ -605,7 +606,7 @@ namespace Ball.Network
         {
             uint type = (uint)(entity.EntityId >> 32), slot = (uint)entity.EntityId;
             uint capacity = entity.Kind == EntityKind.Body ? (uint)(config.Players * 16) :
-                entity.Kind == EntityKind.Virus ? 64u : (uint)(config.FoodCount + 1024);
+                entity.Kind == EntityKind.Virus ? 64u : checked((uint)(config.FoodCount + MatchSimulation.MaxNetworkDynamicFeedSlots));
             uint expectedType = entity.Kind == EntityKind.Body ? 1u : entity.Kind == EntityKind.Virus ? 3u : 2u;
             if (entity.Kind < EntityKind.Body || entity.Kind > EntityKind.Virus || type != expectedType || slot < 1 || slot > capacity ||
                 entity.LifeGeneration < 1 || entity.LifeGeneration > int.MaxValue || entity.Mass < 1 || entity.Mass > 30000 * 1024u ||
@@ -625,13 +626,38 @@ namespace Ball.Network
         private void Allocate(MatchConfig config)
         {
             presentationCaptured = false;
-            Bodies = new Body[config.Players * 16]; Pellets = new Pellet[config.FoodCount + 1024];
-            FeedProducerSlots=new int[1024];for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
+            Bodies = new Body[config.Players * 16]; Pellets = new Pellet[config.FoodCount + MatchSimulation.InitialDynamicFeedCapacity];
+            FeedProducerSlots=new int[MatchSimulation.InitialDynamicFeedCapacity];for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
             Viruses = new V2[64]; VirusPrevious = new V2[64]; VirusVelocity = new V2[64]; VirusMass = new float[64]; VirusActive = new bool[64];
             SpawnVersions = new int[config.Players]; PlayerMass = new float[config.Players]; Names = new string[config.Players];
             RespawnSeconds = new float[config.Players]; TeamMass = new float[config.TeamCount]; TeamCenters = new V2[config.TeamCount];
             Array.Clear(virusKnown, 0, virusKnown.Length);
             StaticFoodVersion++;
+        }
+
+        private void EnsurePelletCapacity(int slot)
+        {
+            if (slot < Pellets.Length) return;
+            int requested = checked(slot - Config.FoodCount + 1);
+            int capacity = Math.Max(MatchSimulation.InitialDynamicFeedCapacity, Pellets.Length - Config.FoodCount);
+            while (capacity < requested)
+            {
+                int next = capacity < 1024 ? capacity * 2 : capacity + Math.Max(128, capacity / 2);
+                if (next <= capacity || next > MatchSimulation.MaxNetworkDynamicFeedSlots)
+                { capacity = MatchSimulation.MaxNetworkDynamicFeedSlots; break; }
+                capacity = next;
+            }
+            if (requested > capacity) throw new InvalidOperationException("Dynamic feed capacity exceeded");
+            var pellets = Pellets;
+            Array.Resize(ref pellets, Config.FoodCount + capacity);
+            Pellets = pellets;
+            int old = FeedProducerSlots.Length;
+            var producers = FeedProducerSlots;
+            Array.Resize(ref producers, capacity);
+            FeedProducerSlots = producers;
+            for (int i = old; i < capacity; i++) FeedProducerSlots[i] = -1;
+            if (presentationCaptured && (feedPresentation == null || feedPresentation.Length != capacity))
+                Array.Resize(ref feedPresentation, capacity);
         }
 
         private void Project(bool baseline, Dictionary<ulong, Entity> previousEntities)
@@ -646,6 +672,7 @@ namespace Ball.Network
             foreach (var entity in entities.Values)
             {
                 int slot = (int)(uint)entity.EntityId - 1;
+                if (entity.Kind == EntityKind.Food || entity.Kind == EntityKind.Feed) EnsurePelletCapacity(slot);
                 var position = new V2(entity.X / (float)coordinateScale, entity.Y / (float)coordinateScale);
                 var velocity = new V2(entity.VelocityX / (float)coordinateScale, entity.VelocityY / (float)coordinateScale);
                 float mass = entity.Mass / (float)massScale;

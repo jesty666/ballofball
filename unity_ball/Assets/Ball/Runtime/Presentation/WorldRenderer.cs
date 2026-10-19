@@ -398,9 +398,9 @@ namespace Ball.Runtime
         private V2[] renderedFeedPositions;
         private int[] renderedFeedLives;
         private bool[] renderedOwnedFeeds;
-        private readonly V2[] previousFeedPositions=new V2[1024];
-        private readonly int[] previousFeedLives=new int[1024];
-        private readonly bool[] previousOwnedFeeds=new bool[1024];
+        private V2[] previousFeedPositions=System.Array.Empty<V2>();
+        private int[] previousFeedLives=System.Array.Empty<int>();
+        private bool[] previousOwnedFeeds=System.Array.Empty<bool>();
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         public bool TryGetFeedPosition(int index,out int life,out V2 position)
         {
@@ -660,7 +660,9 @@ namespace Ball.Runtime
             Rect visible=new Rect(view.x-halfX-.8f,view.y-halfY-.8f,halfX*2+1.6f,halfY*2+1.6f);
             int dynamicCount=simulation.Pellets.Length-simulation.Config.FoodCount;
             if(renderedFeedLives==null||renderedFeedLives.Length!=dynamicCount)
-            { renderedFeedLives=new int[dynamicCount]; renderedFeedPositions=new V2[dynamicCount]; renderedOwnedFeeds=new bool[dynamicCount]; }
+            { System.Array.Resize(ref renderedFeedLives,dynamicCount); System.Array.Resize(ref renderedFeedPositions,dynamicCount); System.Array.Resize(ref renderedOwnedFeeds,dynamicCount); }
+            if(previousFeedLives.Length!=dynamicCount)
+            { System.Array.Resize(ref previousFeedLives,dynamicCount); System.Array.Resize(ref previousFeedPositions,dynamicCount); System.Array.Resize(ref previousOwnedFeeds,dynamicCount); }
             System.Array.Copy(renderedFeedPositions,previousFeedPositions,dynamicCount);
             System.Array.Copy(renderedFeedLives,previousFeedLives,dynamicCount);
             System.Array.Copy(renderedOwnedFeeds,previousOwnedFeeds,dynamicCount);

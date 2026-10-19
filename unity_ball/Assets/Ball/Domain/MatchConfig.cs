@@ -21,6 +21,7 @@ namespace Ball.Domain
         public readonly bool HumanTeammateSupport;
         public readonly bool HumanSupportGrowthCycle;
         public readonly bool IndependentBotTeams;
+        public readonly bool DynamicFeedExpansion;
         public readonly BotDifficulty AIDifficulty;
         public readonly int MinimumViruses;
         public readonly int RespawnProtectionTicks;
@@ -31,7 +32,7 @@ namespace Ball.Domain
         // Old room/checkpoint and diagnostic images used sixty slots. New
         // game admission is capped at MaxFreePlayers by the room registry.
         public const int MaxLegacyFreePlayers = 60;
-        public MatchConfig(GameMode mode, int seed = 1973, float duration = 900, int players = 40, int foodCount = -1, float playerStartMass = 100, int[] teamIds = null, SceneRoster sceneRoster = null, bool uniformStartMass = false, bool allowLegacyTeamCapacity = false, int respawnProtectionSeconds = 3, bool feedStopsAtBoundary = true, bool humanTeammateSupport = true, bool humanSupportGrowthCycle = true, bool independentBotTeams = true, int minimumViruses = -1, BotDifficulty aiDifficulty = BotDifficulty.Legacy)
+        public MatchConfig(GameMode mode, int seed = 1973, float duration = 900, int players = 40, int foodCount = -1, float playerStartMass = 100, int[] teamIds = null, SceneRoster sceneRoster = null, bool uniformStartMass = false, bool allowLegacyTeamCapacity = false, int respawnProtectionSeconds = 3, bool feedStopsAtBoundary = true, bool humanTeammateSupport = true, bool humanSupportGrowthCycle = true, bool independentBotTeams = true, int minimumViruses = -1, BotDifficulty aiDifficulty = BotDifficulty.Legacy, bool dynamicFeedExpansion = true)
         {
             if(foodCount==-1)foodCount=mode==GameMode.Teams?3400:mode==GameMode.Free?3000:2850;
             if(minimumViruses==-1)minimumViruses=mode==GameMode.Teams?18:mode==GameMode.Free?14:8;
@@ -58,6 +59,7 @@ namespace Ball.Domain
             IndependentBotTeams = mode == GameMode.Teams && independentBotTeams;
             AIDifficulty = aiDifficulty;
             MinimumViruses = minimumViruses;
+            DynamicFeedExpansion = dynamicFeedExpansion;
             RespawnProtectionTicks = respawnProtectionSeconds * 25;
         }
 

@@ -152,7 +152,11 @@ public sealed partial class RoomActor : IAsyncDisposable
             humanSupportGrowthCycle: checkpoint is null || checkpoint.HumanSupportGrowthCycle==true,
             independentBotTeams: checkpoint is null || checkpoint.IndependentBotTeams==true,
             minimumViruses: checkpoint is null ? (spec.Mode=="teams"?18:14) : checkpoint.MinimumViruses??8,
-            aiDifficulty: (BotDifficulty)(checkpoint is null ? spec.AiDifficulty : checkpoint.AIDifficulty??0)));
+            aiDifficulty: (BotDifficulty)(checkpoint is null ? spec.AiDifficulty : checkpoint.AIDifficulty??0),
+            // Checkpoints written before the dynamic-feed flag existed are
+            // fixed-capacity snapshots. Only an explicit true opts into the
+            // new pool-growth policy; a new room still uses it by default.
+            dynamicFeedExpansion: checkpoint is null || checkpoint.DynamicFeedExpansion == true));
         this.replayAudit = replayAudit;
         replayIdentities = replayAudit is null ? null : new SimulationInputIdentity[simulation.Config.Players];
         for (int slot = 0; slot < spec.Players; slot++) simulation.SetHumanControlled(slot, false);

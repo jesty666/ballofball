@@ -75,6 +75,7 @@ if (args.Contains("--owned-presentation-bridge")) { OwnedPresentationBridgeCheck
 if (args.Contains("--owned-merge-prediction")) { OwnedMergePredictionChecks.Run(); return; }
 if (args.Contains("--action-birth-wire")) { await ActionBirthWireChecks.Run(); return; }
 if (args.Contains("--action-birth-client")) { await ActionBirthClientChecks.Run(); return; }
+if (args.Contains("--dynamic-feed-capacity")) { DynamicFeedCapacityChecks.Run(); return; }
 if (args.Contains("--prediction-birth-ledger")) { PredictionBirthLedgerChecks.Run(); return; }
 if (args.Contains("--prediction-birth-ledger-reuse")) { PredictionBirthLedgerReuseChecks.Run(); return; }
 if (args.Contains("--simulation-action-trace-copy")) { SimulationActionTraceCopyChecks.Run(); return; }
@@ -168,6 +169,7 @@ OwnedPresentationBridgeChecks.Run();
 OwnedMergePredictionChecks.Run();
 await ActionBirthWireChecks.Run();
 await ActionBirthClientChecks.Run();
+DynamicFeedCapacityChecks.Run();
 PredictionBirthLedgerChecks.Run();
 PredictionBirthLedgerReuseChecks.Run();
 SimulationActionTraceCopyChecks.Run();

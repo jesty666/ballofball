@@ -34,9 +34,9 @@ namespace Ball.Network
         private readonly int[] replayBodyLives = new int[16];
         private readonly SimulationActionAttempt[] replayAttempts = new SimulationActionAttempt[SimulationActionTrace.MaxAttempts];
         private readonly SimulationBirth[] replayBirths = new SimulationBirth[SimulationActionTrace.MaxBirths];
-        private readonly ulong[] replayFeedIdentities = new ulong[1024];
-        private readonly int[] replayFeedLives = new int[1024];
-        private readonly PredictedFeedSample[] actionFeedSamples = new PredictedFeedSample[1152];
+        private ulong[] replayFeedIdentities = Array.Empty<ulong>();
+        private int[] replayFeedLives = Array.Empty<int>();
+        private PredictedFeedSample[] actionFeedSamples = Array.Empty<PredictedFeedSample>();
         private PlayerCommand verifiedControl;
         private ActionBirthState actionState;
         private bool actionsEnabled;
@@ -130,6 +130,7 @@ namespace Ball.Network
         private void BeginActionReplay()
         {
             if (!actionsEnabled) return;
+            EnsureActionFeedStorage(simulation.PredictedFeedCapacity);
             replaySplitIndex=0; replayFeedStream=actionState.FeedStreamSeq; replayEmissionOrdinal=actionState.NextEmissionOrdinal;
             Array.Clear(replayFeedIdentities,0,replayFeedIdentities.Length); Array.Clear(replayFeedLives,0,replayFeedLives.Length);
             for (int slot=0;slot<16;slot++)
@@ -161,6 +162,7 @@ namespace Ball.Network
         }
         private void CaptureReplayBirths()
         {
+            EnsureActionFeedStorage(simulation.PredictedFeedCapacity);
             simulation.CopyActionTrace(replayAttempts,replayBirths,out int attemptCount,out int birthCount);
             for (int n=0;n<birthCount;n++)
             {
@@ -226,6 +228,7 @@ namespace Ball.Network
         }
         private void SampleActionFeeds(int steps,float alpha,int confirmedSteps,float confirmedAlpha,double elapsed,bool wasSampling)
         {
+            EnsureActionFeedStorage(simulation.PredictedFeedCapacity + confirmedFeeds.Count);
             actionFeedCount=0;
             for (int slot=0;slot<simulation.PredictedFeedCapacity;slot++)
             {
@@ -271,6 +274,34 @@ namespace Ball.Network
             var visual=Visual(identity,authority.Tick*.04);
             actionFeedSamples[actionFeedCount++]=new PredictedFeedSample { VisualIdentity=identity,EntityId=entity,
                 LifeGeneration=life,Position=SmoothAction(visual,position,feed.Velocity,elapsed,wasSampling),Mass=feed.Mass,Color=feed.Color };
+        }
+        private void EnsureActionFeedStorage(int requested)
+        {
+            if (requested < 1) requested = 1;
+            int capacity = replayFeedIdentities.Length;
+            if (capacity < requested)
+            {
+                capacity = Math.Max(128, capacity);
+                while (capacity < requested)
+                {
+                    int next = capacity < 1024 ? capacity * 2 : capacity + Math.Max(128, capacity / 2);
+                    if (next <= capacity) { capacity = requested; break; }
+                    capacity = next;
+                }
+                Array.Resize(ref replayFeedIdentities, capacity);
+                Array.Resize(ref replayFeedLives, capacity);
+            }
+            if (actionFeedSamples.Length < requested)
+            {
+                int sampleCapacity = Math.Max(actionFeedSamples.Length, 128);
+                while (sampleCapacity < requested)
+                {
+                    int next = sampleCapacity < 1024 ? sampleCapacity * 2 : sampleCapacity + Math.Max(128, sampleCapacity / 2);
+                    if (next <= sampleCapacity) { sampleCapacity = requested; break; }
+                    sampleCapacity = next;
+                }
+                Array.Resize(ref actionFeedSamples, sampleCapacity);
+            }
         }
         public PredictedFeedSample ActionFeedSample(int index)
         { if (!ActionPredictionActive || index<0 || index>=actionFeedCount) throw new ArgumentOutOfRangeException("index"); return actionFeedSamples[index]; }

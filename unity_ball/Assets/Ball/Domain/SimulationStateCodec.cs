@@ -23,6 +23,7 @@ namespace Ball.Domain
         private const string HumanGrowthSuffix = "-humanfeed-cycle1";
         private const string IndependentBotsSuffix = "-independentbots1", VirusCountPrefix = "-viruses";
         private const string TeamBotsPrefix="-teambots1-";
+        private const string DynamicFeedSuffix = "-dynamicfeeds1";
         public static byte[] Digest(byte[] bytes) { using (var sha = SHA256.Create()) return sha.ComputeHash(bytes); }
         internal static void RequireDigest(byte[] digest)
         { if (digest == null || digest.Length != 32) throw new ArgumentException("A SHA256 digest is required"); }
@@ -50,6 +51,7 @@ namespace Ball.Domain
                 (c.HumanSupportGrowthCycle?HumanGrowthSuffix:HumanSupportSuffix));
             if(c.IndependentBotTeams)version=Utf8.GetBytes(Utf8.GetString(version)+IndependentBotsSuffix);
             if(c.AIDifficulty!=BotDifficulty.Legacy)version=Utf8.GetBytes(Utf8.GetString(version)+TeamBotsPrefix+((int)c.AIDifficulty).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if(c.DynamicFeedExpansion)version=Utf8.GetBytes(Utf8.GetString(version)+DynamicFeedSuffix);
             if(c.MinimumViruses!=8)version=Utf8.GetBytes(Utf8.GetString(version)+VirusCountPrefix+c.MinimumViruses.ToString(System.Globalization.CultureInfo.InvariantCulture));
             w.Write(version.Length); w.Write(version); w.Write(MatchConfig.Step);
             w.Write((int)c.Mode); w.Write(c.Players); w.Write(c.FoodCount); w.Write(c.Seed);
@@ -78,6 +80,8 @@ namespace Ball.Domain
                     throw new InvalidDataException("Unsupported virus population rule");
                 rules=rules.Substring(0,virusAt);
             }
+            bool dynamicFeeds=rules.EndsWith(DynamicFeedSuffix,StringComparison.Ordinal);
+            if(dynamicFeeds)rules=rules.Substring(0,rules.Length-DynamicFeedSuffix.Length);
             int difficulty=0,botAt=rules.LastIndexOf(TeamBotsPrefix,StringComparison.Ordinal);
             if(botAt>=0)
             {
@@ -118,7 +122,7 @@ namespace Ball.Domain
                 teamMode && (!defaults || roster != null) ? external : null, roster, uniform,
                 teamMode && (players > TeamRules.TeamCount * TeamRules.MaxMembersPerTeam || teams > TeamRules.TeamCount),
                 rules == MatchSimulation.SimulationVersion || rules == MatchSimulation.FeedStopSimulationVersion ? 2 : 3,
-                rules == MatchSimulation.ReplayRulesVersion || rules == MatchSimulation.FeedStopSimulationVersion,humanSupport,growthCycle,independentBots,minimumViruses,(BotDifficulty)difficulty);
+                rules == MatchSimulation.ReplayRulesVersion || rules == MatchSimulation.FeedStopSimulationVersion,humanSupport,growthCycle,independentBots,minimumViruses,(BotDifficulty)difficulty,dynamicFeeds);
             if (result.Players != players || result.WorldSize != world || result.TeamCount != teams)
                 throw new InvalidDataException("Replay configuration does not reconstruct exactly");
             for (int i = 0; i < players; i++) if (result.PlayerIds[i] != ids[i] || result.TeamId(i) != compact[i] || result.ExternalTeamId(i) != external[i])
@@ -186,7 +190,7 @@ namespace Ball.Domain
         }
         private static MatchSimulationCheckpoint ReadState(BinaryReader r, MatchConfig config)
         {
-            int n = config.Players, t = config.TeamCount, b = n * MatchConfig.MaxFragments, p = config.FoodCount + 1024;
+            int n = config.Players, t = config.TeamCount, b = n * MatchConfig.MaxFragments;
             var c = new MatchSimulationCheckpoint();
             c.HumanTeammateSupport = config.HumanTeammateSupport;
             c.HumanSupportGrowthCycle = config.HumanSupportGrowthCycle;
@@ -201,7 +205,7 @@ namespace Ball.Domain
             c.Generation = r.ReadInt32();
             c.WorldEntityGeneration = r.ReadInt32();
             c.Bodies = ReadBodies(r, b);
-            c.Pellets = ReadPellets(r, p);
+            c.Pellets = ReadPellets(r, config.FoodCount, MatchSimulation.MaxNetworkDynamicFeedSlots);
             c.Viruses = ReadVectors(r, 64);
             c.VirusPrevious = ReadVectors(r, 64);
             c.VirusVelocity = ReadVectors(r, 64);
@@ -451,9 +455,11 @@ namespace Ball.Domain
             { WriteVector(w, p.Position); WriteVector(w, p.Previous); WriteVector(w, p.Velocity);
                 w.Write(p.Mass); w.Write(p.Active); w.Write(p.Color); w.Write(p.SpawnTick); w.Write(p.LifeGeneration); }
         }
-        private static Pellet[] ReadPellets(BinaryReader r, int n)
+        private static Pellet[] ReadPellets(BinaryReader r, int minimum, int maximumDynamic)
         {
-            ReadCount(r, n); var a = new Pellet[n]; for (int i = 0; i < n; i++)
+            int n = ReadLength(r, checked(minimum + maximumDynamic));
+            if (n < minimum) throw new InvalidDataException("Replay pellet storage omits static food");
+            var a = new Pellet[n]; for (int i = 0; i < n; i++)
                 a[i] = new Pellet { Position = ReadVector(r), Previous = ReadVector(r), Velocity = ReadVector(r), Mass = ReadFloat(r),
                     Active = ReadBool(r), Color = r.ReadInt32(), SpawnTick = r.ReadInt32(), LifeGeneration = r.ReadInt32() }; return a;
         }

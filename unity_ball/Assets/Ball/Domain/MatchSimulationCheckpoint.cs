@@ -12,6 +12,7 @@ namespace Ball.Domain
         // split/merge history from which to recover their original meaning.
         public int PhysicsRevision;
         public bool? FeedStopsAtBoundary;
+        public bool? DynamicFeedExpansion;
         public bool? HumanTeammateSupport;
         public bool? HumanSupportGrowthCycle;
         public bool? IndependentBotTeams;
@@ -110,6 +111,7 @@ namespace Ball.Domain
             return new MatchSimulationCheckpoint {
                 PhysicsRevision = MatchSimulation.PhysicsRevision,
                 FeedStopsAtBoundary = Config.FeedStopsAtBoundary,
+                DynamicFeedExpansion = Config.DynamicFeedExpansion,
                 HumanTeammateSupport = Config.HumanTeammateSupport,
                 HumanSupportGrowthCycle = Config.HumanSupportGrowthCycle,
                 IndependentBotTeams = Config.IndependentBotTeams, MinimumViruses = Config.MinimumViruses,
@@ -154,6 +156,8 @@ namespace Ball.Domain
                 throw new ArgumentException("Checkpoint bot/virus rules differ from configuration",nameof(checkpoint));
             if(checkpoint!=null&&(checkpoint.HumanSupportGrowthCycle==true)!=Config.HumanSupportGrowthCycle)
                 throw new ArgumentException("Checkpoint support growth cycle differs from configuration",nameof(checkpoint));
+            if(checkpoint!=null&&checkpoint.DynamicFeedExpansion.HasValue&&checkpoint.DynamicFeedExpansion.Value!=Config.DynamicFeedExpansion)
+                throw new ArgumentException("Checkpoint feed storage policy differs from configuration",nameof(checkpoint));
             if(checkpoint!=null&&checkpoint.HumanTeammateSupport.HasValue&&checkpoint.HumanTeammateSupport.Value!=Config.HumanTeammateSupport)
                 throw new ArgumentException("Checkpoint human support rule differs from configuration",nameof(checkpoint));
             if(checkpoint!=null&&checkpoint.FeedStopsAtBoundary.HasValue&&checkpoint.FeedStopsAtBoundary.Value!=Config.FeedStopsAtBoundary)
@@ -164,7 +168,9 @@ namespace Ball.Domain
             if (checkpoint.PhysicsRevision != PhysicsRevision && !legacyFinished)
                 throw new ArgumentException("Checkpoint physics revision is incompatible with the native scene clock rules", "checkpoint");
             CheckLength(checkpoint.Bodies, Bodies.Length, "Bodies");
-            CheckLength(checkpoint.Pellets, Pellets.Length, "Pellets");
+            if (checkpoint.Pellets == null || checkpoint.Pellets.Length < Config.FoodCount)
+                throw new ArgumentException("Pellets length does not include static food", "checkpoint");
+            EnsureDynamicFeedCapacity(checkpoint.Pellets.Length - Config.FoodCount);
             CheckLength(checkpoint.Viruses, Viruses.Length, "Viruses");
             CheckLength(checkpoint.VirusPrevious, VirusPrevious.Length, "VirusPrevious");
             CheckLength(checkpoint.VirusVelocity, VirusVelocity.Length, "VirusVelocity");
@@ -219,12 +225,14 @@ namespace Ball.Domain
             }
 
             if(checkpoint.FeedProducerSlots!=null) {
-                CheckLength(checkpoint.FeedProducerSlots,FeedProducerSlots.Length,"FeedProducerSlots");
+                if (checkpoint.FeedProducerSlots.Length != checkpoint.Pellets.Length - Config.FoodCount)
+                    throw new ArgumentException("FeedProducerSlots length does not match checkpoint pellets", "checkpoint");
                 foreach(int owner in checkpoint.FeedProducerSlots)if(owner< -1||owner>=Config.Players)
                     throw new ArgumentException("Invalid feed producer", "checkpoint");
             }
-            for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=checkpoint.FeedProducerSlots==null?-1:checkpoint.FeedProducerSlots[i];
-            Array.Copy(checkpoint.Bodies, Bodies, Bodies.Length); Array.Copy(checkpoint.Pellets, Pellets, Pellets.Length);
+            for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
+            if(checkpoint.FeedProducerSlots!=null)Array.Copy(checkpoint.FeedProducerSlots, FeedProducerSlots, checkpoint.FeedProducerSlots.Length);
+            Array.Clear(Pellets, 0, Pellets.Length); Array.Copy(checkpoint.Bodies, Bodies, Bodies.Length); Array.Copy(checkpoint.Pellets, Pellets, checkpoint.Pellets.Length);
             Array.Copy(checkpoint.Viruses, Viruses, Viruses.Length); Array.Copy(checkpoint.VirusPrevious, VirusPrevious, VirusPrevious.Length);
             Array.Copy(checkpoint.VirusVelocity, VirusVelocity, VirusVelocity.Length); Array.Copy(checkpoint.VirusMass, VirusMass, VirusMass.Length);
             Array.Copy(checkpoint.VirusActive, VirusActive, VirusActive.Length); Array.Copy(checkpoint.VirusGenerations, VirusGenerations, VirusGenerations.Length);

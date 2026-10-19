@@ -35,7 +35,7 @@ internal static class FeedPresentationChecks
     private static void BirthTrace(int fps, string label, Func<int,double> delay, Func<int,bool> lost)
     {
         var fixture=new Fixture(2000); var presentation=new NetworkPresentation();
-        var pending=new List<Pending>(); var tracked=new Tracked[1024];
+        var pending=new List<Pending>(); var tracked=new Tracked[MatchSimulation.InitialDynamicFeedCapacity];
         var observedBirths=new Dictionary<int,double>();
         int tick=1,oldFrozen=0,newFrozen=0,newIntervals=0,seen=0,visible=0,peakBodies=0;
         float maxSpeed=0,maxAuthorityWallSpeed=0; long cappedIntervals=0;
@@ -56,9 +56,11 @@ internal static class FeedPresentationChecks
                 if(delivered.View.Tick<=fixture.Scene.ServerTick&&fixture.Scene.Ready) continue;
                 fixture.Deliver(delivered.View);
                 presentation.Capture(fixture.Scene,delivered.Arrival);
-                for(int i=0;i<1024;i++)
+                int deliveredFeedCount=fixture.Scene.Pellets.Length-fixture.Scene.Config.FoodCount;
+                if(tracked.Length<deliveredFeedCount) Array.Resize(ref tracked,deliveredFeedCount);
+                for(int i=0;i<deliveredFeedCount;i++)
                 {
-                    var feed=fixture.Scene.Pellets[i];
+                    var feed=fixture.Scene.Pellets[fixture.Scene.Config.FoodCount+i];
                     if(!feed.Active) { if(tracked[i]!=null) { tracked[i].NewVisible=false; tracked[i].OldVisible=false; } continue; }
                     if(tracked[i]==null||tracked[i].Life!=feed.LifeGeneration)
                     {
@@ -72,9 +74,11 @@ internal static class FeedPresentationChecks
             if(!fixture.Scene.Ready) continue;
             presentation.Advance(now);
             _=presentation.BodyPosition(0,fixture.Scene.Bodies[0]);
-            for(int i=0;i<1024;i++)
+            int feedCount=fixture.Scene.Pellets.Length-fixture.Scene.Config.FoodCount;
+            if(tracked.Length<feedCount) Array.Resize(ref tracked,feedCount);
+            for(int i=0;i<feedCount;i++)
             {
-                var feed=fixture.Scene.Pellets[i];
+                var feed=fixture.Scene.Pellets[fixture.Scene.Config.FoodCount+i];
                 bool drawn=presentation.TryFeedSample(i,out var sample);
                 V2 point=sample.Position;
                 if(drawn)

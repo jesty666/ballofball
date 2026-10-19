@@ -32,6 +32,12 @@ namespace Ball.Domain
         private const int OfficialMergeDelayReceiverSecondsPerRadius = 8;
         private const int OfficialMergeDelaySiblingSecondsPerRadius = 2;
         private const long NativeFixScale = 1L << 20;
+        // qcore starts with a small feed object pool and grows it when the
+        // active scene exhausts the pool. The array remains reusable so normal
+        // play does not allocate on every feed birth.
+        public const int InitialDynamicFeedCapacity = 128;
+        public const int LegacyDynamicFeedCapacity = 1024;
+        public const int MaxNetworkDynamicFeedSlots = 10000;
         public readonly MatchConfig Config;
         // Assigned by the Unity runtime only in development builds. Keeping
         // diagnostics as a callback leaves the deterministic domain assembly
@@ -39,7 +45,7 @@ namespace Ball.Domain
         public Action<string> DebugTrace;
         private int debugTraceBudget = 128;
         public readonly Body[] Bodies;
-        public readonly Pellet[] Pellets;
+        public Pellet[] Pellets { get; private set; }
         public readonly V2[] Viruses;
         public readonly V2[] VirusPrevious, VirusVelocity;
         public readonly float[] VirusMass;
@@ -94,16 +100,19 @@ namespace Ball.Domain
         private readonly int[] splitBallOrder;
         // Cosmetic provenance only. It never participates in physics/replay
         // bytes; unknown legacy feeds use -1. Slots are overwritten on birth.
-        public readonly int[] FeedProducerSlots = new int[1024];
+        public int[] FeedProducerSlots { get; private set; }
         private readonly V2[] wheelBreakAxes;
 
         public MatchSimulation(MatchConfig config)
         {
-            for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
             Config = config; Phase = MatchPhase.Playing; random = new Random(config.Seed);
             InitializePlayerStatistics();
             Bodies = new Body[config.Players * MatchConfig.MaxFragments];
-            Pellets = new Pellet[config.FoodCount + 1024]; Viruses = new V2[64];
+            int dynamicFeedCapacity = config.DynamicFeedExpansion ? InitialDynamicFeedCapacity : LegacyDynamicFeedCapacity;
+            Pellets = new Pellet[config.FoodCount + dynamicFeedCapacity];
+            FeedProducerSlots = new int[dynamicFeedCapacity];
+            for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
+            Viruses = new V2[64];
             VirusPrevious=new V2[64]; VirusVelocity=new V2[64]; VirusMass=new float[64]; VirusActive=new bool[64];
             VirusGenerations=new int[64];
             PlayerMass = new float[config.Players]; TeamMass = new float[config.TeamCount]; TeamCenters = new V2[config.TeamCount]; directions = new V2[config.Players];
@@ -526,7 +535,37 @@ namespace Ball.Domain
             return -1;
         }
         private int FreePelletSlot()
-        { for (int i = Config.FoodCount; i < Pellets.Length; i++) if (!Pellets[i].Active) return i; return -1; }
+        {
+            for (int i = Config.FoodCount; i < Pellets.Length; i++) if (!Pellets[i].Active) return i;
+            if (!Config.DynamicFeedExpansion) return -1;
+            int oldLength = Pellets.Length;
+            EnsureDynamicFeedCapacity(FeedProducerSlots.Length + 1);
+            return oldLength;
+        }
+        private void EnsureDynamicFeedCapacity(int requested)
+        {
+            if (requested <= FeedProducerSlots.Length) return;
+            if (!Config.DynamicFeedExpansion)
+                throw new InvalidOperationException("Dynamic feed expansion is disabled");
+            if (requested > MaxNetworkDynamicFeedSlots)
+                throw new InvalidOperationException("Dynamic feed capacity exceeded");
+            int capacity = Math.Max(InitialDynamicFeedCapacity, FeedProducerSlots.Length);
+            while (capacity < requested)
+            {
+                int next = capacity < 1024 ? capacity * 2 : capacity + Math.Max(128, capacity / 2);
+                if (next <= capacity || next > MaxNetworkDynamicFeedSlots) { capacity = MaxNetworkDynamicFeedSlots; break; }
+                capacity = next;
+            }
+            var pellets = Pellets;
+            Array.Resize(ref pellets, Config.FoodCount + capacity);
+            Pellets = pellets;
+            int old = FeedProducerSlots.Length;
+            var producers = FeedProducerSlots;
+            Array.Resize(ref producers, capacity);
+            FeedProducerSlots = producers;
+            for (int i = old; i < capacity; i++) FeedProducerSlots[i] = -1;
+            foodGrid.EnsureCapacity(Pellets.Length);
+        }
         private int FreeVirusSlot()
         { for (int i = 0; i < VirusActive.Length; i++) if (!VirusActive[i]) return i; return -1; }
         private void Split(int owner, V2 direction, float requestedRatio)
@@ -660,7 +699,8 @@ namespace Ball.Domain
                 if(axis.LengthSquared<.001f) continue;
                 if (DebugTrace != null && debugTraceBudget > 0)
                     Trace("feed tick="+Tick+" body="+i+" targetRelative="+(targetRelativeFeed?1:0)+" pos="+Bodies[i].Position.X.ToString("0.###")+","+Bodies[i].Position.Y.ToString("0.###")+" target="+movementTargets[Bodies[i].Owner].X.ToString("0.###")+","+movementTargets[Bodies[i].Owner].Y.ToString("0.###")+" axis="+axis.X.ToString("0.###")+","+axis.Y.ToString("0.###"));
-                for (int p = Config.FoodCount; p < Pellets.Length; p++) if (!Pellets[p].Active)
+                int p = FreePelletSlot();
+                if (p >= Config.FoodCount)
                 {
                     Bodies[i].Mass -= 14;
                     // BallPlayer::Feed places the new feed on the parent's
@@ -680,7 +720,7 @@ namespace Ball.Domain
                     Pellets[p] = new Pellet { Active = true, Mass = 14, Color = (Config.Mode == GameMode.Teams ? Team(owner) : owner) % 6,
                         Position=birth,Previous=birth,Velocity=launch,SpawnTick=Tick,LifeGeneration=++worldEntityGeneration };
                     RecordBirth(owner, birthAttempt, i, Bodies[i].Generation, p, Pellets[p].LifeGeneration);
-                    FoodVersion++; break;
+                    FoodVersion++;
                 }
             }
         }
