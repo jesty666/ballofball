@@ -28,6 +28,12 @@ namespace Ball.Runtime
             get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.joystickResponseSpeed",3),1,5); }
             set { PlayerPrefs.SetInt("controls.joystickResponseSpeed",Mathf.Clamp(value,1,5)); PlayerPrefs.Save(); }
         }
+        // Official JostickOffset changes the movement command send cadence.
+        // Keep the middle setting at the native 40 ms baseline.
+        public static float JoystickResponseInterval
+        {
+            get { return Mathf.Lerp(.08f,.02f,(JoystickResponseSpeed-1)/4f); }
+        }
         public static int ArrowTurnSpeed
         {
             get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.arrowTurnSpeed",3),1,5); }

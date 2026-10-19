@@ -981,9 +981,9 @@ namespace Ball.Runtime
                 if(ui.HasSettings)
                 {
                     networkHeartbeat+=Time.unscaledDeltaTime;
-                    if(networkHeartbeat>=MatchConfig.Step)
+                    if(networkHeartbeat>=ControlSettings.JoystickResponseInterval)
                     {
-                        networkHeartbeat%=MatchConfig.Step;
+                        networkHeartbeat%=ControlSettings.JoystickResponseInterval;
                         PlayerCommand steering=input.SteeringOnlyCommand();
                         networkPrediction.SetCommand(steering); roomConnection.Submit(steering);
                     }
@@ -991,9 +991,9 @@ namespace Ball.Runtime
                 else
                 {
                     input.FastHeldFeed=roomConnection.HeldFeed80Enabled;input.FeedClicksEnabled=roomConnection.FeedClicksEnabled;input.Poll(); networkHeartbeat+=Time.unscaledDeltaTime;
-                    if(networkHeartbeat>=MatchConfig.Step)
+                    if(networkHeartbeat>=ControlSettings.JoystickResponseInterval)
                     {
-                        networkHeartbeat%=MatchConfig.Step;
+                        networkHeartbeat%=ControlSettings.JoystickResponseInterval;
                         PlayerCommand command=input.Consume(worldRenderer.Camera,worldRenderer.PlayerCenter);
                         networkPrediction.SetCommand(command); roomConnection.Submit(command);
                     }
