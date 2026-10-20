@@ -10,10 +10,13 @@ namespace Ball.Runtime
             VirtualStick stick = data.pointerDrag == null ? null : data.pointerDrag.GetComponent<VirtualStick>();
             if (stick == null)
             {
+                HoldButton button = data.pointerDrag == null ? null : data.pointerDrag.GetComponent<HoldButton>();
+                if (button != null) button.ObservePointerSample(data);
                 base.ProcessDrag(data);
                 return;
             }
 
+            stick.ObservePointerSample(data);
             bool ownsPointer = stick.touchID == data.pointerId;
             bool accepted = data.dragging || (ownsPointer && stick.IsDragging);
             bool changedTarget = !accepted && ownsPointer &&
@@ -21,7 +24,8 @@ namespace Ball.Runtime
             if (!accepted && !changedTarget && data.useDragThreshold)
             {
                 float threshold = data.pointerId < 0 ? 4f : ControlSettings.JoystickDragThresholdPixels;
-                if ((data.position - data.pressPosition).sqrMagnitude <= threshold * threshold) return;
+                float distance = ownsPointer ? stick.DragDistanceSquared : (data.position - data.pressPosition).sqrMagnitude;
+                if (distance <= threshold * threshold) return;
             }
 
             // A raw sample from this owner may already have accepted the drag.

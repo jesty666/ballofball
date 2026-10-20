@@ -151,7 +151,7 @@ namespace Ball.Runtime
                 this.duration=duration;this.warmup=warmup;owner=connection.Scene.ControlledSlot;
                 stick=Find<VirtualStick>("StickArea");split=Find<Button>("分裂").GetComponent<HoldButton>();feed=Find<Button>("吐球").GetComponent<HoldButton>();
                 Check(stick!=null&&stick.Ring!=null&&split!=null&&feed!=null,"normal_capture_ui_missing");
-                stickPointer=Pointer(-9201,Vector2.zero);splitPointer=Pointer(-9202,Vector2.zero);feedPointer=Pointer(-9203,Vector2.zero);
+                stickPointer=Pointer(-9201,Vector2.zero);splitPointer=ButtonPointer(split,-9202);feedPointer=ButtonPointer(feed,-9203);
                 session=connection.Scene.SessionGeneration;spawn=(uint)connection.Scene.OwnedState.SpawnVersion;
                 summary=new Summary {roomId=connection.Scene.RoomId,device=SystemInfo.deviceModel,graphicsApi=SystemInfo.graphicsDeviceType.ToString(),
                     width=Screen.width,height=Screen.height,controlledSlot=owner,peerOwnerSlot=peer,usesUdp=connection.UsesUdp,

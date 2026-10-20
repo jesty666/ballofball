@@ -7,6 +7,7 @@
 > 后续补证（2026-10-21）：E-034真实完整Scene.Update原生8/8、公开Domain.Step八例/169项通过，未发现新的确定排序差异；E-036取得一份Team活球相机参数，但该时点ZoomScale及live526/held仍未知。E-033提交`b5a3a42`与远端food排序缓存`b298337`合入`25ce917`后已push并核实远端，合并后`--official-feel-checks`实际退出0；冻结清单继续只代表原时点。见第17.4、18、19节。
 > 输入阶段验收（E-035）：轮盘真实UGUI派发采用同目标严格float阈值，触摸40..0px、鼠标固定4px；混合模块选择与非默认hover配置继承均已修复。最终真实Unity退出0，25例247项及完整分组通过，相机96项、真实吐球吃回42650项/16组继续零公式误差。最新独立冻结101项source/323项evidence，239项及原23例阶段保持各自历史身份，见第20节；未声称真机或官方完整1:1。
 > 当前补证（E-037至E-039）：新增原始命中对象变化的提前起拖分支，包含零delta；最终完整Unity退出0、摇杆31例340项、组件几何146项通过，见第22节。普通held两层调用链已恢复，但用户回复后的当前采样仍无SelfPlayer/native scene，不能把首页`.12`当作重复吐球周期，见第21节。尚未完成官方普通对局的动态手感验收。
+> 最新输入验收（E-040、E-041）：独立点击资格、逐样本float累计、原始对象释放身份及先release后click的两路顺序已实施。最终`e040-attempt3`真实Unity退出0，摇杆71例1048项、input202及完整聚合通过，相机96项/真实feed42650项16组center/zoom误差0；初始23项红灯、首轮夹具失败及顺序红灯均保留，五轮四保护文件一致。用户新回复后的100样本仍无有效活球/native root，约13.658秒后的独立截图为首页下载客户端弹窗，不判断用户未入局。Canceled保留项目no-click政策，普通活球动态验收继续，见第23节。
 
 ## 1. 概述
 
@@ -1340,3 +1341,42 @@ P-001补充为`原始按下hit → 首次实际hit变化或严格float距离门 
 ```
 
 本批没有新增.NET/业务或独立性能重跑，没有构建Player或部署。初次按下raw-first、鼠标目标变化和默认轮盘路径外的`pointerPress!=pointerDrag`清理未分别实跑。官方dragStarted不直接取消点击，项目已接受拖动后不click的兼容合同仍存在；31例绿灯不证明完整NGUI点击/取消状态机1:1。普通活球held A/B、皮肤与动态镜头仍需有效局内采样，完整目标保持active。
+
+## 23. E-040与E-041：独立点击资格、释放顺序与本次局内采样缺口
+
+- observed_at: 2026-10-21，Asia/Shanghai；基线`d801db14daa78503d444c67539fcc3caaf76ec55`。
+- source_type: recovered ARM64 / source / actual Unity execution / saved live capture；linked_workitem: WI-002,WI-003,WI-005,WI-006；finding_ids: F-024,F-025；path_ids: P-001,P-004。
+- source_ref: [E040点击状态机专项](E:/ballofball/work/2026-10-20-feel-parity/e040-click-state/2026-10-21_reverse-official-click-report.md)、`joystick-threshold-e040-before.json`、`joystick-threshold-e040-order-before.json`、`joystick-threshold-e040-attempt3.json`及对应Unity日志；[E041已保存采样审计](E:/ballofball/work/2026-10-20-feel-parity/e041-live-match/2026-10-21_e041-live-sampling-report.md)。
+- raw_excerpt: 初始Before62例890项、23失败、Unity退出1；attempt2为66例965项及完整聚合通过。独立review后的order-before71例1044项恰1失败，统一释放顺序后最终attempt3为71例1048项、0失败、input202及完整聚合通过、Unity退出0。
+- supersedes: 更新第22节之后“一律禁止accepted drag点击”的实施状态；纠正旧`action-followup/findings.md`和E037专项对释放fallback字段与阈值的命名，历史证据及冻结保留。
+
+### 23.1 官方独立资格与精确单精度累计
+
+F-024，`severity=n/a_re/category=reverse_algo/status=validated/confidence=high`，evidence_ids=[E-024,E-037,E-040]：`dragStarted`与`clickNotification`是独立状态。ongoing逐样本`totalDelta += delta`，同目标零delta会早退，跨原始对象可零delta起拖。已起拖时仅`N==2 && Q>clickThreshold²`清资格，等于保留，回到起点不恢复已清资格；尚未起拖且命中pressed时，长按严格超过tooltipDelay才清资格，已起拖不走此长按门。
+
+释放先通知`OnPress(false)`再检查点击，不能加入`!dragStarted`条件。第一层为`dragged==current`；否则fallback要求非Controller、N有效且`Q<dragThreshold²`，进入内层仍要求`pressed==current`。旧报告将fallback阈值称为clickThreshold以及混淆pressed/dragged的表述在此纠正。普通pressed==dragged且回调不改字段时，可简化为N有效且释放raw对象==按下raw对象；共享UGUI handler不代表原始对象相同。释放本身不累计release-only位移。静态核对为5个窗口hash、58条opcode、17个字段，两次离线复核均通过。
+
+`VirtualStick`与`HoldButton`保存独立资格、原始对象及累计位移，module/raw双入口按每组件精确坐标去重，避免重复累加。浮点反例`80f → 40.000004f → 120f`的累计x为`40.000004f`，平方约`1600.0004f`；首尾相减为40f、平方1600f，40px边界的点击结果因此不同，该反例两种执行次序均进入真实派发回归。代码逐分量精确比较坐标，未使用`Vector2 ==`近似比较；持续微位移未作为单独已实跑案例。
+
+P-001补充为`实际ongoing样本 → 精确delta累计/原始对象观察 → 独立dragStarted与点击资格 → Ended不累加终点 → 释放后按N与原始对象决定点击`。原始NGUI回调可改写字段，本轮简化合同只适用于项目普通轮盘/按钮路径。Canceled继续保留项目no-click政策，未称完整官方click/cancel已经1:1。
+
+### 23.2 阶段验证、夹具修正与顺序审查
+
+| 标签 | 实际结果 | 解释 |
+| --- | --- | --- |
+| `e040-before` | 62例890项、23失败、Unity退出1 | 低位移已起拖点击、等值边界、返回原对象、不同raw同handler、release-only位移及Hold目标变化长按等真实差异 |
+| `e040` | 摇杆66例965项通过，完整聚合退出1 | 晚期`GameplayRegression` centered tap直接回调未填真实raycast，不能将局部绿灯称完整通过 |
+| `e040-attempt2` | input202、摇杆66例965项及完整聚合通过，Unity退出0 | `GameplayRegression`补初始press/current命中及center tap同raw守卫；原有方向/停止断言保留 |
+| 后续独立源码审查 | raw-first可点击释放先click、module先release | 两路最终方向相同但事件顺序不同，新增两路顺序及起拖后>1秒案例 |
+| `e040-order-before` | 71例1044项恰1失败、Unity退出1 | 仅raw-first顺序例失败，日志只有centered sample→zero release；module-first及小拖/零delta目标变化起拖后>1秒案例通过 |
+| `e040-attempt3` | 71例1048项、0失败、input202及完整聚合通过，Unity退出0 | `ReleasePointer`统一先ReleaseTouch/收视觉，再按锁存资格OnClick；两路均验证原方向release→centered sample→zero release |
+
+`NormalGameplaySmoke`两文件的按钮夹具也由空raycast改为真实Overlay屏幕位置、`RaycastAll`及handler所有权检查。此处只修直接回调夹具以满足生产原始对象合同。所有既有失败材料保留。
+
+最终Unity `2022.3.62f3c1`实际退出0，native36538、geometry146、virus1685、cadence106、arrow876及body/camera/gameplay/network全部通过；相机96项ordinary/legacy3D最大误差0，真实吐球/自然吃回42650项、16组最大center/zoom误差0。五轮Unity before/after四保护文件共40条与current独立比较均一致，生产与夹具源码已独立审查。复现使用`verify-e040.ps1 -Target Unity -Label e040-rerun`新标签；脚本拒绝覆盖输出。截至本节整合尚未创建本批commit/push或新freeze，未新增.NET/业务或独立性能运行、Player构建与部署。
+
+### 23.3 用户回复后的实际采样与边界
+
+F-025，`severity=n/a_re/category=other/status=validated/confidence=high`，evidence_ids=[E-041]：用户回复“已进入官方普通对局”后，在已连接设备/PID17968保存100份样本，实际时间`01:15:38.175..01:15:40.233 +08:00`、跨度2058ms、99个20..21ms间隔；全部`SelfPlayer=null/UdpPtr=0`，native A/B、deadline、活球皮肤和镜头分支未执行。最后快照约13.658秒后的独立截图显示首页下载官方客户端弹窗，不能倒推整段期间的逐帧画面或判断用户没有入局。
+
+100份`SpitingDeltaTime`保存值XOR/IEEE754离线重算为`0.11999999731779099`，只证明托管启动门的保存字段内部一致，不是native重复吐球间隔。E041首审计受PowerShell日期自动转换影响，时间统计已由`offline-audit-02.json`明确取代，首轮保留；校正结果另由Node.js独立确认。采样原始JSON SHA256=`2FCF734F9AFFD1533A92CD87536B590A9457ADA3E21DF2001AA24EDE67E331DB`，校正审计SHA256=`26E68665BA10E539FED1248BFF4D0ECF10B2E065CB29EB81D38CC778E8CE13C0`。P-004的普通native重复节奏仍缺有效活球运行时样本，held80ms政策继续保留；活球ZoomScale、动态镜头与真机手感继续待证，完整目标active。

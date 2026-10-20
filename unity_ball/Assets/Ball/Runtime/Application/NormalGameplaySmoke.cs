@@ -189,9 +189,9 @@ namespace Ball.Runtime
                 Tap("分裂", -9102);
                 await Wait(() => report.submittedSplit>0 && report.splitBirths>0 && report.processedSplit>=report.submittedSplit, "normal_ui_split_receipt");
                 heldFeed = Find<Button>("吐球").GetComponent<HoldButton>();
-                heldFeed.OnPointerDown(Pointer(-9103,Vector2.zero));
+                heldFeed.OnPointerDown(ButtonPointer(heldFeed,-9103));
                 await Wait(() => report.heldFeedControls>0 && report.feedBirths>0, "normal_ui_feed_receipt");
-                heldFeed.OnPointerUp(Pointer(-9103,Vector2.zero)); heldFeed = null;
+                heldFeed.OnPointerUp(ButtonPointer(heldFeed,-9103)); heldFeed = null;
                 await Wait(() => report.releasedFeedControls>0, "normal_ui_feed_release");
                 Steer(new V2(0,1)); await Delay(.4f);
                 Steer(new V2(-1,0)); await Delay(.4f);
@@ -309,8 +309,17 @@ namespace Ball.Runtime
         }
         private static PointerEventData Pointer(int id,Vector2 position)
         { Check(EventSystem.current!=null,"normal_event_system_missing"); return new PointerEventData(EventSystem.current) { pointerId=id,position=position }; }
+        private static PointerEventData ButtonPointer(HoldButton hold,int id)
+        {
+            var data=Pointer(id,RectTransformUtility.WorldToScreenPoint(null,hold.transform.position));
+            var hits=new System.Collections.Generic.List<RaycastResult>();
+            EventSystem.current.RaycastAll(data,hits);
+            Check(hits.Count>0&&ExecuteEvents.GetEventHandler<IPointerClickHandler>(hits[0].gameObject)==hold.gameObject,"normal_button_raw_target_missing");
+            data.pointerCurrentRaycast=hits[0];
+            return data;
+        }
         private static void Tap(string name,int id)
-        { var hold=Find<Button>(name).GetComponent<HoldButton>(); var data=Pointer(id,Vector2.zero); hold.OnPointerDown(data); hold.OnPointerUp(data);hold.OnPointerClick(data); }
+        { var hold=Find<Button>(name).GetComponent<HoldButton>(); var data=ButtonPointer(hold,id); hold.OnPointerDown(data); hold.OnPointerUp(data);hold.OnPointerClick(data); }
         private async Task ExitGameplay()
         { await Click("设置"); await Click("退出游戏"); await Click("ExitCurrentGame"); await Wait(() => Field<bool>("networkLobbyVisible") && !Field<bool>("networkOperation"),"normal_left_match"); }
         private async Task OptionalBarrier()

@@ -99,7 +99,7 @@ namespace Ball.Editor
                 var pointer=new PointerEventData(EventSystem.current) { pointerId=1,position=start };
                 var hits=new System.Collections.Generic.List<RaycastResult>();EventSystem.current.RaycastAll(pointer,hits);
                 Check(hits.Count>0&&stick.CanBeginAt(start,1),"Actual EventSystem did not expose the wheel activation surface");
-                pointer.pointerPressRaycast=hits[0];
+                pointer.pointerPressRaycast=pointer.pointerCurrentRaycast=hits[0];
                 hold.OnPointerDown(pointer); Check(input.FeedHeld,"Feed hold did not engage");
                 input.Clear(); Check(!input.FeedHeld,"Input clear retained feed hold");
                 hold.OnPointerDown(new PointerEventData(EventSystem.current) {pointerId=2});
@@ -156,6 +156,9 @@ namespace Ball.Editor
                 stick.OnPointerUp(pointer);
                 pointer.position=start; stick.OnPointerDown(pointer);
                 Check(Math.Abs(input.TouchDirection.X-9/travel)<.001f&&!input.TouchCentered,"A pending tap cleared latched steering before click");
+                hits.Clear();EventSystem.current.RaycastAll(pointer,hits);
+                Check(hits.Count>0&&hits[0].gameObject==pointer.pointerPressRaycast.gameObject,"Centered tap fixture changed its original raw target");
+                pointer.pointerCurrentRaycast=hits[0];
                 stick.OnPointerUp(pointer);stick.OnPointerClick(pointer);
                 Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered&&!input.KeepLastDirection,
                     "Centered release restored the previous steering vector");

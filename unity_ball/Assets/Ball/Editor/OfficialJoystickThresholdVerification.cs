@@ -33,7 +33,7 @@ namespace Ball.Editor
             public bool passed;
             public int checks, failures;
             public string error = "", unityVersion;
-            public string scope = "Actual ScreenUI and StandaloneInputModule.Process with BaseInput.inputOverride touch/mouse samples, production raycasts, press/move/virtual-drag/release dispatch and VirtualStick raw samples. Same-target strict float distance, first changed-raw-target admission including zero delta and same-handler child hits, accepted-center continuity, existing-module initialization and other-UI base behavior. Changed-target release preserves the project's no-click compatibility; this is not the complete UICamera click/cancel state machine. No device or network timing measurement.";
+            public string scope = "Actual ScreenUI and StandaloneInputModule.Process with BaseInput.inputOverride touch/mouse samples and production raycasts. Independent strict drag and click distances, raw-object release identity, changed-target admission and return, accepted-center continuity, release-only positions, existing-module initialization and other-UI base behavior. Raw-first Began invokes the same private BeginPointer entry used by Update before actual module dispatch; raw movement/release invokes ProcessTouchSample. Canceled releases retain the project's no-click compatibility. No device or network timing measurement.";
             public string officialEvidence = "GameSettingSystemPanel.SetTouchThresholdShow stores Lerp(40,0,percent*.01) directly into Single touchDragThreshold; ProcessTouch reads touch +0x44 or mouse +0x3c then squares it; ProcessPress 0x2491d10 fcmp / 0x2491d18 b.le implements strict >. Its separate target-change branch compares MouseOrTouch.last +0x38 / current +0x40 and starts at 0x2491bdc. runtime-ui-fields samples mouseDragThreshold=4.";
             public string installedUgui = "Library/PackageCache/com.unity.ugui@1.0.0/Runtime/EventSystem/InputModules/PointerInputModule.cs:337 uses >= integer pixelDragThreshold; :352 declares protected virtual ProcessDrag. StandaloneInputModule.cs:310 calls it for active touches and :556 for mouse.";
             public List<CaseResult> cases = new List<CaseResult>();
@@ -68,10 +68,10 @@ namespace Ball.Editor
                 foreach (string key in PreferenceKeys) PlayerPrefs.DeleteKey(key);
                 ResetSettingsCache();
 
-                Verify("default_touch_exact_40_then_beyond", false, f => VerifyTouchBoundary(f, 0, 40f, 40.01f));
-                Verify("fractional_39_6_accepts_39_8", false, f => VerifyTouchBoundary(f, 1, 39.5f, 39.8f));
-                Verify("fractional_39_2_rejects_39_1", false, f => VerifyTouchBoundary(f, 2, 39.1f, 39.3f));
-                Verify("zero_threshold_began_stays_idle_then_moves", false, f => VerifyTouchBoundary(f, 100, 0f, .01f));
+                Verify("default_touch_exact_40_then_beyond", false, f => VerifyTouchBoundary(f, 0, 40f, 40.01f, false));
+                Verify("fractional_39_6_accepts_39_8", false, f => VerifyTouchBoundary(f, 1, 39.5f, 39.8f, true));
+                Verify("fractional_39_2_rejects_39_1", false, f => VerifyTouchBoundary(f, 2, 39.1f, 39.3f, true));
+                Verify("zero_threshold_began_stays_idle_then_moves", false, f => VerifyTouchBoundary(f, 100, 0f, .01f, true));
                 foreach (int sensitivity in new[] { 0, 100 })
                 {
                     int percent = sensitivity;
@@ -96,7 +96,7 @@ namespace Ball.Editor
                 Verify("mouse_outside_release_latches", false, f => VerifyMouseRelease(f, true));
                 Verify("other_ui_touch_keeps_base_integer_equal_gate", false, f => VerifyOtherUI(f, false));
                 Verify("other_ui_mouse_keeps_base_integer_equal_gate", false, f => VerifyOtherUI(f, true));
-                Verify("existing_plain_module_float_boundary", true, f => VerifyTouchBoundary(f, 1, 39.5f, 39.8f));
+                Verify("existing_plain_module_float_boundary", true, f => VerifyTouchBoundary(f, 1, 39.5f, 39.8f, true));
                 Verify("existing_plain_module_configuration_and_idempotence", true, VerifyExistingModule);
                 foreach (bool rawFirst in new[] { false, true })
                 {
@@ -107,7 +107,53 @@ namespace Ball.Editor
                         f => VerifyChangedTarget(f, true, false, useRawFirst));
                     Verify("changed_child_same_handler_raw_first_" + rawFirst, false,
                         f => VerifyChangedTarget(f, false, true, useRawFirst));
+                    Verify("changed_target_return_original_raw_first_" + rawFirst, false,
+                        f => VerifyChangedTarget(f, false, true, useRawFirst, false, true));
+                    Verify("initial_began_raw_first_" + rawFirst, false,
+                        f => VerifyInitialTouchOrder(f, useRawFirst));
+                    Verify("different_raw_same_handler_release_raw_first_" + rawFirst, false,
+                        f => VerifyDifferentRawRelease(f, false, useRawFirst));
+                    foreach (float distance in new[] { 39.99f, 40f, 40.01f })
+                    {
+                        float pixels = distance;
+                        bool click = distance != 40.01f;
+                        Verify("touch_click_distance_" + distance + "_raw_first_" + rawFirst, false,
+                            f => VerifyClickDistance(f, false, pixels, click, useRawFirst));
+                    }
+                    Verify("touch_click_over_then_center_raw_first_" + rawFirst, false,
+                        f => VerifyClickDistanceRoundTrip(f, false, useRawFirst));
+                    Verify("touch_release_only_far_raw_first_" + rawFirst, false,
+                        f => VerifyReleaseOnlyPosition(f, false, false, useRawFirst));
+                    Verify("touch_release_only_center_raw_first_" + rawFirst, false,
+                        f => VerifyReleaseOnlyPosition(f, false, true, useRawFirst));
+                    Verify("touch_accumulated_single_click_distance_raw_first_" + rawFirst, false,
+                        f => VerifyAccumulatedSingleDistance(f, useRawFirst));
+                    Verify("touch_small_drag_release_event_order_raw_first_" + rawFirst, false,
+                        f => VerifySmallDragReleaseOrder(f, useRawFirst));
+                    Verify("touch_small_drag_long_press_raw_first_" + rawFirst, false,
+                        f => VerifySmallDragLongPress(f, useRawFirst));
                 }
+                Verify("touch_zero_delta_target_return_long_press", false,
+                    f => VerifyChangedTarget(f, true, true, false, false, true, true));
+                foreach (float distance in new[] { 9.99f, 10f, 10.01f })
+                {
+                    float pixels = distance;
+                    bool click = distance != 10.01f;
+                    Verify("mouse_click_distance_" + distance, false,
+                        f => VerifyClickDistance(f, true, pixels, click, false));
+                }
+                Verify("mouse_click_over_then_center", false, f => VerifyClickDistanceRoundTrip(f, true, false));
+                Verify("mouse_release_only_far", false, f => VerifyReleaseOnlyPosition(f, true, false, false));
+                Verify("mouse_release_only_center", false, f => VerifyReleaseOnlyPosition(f, true, true, false));
+                Verify("mouse_changed_target_small_motion", false, f => VerifyChangedTarget(f, false, false, false, true));
+                Verify("mouse_changed_target_stationary_occluder", false, f => VerifyChangedTarget(f, true, false, false, true));
+                Verify("mouse_changed_child_same_handler", false, f => VerifyChangedTarget(f, false, true, false, true));
+                Verify("mouse_changed_target_return_original", false, f => VerifyChangedTarget(f, false, true, false, true, true));
+                Verify("mouse_different_raw_same_handler_release", false, f => VerifyDifferentRawRelease(f, true, false));
+                Verify("hold_touch_same_handler_child_stationary_long_press", false, f => VerifyHoldChangedChild(f, false));
+                Verify("hold_mouse_same_handler_child_stationary_long_press", false, f => VerifyHoldChangedChild(f, true));
+                Verify("hold_touch_different_raw_same_handler_release", false, f => VerifyHoldDifferentRawRelease(f, false));
+                Verify("hold_mouse_different_raw_same_handler_release", false, f => VerifyHoldDifferentRawRelease(f, true));
                 VerifyForeignModule();
                 VerifyMixedModules(true);
                 VerifyMixedModules(false);
@@ -170,31 +216,26 @@ namespace Ball.Editor
             Debug.LogWarning("OFFICIAL_JOYSTICK_THRESHOLD CASE FAIL " + current.name + " " + error.Message);
         }
 
-        private static void VerifyTouchBoundary(Fixture f, int sensitivity, float belowOrEqual, float beyond)
+        private static void VerifyTouchBoundary(Fixture f, int sensitivity, float belowOrEqual, float beyond, bool expectClick)
         {
             ControlSettings.JoystickSensitivity = sensitivity;
             f.Press(false);
             Check(!f.Stick.IsDragging && !f.Pointer.dragging, "A touch began without movement started dragging");
             f.Touch(TouchPhase.Moved, f.Start + Vector2.right * belowOrEqual);
-            f.SameStickTarget();
+            f.SameRawTarget();
             Check(!f.Pointer.dragging && !f.Stick.IsDragging && f.Input.TouchDirection.Y == 1f,
                 "Same-target touch began too early: percent=" + sensitivity + " distance=" + belowOrEqual +
                 " floatThreshold=" + ControlSettings.JoystickDragThresholdPixels);
             Check(f.Pointer.useDragThreshold, "The module did not restore useDragThreshold below the boundary");
             f.Touch(TouchPhase.Moved, f.Start + Vector2.right * beyond);
-            f.SameStickTarget();
+            f.SameRawTarget();
             Check(f.Pointer.dragging && f.Stick.IsDragging && f.Input.TouchDirection.X > 0f,
                 "Same-target touch beyond the float threshold did not start dragging: percent=" + sensitivity +
                 " distance=" + beyond + " floatThreshold=" + ControlSettings.JoystickDragThresholdPixels);
             Check(f.Pointer.useDragThreshold, "The module did not restore useDragThreshold after accepting a drag");
             V2 acceptedDirection = f.Input.TouchDirection;
-            bool expectedKeep = f.Input.NativeSteeringEnabled
-                ? !Zero(acceptedDirection) : acceptedDirection.LengthSquared > .000001f;
             f.Touch(TouchPhase.Ended, f.Start + Vector2.right * beyond);
-            Check(!f.Stick.IsTouching && f.Input.KeepLastDirection == expectedKeep &&
-                (f.Input.TouchDirection - acceptedDirection).LengthSquared < .00000001f &&
-                !f.Input.ConsumeImmediateStopRequest(),
-                "An accepted drag release changed steering or generated a click stop");
+            VerifyReleasedDirection(f, acceptedDirection, expectClick);
         }
 
         private static void VerifyMouseBoundary(Fixture f, int sensitivity)
@@ -202,15 +243,174 @@ namespace Ball.Editor
             ControlSettings.JoystickSensitivity = sensitivity;
             f.Press(true);
             f.Mouse(f.Start + Vector2.right * 4f, false, false);
-            f.SameStickTarget();
+            f.SameRawTarget();
             Check(!f.Pointer.dragging && !f.Stick.IsDragging && f.Input.TouchDirection.Y == 1f,
                 "Mouse dragging started at the exact 4px threshold percent=" + sensitivity);
             f.Mouse(f.Start + Vector2.right * 4.01f, false, false);
+            f.SameRawTarget();
             Check(f.Pointer.dragging && f.Stick.IsDragging && f.Input.TouchDirection.X > 0f,
                 "Mouse movement beyond 4px used the touch threshold percent=" + sensitivity);
             Check(f.Pointer.useDragThreshold, "Mouse acceptance leaked useDragThreshold=false");
+            V2 accepted = f.Input.TouchDirection;
             f.Mouse(f.Start + Vector2.right * 4.01f, false, true);
-            Check(!f.Input.ConsumeImmediateStopRequest(), "An accepted mouse drag generated a click stop");
+            VerifyReleasedDirection(f, accepted, true);
+        }
+
+        private static void VerifyReleasedDirection(Fixture f, V2 accepted, bool expectClick)
+        {
+            Check(!f.Stick.IsTouching && !f.Stick.IsDragging, "Release retained the wheel owner or drag state");
+            if (expectClick)
+                Check(Zero(f.Input.TouchDirection) && f.Input.TouchCentered && !f.Input.KeepLastDirection &&
+                    f.Input.ConsumeImmediateStopRequest(), "An eligible small drag did not finish with the click stop");
+            else
+            {
+                bool keep = f.Input.NativeSteeringEnabled ? !Zero(accepted) : accepted.LengthSquared > .000001f;
+                Check((f.Input.TouchDirection - accepted).LengthSquared < .00000001f &&
+                    f.Input.KeepLastDirection == keep && !f.Input.ConsumeImmediateStopRequest(),
+                    "An ineligible release changed the last sampled direction or generated a click stop");
+            }
+            Check(!f.Input.ConsumeImmediateStopRequest(), "Release generated a duplicate immediate stop");
+        }
+
+        private static void VerifyInitialTouchOrder(Fixture f, bool rawFirst)
+        {
+            ControlSettings.JoystickSensitivity = 0;
+            f.Press(false, rawFirst);
+            f.SameRawTarget();
+            Check(!f.Pointer.dragging && !f.Stick.IsDragging && f.Input.TouchDirection.Y == 1f,
+                "Initial Began was mistaken for a changed-target movement rawFirst=" + rawFirst);
+            f.Move(false, f.Start + Vector2.right * 2f, rawFirst);
+            f.SameRawTarget();
+            Check(!f.Pointer.dragging && !f.Stick.IsDragging && f.Input.TouchDirection.Y == 1f,
+                "Duplicate raw/module Began altered the following same-target strict gate");
+            f.Release(false, f.Start + Vector2.right * 2f, rawFirst);
+            VerifyReleasedDirection(f, new V2(0f, 1f), true);
+        }
+
+        private static void VerifyClickDistance(Fixture f, bool mouse, float distance, bool expectClick, bool rawFirst)
+        {
+            ControlSettings.JoystickSensitivity = 100;
+            f.Press(mouse);
+            Vector2 position = f.Start + Vector2.right * distance;
+            f.Move(mouse, position, rawFirst);
+            f.SameRawTarget();
+            Check(f.Pointer.dragging && f.Stick.IsDragging && f.Input.TouchDirection.X > 0f,
+                "Click-distance fixture did not first accept its independent small drag");
+            V2 accepted = f.Input.TouchDirection;
+            f.Release(mouse, position, rawFirst);
+            VerifyReleasedDirection(f, accepted, expectClick);
+        }
+
+        private static void VerifyClickDistanceRoundTrip(Fixture f, bool mouse, bool rawFirst)
+        {
+            ControlSettings.JoystickSensitivity = 100;
+            f.Press(mouse);
+            f.Move(mouse, f.Start + Vector2.right * (mouse ? 10.01f : 40.01f), rawFirst);
+            f.SameRawTarget();
+            Check(f.Pointer.dragging && f.Stick.IsDragging && f.Input.TouchDirection.X > 0f,
+                "Click-distance round trip did not first cross the independent click gate");
+            f.Move(mouse, f.Start, rawFirst);
+            f.SameRawTarget();
+            Check(Zero(f.Input.TouchDirection), "A real return-to-center movement did not replace the previous direction");
+            f.Release(mouse, f.Start, rawFirst);
+            VerifyReleasedDirection(f, new V2(), false);
+        }
+
+        private static void VerifyReleaseOnlyPosition(Fixture f, bool mouse, bool returnToCenter, bool rawFirst)
+        {
+            ControlSettings.JoystickSensitivity = 100;
+            f.Press(mouse);
+            Vector2 sampled = f.Start + Vector2.right * (returnToCenter ? 80f : mouse ? 5f : 1f);
+            f.Move(mouse, sampled, rawFirst);
+            f.SameRawTarget();
+            Check(f.Pointer.dragging && f.Stick.IsDragging && f.Input.TouchDirection.X > 0f,
+                "Release-only fixture did not first sample its accepted direction");
+            V2 accepted = f.Input.TouchDirection;
+            Vector2 terminal = returnToCenter ? f.Start : f.Start + Vector2.right * 80f;
+            Check(f.RaycastTarget(terminal) == f.Pointer.pointerPressRaycast.gameObject,
+                "Release-only fixture changed raw targets instead of isolating the terminal position");
+            f.Release(mouse, terminal, rawFirst);
+            VerifyReleasedDirection(f, accepted, !returnToCenter);
+        }
+
+        private static void VerifyAccumulatedSingleDistance(Fixture f, bool rawFirst)
+        {
+            ControlSettings.JoystickSensitivity = 100;
+            f.Start = new Vector2(80f, f.Start.y);
+            Vector2 middle = new Vector2(40.000004f, f.Start.y);
+            Vector2 end = new Vector2(120f, f.Start.y);
+            Vector2 firstDelta = middle - f.Start;
+            Vector2 secondDelta = end - middle;
+            Vector2 accumulated = firstDelta + secondDelta;
+            // Single accumulation differs from subtracting the absolute endpoints.
+            Check(firstDelta.x == -39.999996f && secondDelta.x == 80f &&
+                accumulated.x == 40.000004f && accumulated.sqrMagnitude > 1600f &&
+                (end - f.Start).sqrMagnitude == 1600f,
+                "The accumulated-Single fixture no longer distinguishes the two distance calculations");
+            Check(f.Stick.CanBeginAt(f.Start, f.PointerId), "The absolute-x80 fixture missed the real wheel admission surface");
+            f.Press(false, rawFirst);
+            f.Move(false, middle, rawFirst);
+            f.SameRawTarget();
+            Check(f.Pointer.delta == firstDelta && f.Pointer.dragging && f.Stick.IsDragging && f.Input.TouchDirection.X < 0f,
+                "The first Single sample did not travel through the real input module as specified");
+            f.Move(false, end, rawFirst);
+            f.SameRawTarget();
+            Check(f.Pointer.delta == secondDelta && f.Input.TouchDirection.X > 0f,
+                "The second Single sample did not preserve its rounded per-frame delta");
+            V2 accepted = f.Input.TouchDirection;
+            f.Release(false, end, rawFirst);
+            VerifyReleasedDirection(f, accepted, false);
+        }
+
+        private static void VerifySmallDragReleaseOrder(Fixture f, bool rawFirst)
+        {
+            ControlSettings.JoystickSensitivity = 100;
+            f.Press(false);
+            Vector2 position = f.Start + Vector2.right;
+            f.Move(false, position, rawFirst);
+            f.SameRawTarget();
+            V2 accepted = f.Input.TouchDirection;
+            Check(f.Pointer.dragging && f.Stick.IsDragging && accepted.X > 0f,
+                "Release-order fixture did not first accept its small direction");
+            Check(Debug.isDebugBuild && Field<int>(f.Input, "traceBudget") >= 8,
+                "Release-order observation requires an active debug build and enough existing input trace budget");
+            string oldRelease = "BALL_INPUT stick.release dir=" + accepted.X.ToString("0.###") + "," + accepted.Y.ToString("0.###");
+            const string zeroRelease = "BALL_INPUT stick.release dir=0,0";
+            Check(oldRelease != zeroRelease, "Release-order fixture's nonzero direction rounded to a zero trace");
+            var messages = new List<string>();
+            Application.LogCallback collect = (condition, stackTrace, type) =>
+            {
+                if (condition.StartsWith("BALL_INPUT stick.", StringComparison.Ordinal)) messages.Add(condition);
+            };
+            Application.logMessageReceived += collect;
+            try { f.Release(false, position, rawFirst); }
+            finally { Application.logMessageReceived -= collect; }
+            string actual = string.Join(" | ", messages.ToArray());
+            Check(messages.Count == 3, "Release must produce exactly old-direction release, centered click sample, zero release: " + actual);
+            Check(messages[0] == oldRelease && messages[1] == "BALL_INPUT stick.sample centered=1 dir=0,0" &&
+                messages[2] == zeroRelease, "Release dispatched the click before releasing its previous direction: " + actual);
+            VerifyReleasedDirection(f, accepted, true);
+        }
+
+        private static void VerifySmallDragLongPress(Fixture f, bool rawFirst)
+        {
+            ControlSettings.JoystickSensitivity = 100;
+            f.Press(false);
+            Vector2 position = f.Start + Vector2.right;
+            f.Move(false, position, rawFirst);
+            f.SameRawTarget();
+            Check(f.Pointer.dragging && f.Stick.IsDragging && f.Input.TouchDirection.X > 0f,
+                "Small-drag long-press fixture did not accept its independent drag");
+            V2 accepted = f.Input.TouchDirection;
+            SetStickLongPressTime(f.Stick, position);
+            f.Release(false, position, rawFirst);
+            VerifyReleasedDirection(f, accepted, true);
+        }
+
+        private static void SetStickLongPressTime(VirtualStick stick, Vector2 position)
+        {
+            typeof(VirtualStick).GetField("pressTime", Private).SetValue(stick, 1f);
+            typeof(VirtualStick).GetMethod("UpdateClickNotification", Private).Invoke(stick, new object[] { 2.001f, position });
         }
 
         private static void VerifyAcceptedCenter(Fixture f, bool native, bool rawFirst)
@@ -226,12 +426,15 @@ namespace Ball.Editor
                     "The raw-first fixture failed to accept before UGUI");
             }
             else f.Touch(TouchPhase.Moved, accepted);
+            f.SameRawTarget();
             f.Touch(TouchPhase.Moved, f.Start + Vector2.right);
+            f.SameRawTarget();
             Check(f.Pointer.dragging && f.Stick.IsDragging && f.Input.TouchDirection.X > 0f,
                 "An accepted drag was gated again when it returned below its starting threshold");
             Check(f.Input.TouchDirection.LengthSquared < .01f,
                 "Accepted low-amplitude movement did not replace the preceding large vector");
             f.Touch(TouchPhase.Moved, f.Start);
+            f.SameRawTarget();
             Check(f.Pointer.dragging && f.Stick.IsDragging && Zero(f.Input.TouchDirection),
                 "An accepted UGUI drag did not update its exact center");
             f.Touch(TouchPhase.Ended, f.Start);
@@ -277,10 +480,54 @@ namespace Ball.Editor
                 "Mouse same-target/outside release changed the existing click contract");
         }
 
-        private static void VerifyChangedTarget(Fixture f, bool stationary, bool sameHandlerChild, bool rawFirst)
+        private static GameObject CreateOccluder(Fixture f, Vector2 position, bool sameHandlerChild, Transform owner = null)
+        {
+            GameObject overlay = new GameObject("E040TargetOccluder", typeof(RectTransform), typeof(Image));
+            RectTransform rect = overlay.GetComponent<RectTransform>();
+            rect.SetParent(sameHandlerChild ? owner ?? f.Stick.transform : Field<GameObject>(f.UI, "root").transform, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(.5f, .5f);
+            RectTransform parent = (RectTransform)rect.parent;
+            Vector2 center, corner;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(parent, position, f.Camera, out center);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(parent, position + new Vector2(12f, 20f), f.Camera, out corner);
+            rect.localPosition = new Vector3(center.x, center.y, 0f);
+            rect.sizeDelta = new Vector2(Mathf.Abs(corner.x - center.x) * 2f, Mathf.Abs(corner.y - center.y) * 2f);
+            rect.SetAsLastSibling();
+            RefreshCanvas(f, overlay.GetComponent<Image>());
+            Check(f.RaycastTarget(position) == overlay, "Target fixture did not create the actual top raw raycast hit");
+            return overlay;
+        }
+
+        private static void RefreshCanvas(Fixture f, Graphic graphic = null)
+        {
+            Canvas.ForceUpdateCanvases();
+            if (graphic != null) graphic.Rebuild(CanvasUpdate.PreRender);
+            f.Camera.Render();
+            Canvas.ForceUpdateCanvases();
+        }
+
+        private static void VerifyDifferentRawRelease(Fixture f, bool mouse, bool rawFirst)
+        {
+            f.Press(mouse);
+            GameObject original = f.Pointer.pointerPressRaycast.gameObject;
+            GameObject overlay = CreateOccluder(f, f.Start, true);
+            try
+            {
+                Check(ExecuteEvents.GetEventHandler<IPointerClickHandler>(overlay) == f.Stick.gameObject && overlay != original,
+                    "Release fixture did not distinguish the common click handler from the exact original raw target");
+                Check(!f.Pointer.dragging && !f.Stick.IsDragging,
+                    "Release-only changed-target fixture accidentally delivered a preceding movement");
+                f.Release(mouse, f.Start, rawFirst);
+                VerifyReleasedDirection(f, new V2(0f, 1f), false);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(overlay); }
+        }
+
+        private static void VerifyChangedTarget(Fixture f, bool stationary, bool sameHandlerChild, bool rawFirst,
+            bool mouse = false, bool returnToOriginal = false, bool longPressAfterReturn = false)
         {
             ControlSettings.JoystickSensitivity = 0;
-            f.Press(false);
+            f.Press(mouse);
             Check(!f.Pointer.dragging && !f.Stick.IsDragging && f.Input.TouchDirection.Y == 1f,
                 "A new press started dragging before any target change");
             GameObject initialTarget = f.Pointer.pointerPressRaycast.gameObject;
@@ -288,23 +535,9 @@ namespace Ball.Editor
                 "Changed-target fixture did not begin on the actual StickArea raw target");
 
             Vector2 position = stationary ? f.Start : f.Start + Vector2.right * 2f;
-            GameObject overlay = new GameObject("E037TargetOccluder", typeof(RectTransform), typeof(Image));
+            GameObject overlay = CreateOccluder(f, position, sameHandlerChild);
             try
             {
-                RectTransform root = (RectTransform)Field<GameObject>(f.UI, "root").transform;
-                RectTransform rect = overlay.GetComponent<RectTransform>();
-                rect.SetParent(sameHandlerChild ? f.Stick.transform : root, false);
-                rect.anchorMin = rect.anchorMax = new Vector2(.5f, .5f);
-                RectTransform parent = (RectTransform)rect.parent;
-                Vector2 center, corner;
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(parent, position, f.Camera, out center);
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(parent, position + new Vector2(12f, 20f), f.Camera, out corner);
-                rect.localPosition = new Vector3(center.x, center.y, 0f);
-                rect.sizeDelta = new Vector2(Mathf.Abs(corner.x - center.x) * 2f, Mathf.Abs(corner.y - center.y) * 2f);
-                rect.SetAsLastSibling();
-                Canvas.ForceUpdateCanvases();
-                overlay.GetComponent<Image>().Rebuild(CanvasUpdate.PreRender);
-                f.Camera.Render();
                 GameObject actualTarget = f.RaycastTarget(position);
                 Check(actualTarget == overlay && actualTarget != initialTarget,
                     "Changed-target fixture did not produce an actual new top raycast hit");
@@ -314,22 +547,24 @@ namespace Ball.Editor
                     "The target-change fixture accidentally exceeded the ordinary drag threshold");
 
                 TouchPhase phase = stationary ? TouchPhase.Stationary : TouchPhase.Moved;
-                if (rawFirst)
+                if (rawFirst && !mouse)
                 {
                     Raw(f.Stick, phase, position);
                     Check(f.Stick.IsDragging && f.Input.TouchDirection.Y != 1f,
                         "Changed raw target did not start the owning raw drag below the distance threshold");
-                    f.Touch(phase, position);
+                    if (mouse) f.Mouse(position, false, false);
+                    else f.Touch(phase, position);
                 }
                 else
                 {
-                    f.Touch(phase, position);
+                    if (mouse) f.Mouse(position, false, false);
+                    else f.Touch(phase, position);
                     Check(f.Pointer.pointerCurrentRaycast.gameObject == overlay &&
                         (stationary ? f.Pointer.delta == Vector2.zero : f.Pointer.delta.sqrMagnitude > 0f),
                         "The real input dispatcher did not observe the intended changed target and delta");
                     Check(f.Pointer.dragging && f.Stick.IsDragging && f.Input.TouchDirection.Y != 1f,
                         "Changed raw target did not start the actual module drag below the distance threshold");
-                    Raw(f.Stick, phase, position);
+                    if (!mouse) Raw(f.Stick, phase, position);
                 }
                 Check(f.Pointer.dragging && f.Stick.IsDragging && f.Stick.touchID == f.PointerId &&
                     f.Pointer.pointerDrag == f.Stick.gameObject && f.Pointer.pointerPressRaycast.gameObject == initialTarget,
@@ -337,11 +572,74 @@ namespace Ball.Editor
                 Check(stationary ? Zero(f.Input.TouchDirection) : f.Input.TouchDirection.X > 0f && f.Input.TouchDirection.Y == 0f,
                     "Target-change admission failed to sample the actual low-amplitude wheel position");
                 V2 accepted = f.Input.TouchDirection;
-                f.Touch(TouchPhase.Ended, position);
-                Raw(f.Stick, TouchPhase.Ended, position);
-                Check(!f.Stick.IsTouching && (f.Input.TouchDirection - accepted).LengthSquared < .00000001f &&
-                    !f.Input.ConsumeImmediateStopRequest(),
-                    "Target-change release changed the retained project no-click drag contract");
+                if (returnToOriginal)
+                {
+                    overlay.SetActive(false);
+                    RefreshCanvas(f);
+                    Check(f.RaycastTarget(position) == initialTarget, "Return fixture did not restore the original raw target");
+                    f.Move(mouse, position, rawFirst, TouchPhase.Stationary);
+                    f.SameRawTarget();
+                }
+                if (longPressAfterReturn) SetStickLongPressTime(f.Stick, position);
+                f.Release(mouse, position, rawFirst);
+                VerifyReleasedDirection(f, accepted, returnToOriginal);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(overlay); }
+        }
+
+        private static void VerifyHoldChangedChild(Fixture f, bool mouse)
+        {
+            HoldButton button = Field<RectTransform>(f.UI, "feedRect").GetComponent<HoldButton>();
+            int clicks = 0;
+            bool held = false;
+            button.Clicked = () => clicks++;
+            button.Held = value => held = value;
+            Vector2 position = RectTransformUtility.WorldToScreenPoint(f.Camera, button.transform.position);
+            if (mouse) f.Mouse(position, true, false);
+            else f.Touch(TouchPhase.Began, position);
+            GameObject original = f.Pointer.pointerPressRaycast.gameObject;
+            Check(original == button.gameObject && held, "Hold fixture did not press the actual button raw target");
+            GameObject overlay = CreateOccluder(f, position, true, button.transform);
+            try
+            {
+                Check(ExecuteEvents.GetEventHandler<IPointerClickHandler>(overlay) == button.gameObject,
+                    "Hold child fixture changed click ownership instead of only the raw object");
+                if (mouse) f.Mouse(position, false, false);
+                else f.Touch(TouchPhase.Stationary, position);
+                Check(f.Pointer.delta == Vector2.zero && f.Pointer.pointerCurrentRaycast.gameObject == overlay,
+                    "Hold fixture did not observe a stationary changed raw hit through the real module");
+                typeof(HoldButton).GetField("pressTime", Private).SetValue(button, 1f);
+                typeof(HoldButton).GetMethod("UpdateClickNotification", Private).Invoke(button, new object[] { 2.001f });
+                overlay.SetActive(false);
+                RefreshCanvas(f);
+                Check(f.RaycastTarget(position) == original, "Hold fixture did not return to the original raw target");
+                if (mouse) f.Mouse(position, false, true);
+                else f.Touch(TouchPhase.Ended, position);
+                Check(!held && clicks == 1, "A same-handler raw target change failed to preserve click through the long-press timeout");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(overlay); }
+        }
+
+        private static void VerifyHoldDifferentRawRelease(Fixture f, bool mouse)
+        {
+            HoldButton button = Field<RectTransform>(f.UI, "feedRect").GetComponent<HoldButton>();
+            int clicks = 0;
+            bool held = false;
+            button.Clicked = () => clicks++;
+            button.Held = value => held = value;
+            Vector2 position = RectTransformUtility.WorldToScreenPoint(f.Camera, button.transform.position);
+            if (mouse) f.Mouse(position, true, false);
+            else f.Touch(TouchPhase.Began, position);
+            GameObject original = f.Pointer.pointerPressRaycast.gameObject;
+            Check(original == button.gameObject && held, "Hold raw-release fixture did not press the real button");
+            GameObject overlay = CreateOccluder(f, position, true, button.transform);
+            try
+            {
+                Check(overlay != original && ExecuteEvents.GetEventHandler<IPointerClickHandler>(overlay) == button.gameObject,
+                    "Hold raw-release fixture did not preserve the handler while replacing the raw target");
+                if (mouse) f.Mouse(position, false, true);
+                else f.Touch(TouchPhase.Ended, position);
+                Check(!held && clicks == 0, "A different raw release target generated a click on the shared HoldButton handler");
             }
             finally { UnityEngine.Object.DestroyImmediate(overlay); }
         }
@@ -372,9 +670,13 @@ namespace Ball.Editor
             Check(f.Pointer.pointerDrag == target, "Other-UI fixture missed its actual drag handler");
             if (mouse) f.Mouse(start + Vector2.right * 4.01f, false, false);
             else f.Touch(TouchPhase.Moved, start + Vector2.right * 39.9f);
+            Check(f.Pointer.pointerCurrentRaycast.gameObject == f.Pointer.pointerPressRaycast.gameObject,
+                "Other-UI below-distance fixture changed its raw target");
             Check(!f.Pointer.dragging && begins == 0, "The wheel float/mouse gate changed other UI's base threshold");
             if (mouse) f.Mouse(start + Vector2.right * 40f, false, false);
             else f.Touch(TouchPhase.Moved, start + Vector2.right * 40f);
+            Check(f.Pointer.pointerCurrentRaycast.gameObject == f.Pointer.pointerPressRaycast.gameObject,
+                "Other-UI equal-distance fixture changed its raw target");
             Check(f.Pointer.dragging && begins == 1 && drags == 1,
                 "Other UI no longer uses the base integer >=40 drag threshold");
             if (mouse) f.Mouse(start + Vector2.right * 40f, false, true);
@@ -633,16 +935,46 @@ namespace Ball.Editor
                 catch { Dispose(); throw; }
             }
 
-            public void Press(bool mouse)
+            public void Press(bool mouse, bool rawFirst = false)
             {
                 Input.Clear();
                 Input.SetTouchDirection(new V2(0f, 1f), false);
                 PointerId = mouse ? -1 : 935;
                 if (mouse) Mouse(Start, true, false);
+                else if (rawFirst)
+                {
+                    Check(Stick.CanBeginAt(Start, PointerId), "Raw-first Began did not hit the actual activation surface");
+                    typeof(VirtualStick).GetMethod("BeginPointer", Private).Invoke(Stick, new object[] { PointerId, Start, null });
+                    Vector2 originalCenter = Field<Vector2>(Stick, "center");
+                    GameObject originalTarget = Field<GameObject>(Stick, "pressRaycastTarget");
+                    float originalTime = Field<float>(Stick, "pressTime");
+                    Raw(Stick, TouchPhase.Began, Start);
+                    Touch(TouchPhase.Began, Start);
+                    Check(Field<Vector2>(Stick, "center") == originalCenter &&
+                        Field<GameObject>(Stick, "pressRaycastTarget") == originalTarget &&
+                        Field<float>(Stick, "pressTime") == originalTime && Input.TouchDirection.Y == 1f,
+                        "Module Began replaced the already-admitted raw press geometry, target, time or steering");
+                }
                 else Touch(TouchPhase.Began, Start);
-                SameStickTarget();
+                SameRawTarget();
                 Check(Stick.touchID == PointerId && Pointer.pointerDrag == Stick.gameObject,
                     "Actual module press did not acquire the wheel and drag handler");
+            }
+
+            public void Move(bool mouse, Vector2 position, bool rawFirst = false, TouchPhase phase = TouchPhase.Moved)
+            {
+                if (mouse) { Mouse(position, false, false); return; }
+                if (rawFirst) Raw(Stick, phase, position);
+                Touch(phase, position);
+                if (!rawFirst) Raw(Stick, phase, position);
+            }
+
+            public void Release(bool mouse, Vector2 position, bool rawFirst = false)
+            {
+                if (mouse) { Mouse(position, false, true); return; }
+                if (rawFirst) Raw(Stick, TouchPhase.Ended, position);
+                Touch(TouchPhase.Ended, position);
+                if (!rawFirst) Raw(Stick, TouchPhase.Ended, position);
             }
 
             public void Touch(TouchPhase phase, Vector2 position)
@@ -671,6 +1003,14 @@ namespace Ball.Editor
             {
                 Check(Pointer != null && ExecuteEvents.GetEventHandler<IPointerClickHandler>(Pointer.pointerCurrentRaycast.gameObject) == Stick.gameObject,
                     "Same-target fixture left the actual wheel click target");
+            }
+
+            public void SameRawTarget()
+            {
+                SameStickTarget();
+                Check(Pointer.pointerCurrentRaycast.gameObject != null &&
+                    Pointer.pointerCurrentRaycast.gameObject == Pointer.pointerPressRaycast.gameObject,
+                    "Strict-distance fixture changed its raw target and could bypass the distance gate");
             }
 
             public GameObject RaycastTarget(Vector2 position)

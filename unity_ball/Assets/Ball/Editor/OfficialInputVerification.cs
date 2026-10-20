@@ -66,7 +66,7 @@ namespace Ball.Editor
                 var input=new GameInput();
                 ui=new ScreenUI();ui.Gameplay(input,()=>{});uiCamera=PrepareCanvas(ui);
                 var split=Field<RectTransform>(ui,"splitRect").GetComponent<HoldButton>();
-                var data=new PointerEventData(EventSystem.current){pointerId=41};
+                var data=ButtonPointer(split,41);
                 split.OnPointerDown(data);Check(input.PendingActionCount==0,"OnClick mode split fired on pointer down");
                 split.OnPointerUp(data);Check(input.PendingActionCount==0,"OnClick mode split fired before click notification");
                 split.OnPointerClick(data);Check(input.PendingActionCount==1,"ScreenUI OnClick split did not queue");
@@ -186,7 +186,7 @@ namespace Ball.Editor
         {
             input.FeedClicksEnabled=true;
             Set(input,"feedClockOrigin",(long)(Time.realtimeSinceStartupAsDouble*1000)-100);
-            var data=new PointerEventData(EventSystem.current){pointerId=61};
+            var data=ButtonPointer(feed,61);
             input.SetTouchDirection(new V2(1,0),false);
             feed.OnPointerDown(data);
             Check(input.PendingActionCount==0&&!input.FeedHeld,"Feed pointer down generated a click or an immediate hold");
@@ -212,6 +212,9 @@ namespace Ball.Editor
             Dispatch(module,data,true,false);data.pointerCurrentRaycast=new RaycastResult();Dispatch(module,data,false,true);
             Check(input.PendingActionCount==0&&!input.FeedHeld,"Actual canceled EventSystem release generated a feed click");
 
+            data.pointerCurrentRaycast=RaycastAt(data.position,data.pointerId);
+            Check(ExecuteEvents.GetEventHandler<IPointerClickHandler>(data.pointerCurrentRaycast.gameObject)==feed.gameObject,
+                "Feed fixture failed to restore its real raw target after cancellation");
             input.BeginFeedClickSession();
             Set(input,"feedClockOrigin",(long)(Time.realtimeSinceStartupAsDouble*1000)-100);
             feed.OnPointerDown(data);Set(feed,"pressTime",1f);HoldUpdate(feed,2f);feed.OnPointerUp(data);feed.OnPointerClick(data);
@@ -231,6 +234,15 @@ namespace Ball.Editor
         }
         private static void HoldUpdate(HoldButton button,float now)
         { typeof(HoldButton).GetMethod("UpdateClickNotification",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(button,new object[]{now}); }
+        private static PointerEventData ButtonPointer(HoldButton button,int id)
+        {
+            Vector2 position=RectTransformUtility.WorldToScreenPoint(null,button.transform.position);
+            var data=new PointerEventData(EventSystem.current){pointerId=id,position=position,pointerCurrentRaycast=RaycastAt(position,id)};
+            Check(data.pointerCurrentRaycast.gameObject!=null&&
+                ExecuteEvents.GetEventHandler<IPointerClickHandler>(data.pointerCurrentRaycast.gameObject)==button.gameObject,
+                "Button callback fixture missed its actual raw target");
+            return data;
+        }
         private static void VerifyStick(VirtualStick stick,GameInput input)
         {
             Vector2 start=new Vector2(Screen.width*.25f,Screen.height*.4f);
@@ -239,19 +251,28 @@ namespace Ball.Editor
             EventSystem.current.RaycastAll(data,hits);
             Check(stick.CanBeginAt(start,42),"Actual EventSystem did not expose the wheel activation surface screen="+Screen.width+"x"+Screen.height+
                 " rect="+((RectTransform)stick.transform).rect+" depth="+stick.GetComponent<Graphic>()?.depth+" hits="+hits.Count);
-            data.pointerPressRaycast=hits[0];
+            data.pointerPressRaycast=data.pointerCurrentRaycast=hits[0];
             input.SetTouchDirection(new V2(1,0),false);
             stick.OnPointerDown(data);Check(!stick.IsDragging,"Pointer down became a drag");
-            data.position=start+Vector2.right*39;stick.OnDrag(data);
+            data.position=start+Vector2.right*39;data.pointerCurrentRaycast=RaycastAt(data.position,data.pointerId);
+            Check(data.pointerCurrentRaycast.gameObject==data.pointerPressRaycast.gameObject,"Direct strict-distance fixture changed its raw target");
+            stick.OnDrag(data);
             Check(!stick.IsDragging&&input.TouchDirection.X==1,"Below-threshold movement replaced latched steering");
-            data.position=start+Vector2.right*41;stick.OnDrag(data);
+            data.position=start+Vector2.right*41;data.pointerCurrentRaycast=RaycastAt(data.position,data.pointerId);
+            Check(data.pointerCurrentRaycast.gameObject==data.pointerPressRaycast.gameObject,"Direct beyond-distance fixture changed its raw target");
+            stick.OnDrag(data);
             Check(stick.IsDragging&&input.TouchDirection.X>0,"Screen-pixel drag did not activate");
             float latched=input.TouchDirection.X;stick.OnPointerUp(data);
             Check(input.KeepLastDirection&&input.TouchDirection.X==latched&&!input.ConsumeImmediateStopRequest(),"Directional release stopped steering");
             ControlSettings.JoystickSensitivity=100;
-            data.position=start;stick.OnPointerDown(data);Check(!stick.IsDragging,"Zero threshold started a stationary press");
-            data.position=start+Vector2.right;stick.OnDrag(data);stick.OnPointerUp(data);stick.OnPointerClick(data);
-            Check(input.TouchDirection.X>0&&input.KeepLastDirection&&!input.ConsumeImmediateStopRequest(),"Small accepted drag was mistaken for a stop tap");
+            data.position=start;data.pointerCurrentRaycast=RaycastAt(start,data.pointerId);stick.OnPointerDown(data);Check(!stick.IsDragging,"Zero threshold started a stationary press");
+            data.position=start+Vector2.right;data.pointerCurrentRaycast=RaycastAt(data.position,data.pointerId);
+            Check(data.pointerCurrentRaycast.gameObject==data.pointerPressRaycast.gameObject,"Direct small-drag fixture changed its raw target");
+            stick.OnDrag(data);Check(stick.IsDragging&&input.TouchDirection.X>0,"Zero-threshold direct drag did not sample its direction");
+            stick.OnPointerUp(data);stick.OnPointerClick(data);
+            Check(input.TouchDirection.LengthSquared==0&&!input.KeepLastDirection&&input.ConsumeImmediateStopRequest(),"Small accepted drag lost its independent click stop");
+            input.SetTouchDirection(new V2(1,0),false);
+            data.pointerCurrentRaycast=RaycastAt(start,data.pointerId);
             data.position=start;stick.OnPointerDown(data);stick.OnPointerUp(data);
             Check(input.TouchDirection.X>0&&!input.ConsumeImmediateStopRequest(),"Pointer-up generated a stop before a click notification");
             stick.OnPointerClick(data);
@@ -272,6 +293,9 @@ namespace Ball.Editor
             Check(ExecuteEvents.GetEventHandler<IPointerClickHandler>(RaycastAt(equal,84).gameObject)==stick.gameObject&&
                 ExecuteEvents.GetEventHandler<IPointerClickHandler>(RaycastAt(beyond,84).gameObject)==stick.gameObject,
                 "Drag-threshold fixture left the original wheel target");
+            Check(RaycastAt(equal,84).gameObject==RaycastAt(start,84).gameObject&&
+                RaycastAt(beyond,84).gameObject==RaycastAt(start,84).gameObject,
+                "Strict-distance fixture changed its raw target and bypassed the distance gate");
 
             var data=Press(module,stick,input,start,84);
             RawSample(stick,TouchPhase.Moved,equal);
