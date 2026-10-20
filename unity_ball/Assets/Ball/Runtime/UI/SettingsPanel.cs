@@ -104,7 +104,7 @@ namespace Ball.Runtime
             scroll.scrollSensitivity=42; scroll.inertia=true; scroll.decelerationRate=.12f;
             content=new GameObject("SettingsScrollContent",typeof(RectTransform)).GetComponent<RectTransform>();
             content.SetParent(viewport,false); content.anchorMin=content.anchorMax=new Vector2(.5f,.5f);
-            content.pivot=new Vector2(.5f,.5f); content.sizeDelta=new Vector2(1080,760); content.anchoredPosition=Vector2.zero;
+            content.pivot=new Vector2(.5f,.5f); content.sizeDelta=new Vector2(1080,900); content.anchoredPosition=new Vector2(0,120);
             scroll.viewport=viewport; scroll.content=content; scroll.verticalNormalizedPosition=.5f;
             ShowGraphics();
         }
@@ -193,7 +193,7 @@ namespace Ball.Runtime
             ClearContent();
             if(settingsScroll!=null)
             {
-                settingsScroll.StopMovement(); settingsScroll.verticalNormalizedPosition=.5f;
+                settingsScroll.StopMovement(); settingsScroll.verticalNormalizedPosition=.5f; content.anchoredPosition=new Vector2(0,120);
             }
         }
         private void ShowExit()
