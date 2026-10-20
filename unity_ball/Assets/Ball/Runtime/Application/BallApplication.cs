@@ -1064,7 +1064,8 @@ namespace Ball.Runtime
             {
                 if(networkPersistenceEnabled&&!applicationPaused&&applicationFocused&&ui.HomeVisible&&!homeProbeRunning&&now>=nextHomeProbe)
                 { nextHomeProbe=now+5; ProbeHomeServer(); }
-                if(Input.GetKeyDown(KeyCode.Escape)) ui.CloseTopModal();
+                if(Input.GetKeyDown(KeyCode.Escape)&&!ui.CloseTopModal()&&Route==AppRoute.Home)
+                    ui.ConfirmExitGame(()=>Application.Quit());
                 return;
             }
             if(roomConnection!=null)

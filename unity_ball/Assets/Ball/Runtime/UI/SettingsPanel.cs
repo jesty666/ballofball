@@ -199,7 +199,10 @@ namespace Ball.Runtime
         private void ShowControls()
         {
             SelectTab(controlsTab);
-            const float firstRow=182,step=60;
+            // Keep the expanded control list inside the fixed settings card.
+            // The card is not clipped, so rows below its lower edge become
+            // untouchable on phones instead of scrolling naturally.
+            const float firstRow=130,step=48;
             Options("轮盘模式",firstRow,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1,54);
             Options("摇杆触控范围",firstRow-step,new[]{"左半屏","全屏"},ControlSettings.FullscreenStick?1:0,i=>ControlSettings.FullscreenStick=i==1,54,270);
             SliderOption("摇杆透明度",firstRow-step*2,ControlSettings.JoystickOpacity,20,100,v=>ControlSettings.JoystickOpacity=Mathf.RoundToInt(v),true);
