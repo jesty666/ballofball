@@ -304,6 +304,10 @@ namespace Ball.Domain
                 AISplitActions = checkpoint.AISplitActions; AISupportFeeds = checkpoint.AISupportFeeds;
             }
             Tick = checkpoint.Tick; FoodVersion = checkpoint.FoodVersion; StaticFoodVersion = checkpoint.StaticFoodVersion;
+            // Restored checkpoints can replace static food contents without
+            // changing the version number. Force the cached MainPerBallV1
+            // ordering to rebuild from the restored object IDs.
+            mainStaticPelletVersion=-1; mainStaticPelletCount=0;
             Array.Clear(aiSupportPhases, 0, aiSupportPhases.Length);
             if(Config.HumanSupportGrowthCycle) Array.Copy(checkpoint.AISupportPhases, aiSupportPhases, aiSupportPhases.Length);
             if(botPlans!=null)

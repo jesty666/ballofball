@@ -138,6 +138,22 @@ internal static class MainInteractionChecks
         var tooSmall=Empty(players:1);tooSmall.Bodies[0]=Cell(0,1,10);
         tooSmall.Pellets[0]=new Pellet{Active=true,Mass=14,Position=new V2(100.1f,100.1f),LifeGeneration=7};Owner(tooSmall);
         Check(tooSmall.Pellets[0].Active&&tooSmall.Bodies[0].Mass==10,"Strict feed mass gate was bypassed");
+        var dynamicIds=Empty(players:1);dynamicIds.Bodies[0]=Cell(0,1,100);
+        dynamicIds.Pellets[0]=new Pellet{Active=true,Mass=14,Position=new V2(100.1f,100.1f),LifeGeneration=20};
+        dynamicIds.Pellets[1]=new Pellet{Active=true,Mass=80,Position=new V2(100.1f,100.1f),LifeGeneration=10};
+        Owner(dynamicIds);
+        Check(dynamicIds.Bodies[0].Mass==114&&!dynamicIds.Pellets[0].Active&&dynamicIds.Pellets[1].Active,
+            "Dynamic feeds were ordered by physical slot instead of stable BallID");
+        var restoredOrder=Empty(players:1,foodCount:2);restoredOrder.Bodies[0]=Cell(0,1,100);
+        restoredOrder.Pellets[0]=new Pellet{Active=true,Mass=80,Position=new V2(100.1f,100.1f),LifeGeneration=10};
+        restoredOrder.Pellets[1]=new Pellet{Active=true,Mass=14,Position=new V2(100.1f,100.1f),LifeGeneration=20};
+        Invoke(restoredOrder,"UpdateMass");Invoke(restoredOrder,"PrepareMainInteractionGrids");
+        var reordered=restoredOrder.CaptureCheckpoint();
+        reordered.Pellets[0]=new Pellet{Active=true,Mass=14,Position=new V2(100.1f,100.1f),LifeGeneration=20};
+        reordered.Pellets[1]=new Pellet{Active=true,Mass=80,Position=new V2(100.1f,100.1f),LifeGeneration=10};
+        restoredOrder.RestoreCheckpoint(reordered);Owner(restoredOrder);
+        Check(restoredOrder.Bodies[0].Mass==114&&!restoredOrder.Pellets[0].Active&&restoredOrder.Pellets[1].Active,
+            "Checkpoint restore reused stale static-food slot ordering");
         for(int swap=0;swap<2;swap++)
         {
             var ids=Empty(players:1,foodCount:2);ids.Bodies[0]=Cell(0,1,200);
