@@ -200,15 +200,18 @@ namespace Ball.Domain
         {
             EnsureVirusScratchCapacity();
             MoveSpores();
-            if(mainPelletOrder.Length<Pellets.Length)Array.Resize(ref mainPelletOrder,Pellets.Length);
             if(mainWheelFeedCandidates.Length<Pellets.Length)Array.Resize(ref mainWheelFeedCandidates,Pellets.Length);
             int count=0;
             for(int slot=Config.FoodCount;slot<Pellets.Length;slot++)
-                if(Pellets[slot].Active)mainPelletOrder[count++]=slot;
-            Array.Sort(mainPelletOrder,0,count,mainPelletComparer);
+                if(Pellets[slot].Active)mainWheelFeedCandidates[count++]=slot;
+            // Keep the cached static order intact. This array is only the
+            // per-tick dynamic projectile order; reusing mainPelletOrder here
+            // would overwrite its static prefix and insert duplicate slots in
+            // the next grid build, creating an intrusive-list self-cycle.
+            Array.Sort(mainWheelFeedCandidates,0,count,mainPelletComparer);
             foodGrid.Clear();
             for(int index=count-1;index>=0;index--)
-            {int slot=mainPelletOrder[index];foodGrid.Insert(slot,Pellets[slot].Position);}
+            {int slot=mainWheelFeedCandidates[index];foodGrid.Insert(slot,Pellets[slot].Position);}
             count=0;
             for(int slot=0;slot<Viruses.Length;slot++)if(VirusActive[slot])mainVirusOrder[count++]=slot;
             Array.Sort(mainVirusOrder,0,count,mainVirusComparer);
