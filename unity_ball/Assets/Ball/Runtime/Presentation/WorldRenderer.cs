@@ -72,6 +72,8 @@ namespace Ball.Runtime
         private readonly ulong[] previousOwnedStableIdentities=new ulong[16];
         private int[] order;
         private bool cameraInitialized;
+        private float currentViewScale=1f;
+        private int viewScaleSpawnOwner=-1,viewScaleSpawnVersion;
         private CameraViewRadiusState[] cameraViewRadii;
         private int cameraBoundsOwner=-1,cameraBoundsBodyCount;
         private bool playerWasAlive;
@@ -615,7 +617,13 @@ namespace Ball.Runtime
                 float aspect=Mathf.Max(.1f,Camera.aspect);
                 float extent=Mathf.Max((maxY-minY)*.5f,(maxX-minX)*.5f/aspect);
                 var networkScene=simulation as ReplicatedScene;
-                float scaledExtent=extent*(networkScene==null?1f:networkScene.ViewScale);
+                float targetViewScale=networkScene==null?1f:networkScene.ViewScale;
+                // Ordinary Relife resets the current scale. Changing the
+                // observed owner or accepting a new baseline does not.
+                if(viewScaleSpawnOwner==owner&&viewScaleSpawnVersion!=visibleSpawnVersion)currentViewScale=1f;
+                viewScaleSpawnOwner=owner;viewScaleSpawnVersion=visibleSpawnVersion;
+                currentViewScale=Mathf.Lerp(currentViewScale,targetViewScale,animationDelta);
+                float scaledExtent=extent*(threeDimensional?targetViewScale:currentViewScale);
                 // CameraFollow.GetOrthAndtarget, ordinary 2D branch. The
                 // normal path has no fixed minimum or instant containment
                 // correction. ViewCoe applies before the nonlinear response.

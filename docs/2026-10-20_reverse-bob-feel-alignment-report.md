@@ -8,6 +8,7 @@
 > 输入阶段验收（E-035）：轮盘真实UGUI派发采用同目标严格float阈值，触摸40..0px、鼠标固定4px；混合模块选择与非默认hover配置继承均已修复。最终真实Unity退出0，25例247项及完整分组通过，相机96项、真实吐球吃回42650项/16组继续零公式误差。最新独立冻结101项source/323项evidence，239项及原23例阶段保持各自历史身份，见第20节；未声称真机或官方完整1:1。
 > 当前补证（E-037至E-039）：新增原始命中对象变化的提前起拖分支，包含零delta；最终完整Unity退出0、摇杆31例340项、组件几何146项通过，见第22节。普通held两层调用链已恢复，但用户回复后的当前采样仍无SelfPlayer/native scene，不能把首页`.12`当作重复吐球周期，见第21节。尚未完成官方普通对局的动态手感验收。
 > 最新输入验收（E-040、E-041）：独立点击资格、逐样本float累计、原始对象释放身份及先release后click的两路顺序已实施。最终`e040-attempt3`真实Unity退出0，摇杆71例1048项、input202及完整聚合通过，相机96项/真实feed42650项16组center/zoom误差0；初始23项红灯、首轮夹具失败及顺序红灯均保留，五轮四保护文件一致。用户新回复后的100样本仍无有效活球/native root，约13.658秒后的独立截图为首页下载客户端弹窗，不判断用户未入局。Canceled保留项目no-click政策，普通活球动态验收继续，见第23节。
+> 最新镜头验收（E-042）：补全非默认或变化ViewCoe的全局倍率插值；真实修复前262项84失败，owner延迟出现边界269项单失败，最终完整Unity退出0、269项0失败、最大误差`1.5258789e-5`（容差`1e-4`）。既有camera96与feed42650项16组仍为零公式误差。默认恒定1路径保持等价，未把此条件性差异解释为普通吐球抖动；当前设备独立截图仍是首页下载客户端弹窗，见第24节。
 
 ## 1. 概述
 
@@ -1380,3 +1381,34 @@ P-001补充为`实际ongoing样本 → 精确delta累计/原始对象观察 → 
 F-025，`severity=n/a_re/category=other/status=validated/confidence=high`，evidence_ids=[E-041]：用户回复“已进入官方普通对局”后，在已连接设备/PID17968保存100份样本，实际时间`01:15:38.175..01:15:40.233 +08:00`、跨度2058ms、99个20..21ms间隔；全部`SelfPlayer=null/UdpPtr=0`，native A/B、deadline、活球皮肤和镜头分支未执行。最后快照约13.658秒后的独立截图显示首页下载官方客户端弹窗，不能倒推整段期间的逐帧画面或判断用户没有入局。
 
 100份`SpitingDeltaTime`保存值XOR/IEEE754离线重算为`0.11999999731779099`，只证明托管启动门的保存字段内部一致，不是native重复吐球间隔。E041首审计受PowerShell日期自动转换影响，时间统计已由`offline-audit-02.json`明确取代，首轮保留；校正结果另由Node.js独立确认。采样原始JSON SHA256=`2FCF734F9AFFD1533A92CD87536B590A9457ADA3E21DF2001AA24EDE67E331DB`，校正审计SHA256=`26E68665BA10E539FED1248BFF4D0ECF10B2E065CB29EB81D38CC778E8CE13C0`。P-004的普通native重复节奏仍缺有效活球运行时样本，held80ms政策继续保留；活球ZoomScale、动态镜头与真机手感继续待证，完整目标active。
+
+## 24. E-042：全局视野倍率的两层插值与生命周期
+
+- observed_at: 2026-10-21，Asia/Shanghai；基线`7cbae1820fe38a160078b049bf7e2991c3831882`。
+- source_type: recovered managed IL / source / actual Unity execution / independent device screenshot；linked_workitem: WI-003,WI-005,WI-006；finding_id: F-026；path_id: P-002。
+- source_ref: [E042专项报告](E:/ballofball/work/2026-10-20-feel-parity/e042-viewscale/2026-10-21_reverse-viewscale-report.md)、`camera-e042-before/camera-viewscale-frames.json`、`camera-e042-owner-before/camera-viewscale-frames.json`、`camera-e042-attempt2/camera-viewscale-frames.json`及对应真实Unity日志；[独立代码审查](E:/ballofball/work/2026-10-20-feel-parity/e042-viewscale/final-code-review.md)。
+
+F-026，`severity=n/a_re/category=reverse_algo/status=validated/confidence=high`，evidence_ids=[E-042]：`GameCoreCenter.GetPlayerView`在`IL_059e..05b3`执行`curviewscale=Lerp(curviewscale,viewscale,BOBGameData.deltatime)`，再将该值乘入基础视野，之后才执行普通非线性和相机`delta*5`插值。此前项目直接使用网络目标，缺少内层状态。fresh Mono.Cecil重读固定SHA/MVID程序集，54项检查通过，13方法完整IL、8份历史确定性导出一致，遍历38,224类型/256,398方法确认16处三字段写点、0字段取址。
+
+### 24.1 实施与适配边界
+
+`WorldRenderer`新增初值1的独立`currentViewScale`，只在有活球取景时以完整非负帧delta推进；half extent已含官方默认`.5`，不再重复乘该因子。内层倍率进入非线性前，外层严格`.01`门及`delta*5`不变。无球时保留倍率，重新同步baseline或切换owner不直接重置。独立保存产生倍率生命周期记录的owner/version，只有同已记录owner的明确SpawnVersion变化才把current重置1，避免先切到空owner、随后出现活球时误用旧owner版本。
+
+项目网络ViewCoe继续作为只读权威目标；官方普通Relife会同时重置target/current为1，本项目仅重置呈现current，后续仍追随权威target，这是协议适配。3D仍用历史raw target输出，私有倍率随有球帧推进、切回2D承接，未宣称官方3D完整等价。官方特殊观战入口current=.6未自动套到普通owner切换。新局既有流程创建新renderer；同会话baseline不是新局。
+
+### 24.2 真实验证与失败记录
+
+| 标签 | 真实结果 | 说明 |
+| --- | --- | --- |
+| `e042-before` | 262项、84失败，最大误差4.5287733，Unity退出1 | 变化系数缺失内层插值的红灯 |
+| `e042` | 266项、0失败，最大误差`1.5258789e-5`，完整Unity退出0 | 初始实施；尚未覆盖owner切换后延迟出现 |
+| `e042-owner-before` | 269项、恰1失败，最大误差0.5673943，Unity退出1 | 独立审查补`owner_delayed_live`，证实旧owner版本被误作新owner重生 |
+| `e042-attempt2` | 269项、0失败，最大误差`1.5258789e-5`，完整Unity退出0 | 绑定owner/version后通过；结果在`1e-4`容差内，不写成严格零 |
+
+逐帧覆盖内层1→2→.5→1→1.5、负/零/高帧率/长delta、初始非1、同会话baseline、无球与同生命恢复、明确重生、直接和延迟owner切换、3D旧输出与切回。双owner夹具经canonical hash重新计算后由真实`ReplicatedScene.Apply`接收；重生版本与空球阶段是renderer读取模型的直接变更，未声称服务器重生网络链已新增验证。
+
+最终旧相机96项ordinary/legacy3D误差0，真实吐球、自然吃回42650项/16组中心与zoom误差0，input202、摇杆71例1048项、native36538、geometry146、virus1685、cadence106、arrow876及完整聚合通过。四轮四保护文件before/after/current一致；独立代码审查通过。复现使用`verify-e042.ps1 -Target Unity -Label e042-rerun`新标签，脚本拒绝覆盖已有目录与结果。
+
+### 24.3 仍待实测的内容
+
+本次ADB只核对连接及前台包，并独立截图；画面仍为首页下载官方客户端弹窗，没有重复进行相同空root采样。截图不判断用户此前是否入局，也不提供活球或native参数。尚无普通吐球、吃回会改变全局倍率的静态证据，因此不以F-026解释普通画面抖动。恒定1路径退化为此前已验公式；普通live held A/B、皮肤ZoomScale、动态真机对照继续未知，用户held80ms保持。多条消息在一次render前质量先变再恢复、可能丢失可见半径重启的候选只作待证，未据公式推导改写生产。没有新.NET/业务/性能运行、Player构建、部署或发布指针修改，完整目标仍active。

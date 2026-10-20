@@ -4,6 +4,7 @@ using Ball.Domain;
 using Ball.Network;
 using Ball.Network.V1;
 using Ball.Runtime;
+using Google.Protobuf;
 using UnityEditor;
 using UnityEngine;
 
@@ -22,6 +23,7 @@ namespace Ball.Editor
             {
                 GameplayRegression.VerifyCameraOnly();
                 VerifyOrdinaryZoomFrames();
+                VerifyViewScaleFrames();
                 VerifyNetworkView(FixtureDirectory());
                 Debug.Log("OFFICIAL_CAMERA_VERIFICATION PASS direct_sample_center target_view_radius coefficient_wire pre_nonlinear_scale capped_smooth_zoom");
             }
@@ -112,6 +114,154 @@ namespace Ball.Editor
             return Path.GetFullPath(Path.Combine(Application.dataPath,"../../work/official-camera-20261020"));
         }
 
+        [Serializable] private sealed class ViewScaleReport
+        {
+            public bool passed;
+            public int checks,failures;
+            public float maxError;
+            public ViewScaleRow[] frames;
+            public string source="GameCoreCenter.GetPlayerView IL_059e..05ec: Lerp(current,target,full delta), then half extent * current before CameraFollow nonlinear response and delta*5 zoom. Initial/ordinary Relife current=1; owner/rebaseline alone do not reset. Lifecycle mutations below exercise the read model, not a server respawn packet.";
+        }
+        [Serializable] private sealed class ViewScaleRow
+        {
+            public string scenario;
+            public bool threeDimensional;
+            public float delta,targetScale,expectedCurrentScale,before,actual,expected,error;
+        }
+
+        public static void VerifyViewScaleFrames()
+        {
+            var report=new ViewScaleReport();
+            var rows=new System.Collections.Generic.List<ViewScaleRow>();
+            string[] keys={"appearance.3d","camera.smoothRespawn"};
+            var saved=new int?[keys.Length];
+            for(int i=0;i<keys.Length;i++)saved[i]=PlayerPrefs.HasKey(keys[i])?PlayerPrefs.GetInt(keys[i]):(int?)null;
+            Envelope original=Envelope.Parser.ParseFrom(File.ReadAllBytes(Path.Combine(FixtureDirectory(),"default.pb")));
+            float Size(float extent,float scale)
+            { float value=extent*scale;return Mathf.Min(value*Mathf.Max(8f/Mathf.Sqrt(value),1.5f),100f); }
+            float Zoom(float before,float target,float delta,bool threeDimensional)
+            {
+                float frame=threeDimensional?Mathf.Clamp(delta,0,.1f):Mathf.Max(0,delta);
+                return Mathf.Abs(target-before)>.01f?Mathf.Lerp(before,target,Mathf.Clamp01(frame*5f)):before;
+            }
+            void Record(string scenario,WorldRenderer renderer,float delta,float target,float current,float before,float expected)
+            {
+                float error=Mathf.Abs(renderer.Camera.orthographicSize-expected);
+                rows.Add(new ViewScaleRow{scenario=scenario,threeDimensional=AppearanceSettings.ThreeDimensional,
+                    delta=delta,targetScale=target,expectedCurrentScale=current,before=before,
+                    actual=renderer.Camera.orthographicSize,expected=expected,error=error});
+                report.checks++;report.maxError=Mathf.Max(report.maxError,error);
+                if(error>.0001f)report.failures++;
+            }
+            try
+            {
+                AppearanceSettings.SmoothRespawn=false;
+                foreach(bool threeDimensional in new[]{false,true})
+                foreach(float delta in new[]{-.02f,0f,1f/144f,1f/60f,.1f,.12f,.32f,1.2f})
+                {
+                    AppearanceSettings.ThreeDimensional=threeDimensional;
+                    var scene=new ReplicatedScene();scene.Apply(original.Clone());
+                    using(var renderer=new WorldRenderer())
+                    {
+                        renderer.Camera.aspect=16f/9f;renderer.Render(scene,1,1f/60f);
+                        float current=1f,expected=renderer.Camera.orthographicSize;
+                        float extent=BodyVisualState.DisplayRadius(scene.Bodies[0].Mass);
+                        uint baseline=original.BaselineId;
+                        foreach(uint coefficient in new uint[]{200,50,0,150})
+                        {
+                            var update=original.Clone();update.BaselineId=++baseline;update.Baseline.ViewCoe=coefficient;
+                            scene.Apply(update);
+                            Check(scene.ViewCoe==coefficient,"View-scale fixture failed to publish its target");
+                            for(int frame=0;frame<4;frame++)
+                            {
+                                current=Mathf.Lerp(current,scene.ViewScale,Mathf.Max(0,delta));
+                                float before=expected;
+                                expected=Zoom(before,Size(extent,threeDimensional?scene.ViewScale:current),delta,threeDimensional);
+                                renderer.Render(scene,1,delta);
+                                Record("rebaseline_"+coefficient+"_frame_"+frame,renderer,delta,scene.ViewScale,current,before,expected);
+                            }
+                        }
+                    }
+                }
+
+                AppearanceSettings.ThreeDimensional=false;
+                var lifecycle=new ReplicatedScene();lifecycle.Apply(original.Clone());
+                using(var renderer=new WorldRenderer())
+                {
+                    renderer.Camera.aspect=16f/9f;renderer.Render(lifecycle,1,.12f);
+                    float extent=BodyVisualState.DisplayRadius(lifecycle.Bodies[0].Mass),current=1f;
+                    var update=original.Clone();update.BaselineId++;update.Baseline.ViewCoe=200;lifecycle.Apply(update);
+                    current=Mathf.Lerp(current,2,.12f);
+                    float before=renderer.Camera.orthographicSize;
+                    renderer.Render(lifecycle,1,.12f);
+                    Record("lifecycle_prime",renderer,.12f,2,current,before,Zoom(before,Size(extent,current),.12f,false));
+                    Body body=lifecycle.Bodies[0];lifecycle.Bodies[0]=new Body();
+                    before=renderer.Camera.orthographicSize;renderer.Render(lifecycle,1,.32f);
+                    Record("no_live_body",renderer,.32f,2,current,before,before);
+                    lifecycle.Bodies[0]=body;current=Mathf.Lerp(current,2,.12f);
+                    renderer.Render(lifecycle,1,.12f);
+                    Record("same_life_return",renderer,.12f,2,current,before,Size(extent,current));
+                    lifecycle.SpawnVersions[0]++;current=Mathf.Lerp(1,2,.12f);
+                    before=renderer.Camera.orthographicSize;renderer.Render(lifecycle,1,.12f);
+                    Record("actual_spawn_version",renderer,.12f,2,current,before,Size(extent,current));
+                    AppearanceSettings.ThreeDimensional=true;current=Mathf.Lerp(current,2,.32f);
+                    before=renderer.Camera.orthographicSize;renderer.Render(lifecycle,1,.32f);
+                    Record("legacy_3d_target",renderer,.32f,2,current,before,Zoom(before,Size(extent,2),.32f,true));
+                    AppearanceSettings.ThreeDimensional=false;current=Mathf.Lerp(current,2,.12f);
+                    before=renderer.Camera.orthographicSize;renderer.Render(lifecycle,1,.12f);
+                    Record("return_to_2d",renderer,.12f,2,current,before,Zoom(before,Size(extent,current),.12f,false));
+                }
+
+                var owners=original.Clone();owners.Baseline.PlayersCount=2;owners.Baseline.ViewCoe=200;
+                Check(owners.Baseline.Entities.Count==1&&owners.Baseline.Entities[0].Kind==EntityKind.Body,
+                    "Owner fixture requires exactly one initial body");
+                var secondPlayer=owners.Baseline.Players[0].Clone();secondPlayer.Slot=1;secondPlayer.SpawnVersion=7;
+                owners.Baseline.Players.Add(secondPlayer);
+                var secondBody=owners.Baseline.Entities[0].Clone();
+                secondBody.EntityId=(secondBody.EntityId&0xFFFFFFFF00000000UL)|17UL;secondBody.OwnerSlot=1;
+                owners.Baseline.Entities.Add(secondBody);
+                var canonical=new CanonicalState{ServerTick=owners.ServerTick,ObservedSlot=owners.Baseline.ObservedSlot,
+                    View=owners.Baseline.View,OwnedPrediction=owners.Baseline.OwnedPrediction};
+                canonical.Entities.Add(owners.Baseline.Entities);canonical.Players.Add(owners.Baseline.Players);
+                using(var hash=System.Security.Cryptography.SHA256.Create())
+                    owners.Baseline.StateSha256=ByteString.CopyFrom(hash.ComputeHash(canonical.ToByteArray()));
+                File.WriteAllBytes(Path.Combine(FixtureDirectory(),"viewscale-owners.pb"),owners.ToByteArray());
+                var ownerScene=new ReplicatedScene();ownerScene.Apply(owners);
+                using(var renderer=new WorldRenderer())
+                {
+                    renderer.Camera.aspect=16f/9f;
+                    float extent=BodyVisualState.DisplayRadius(ownerScene.Bodies[0].Mass),current=Mathf.Lerp(1,2,.12f);
+                    renderer.Render(ownerScene,1,.12f,0);
+                    Record("initial_nondefault_target",renderer,.12f,2,current,20,Size(extent,current));
+                    float before=renderer.Camera.orthographicSize;renderer.Render(ownerScene,1,0,1);
+                    Record("owner_switch_preserves_scale",renderer,0,2,current,before,Size(extent,current));
+                    before=renderer.Camera.orthographicSize;renderer.Render(ownerScene,1,0,0);
+                    Record("owner_switch_back_before_gap",renderer,0,2,current,before,Size(extent,current));
+                    Body delayedBody=ownerScene.Bodies[16];ownerScene.Bodies[16]=new Body();
+                    before=renderer.Camera.orthographicSize;renderer.Render(ownerScene,1,0,1);
+                    Record("owner_switch_to_empty",renderer,0,2,current,before,before);
+                    ownerScene.Bodies[16]=delayedBody;renderer.Render(ownerScene,1,0,1);
+                    Record("owner_delayed_live",renderer,0,2,current,before,Size(extent,current));
+                    ownerScene.SpawnVersions[1]++;
+                    before=renderer.Camera.orthographicSize;renderer.Render(ownerScene,1,0,1);
+                    Record("same_owner_spawn_resets_scale",renderer,0,2,1,before,Size(extent,1));
+                    before=renderer.Camera.orthographicSize;renderer.Render(ownerScene,1,0,0);
+                    Record("owner_switch_back_preserves_scale",renderer,0,2,1,before,Size(extent,1));
+                }
+                report.passed=report.failures==0;
+                Check(report.passed,"View-scale trajectory differs from official interpolation: failures="+report.failures+" max_error="+report.maxError);
+                Debug.Log("OFFICIAL_CAMERA_VIEW_SCALE PASS checks="+report.checks+" full_delta pre_nonlinear_scale rebaseline no_body respawn legacy_3d");
+            }
+            finally
+            {
+                report.frames=rows.ToArray();
+                for(int i=0;i<keys.Length;i++)
+                {if(saved[i].HasValue)PlayerPrefs.SetInt(keys[i],saved[i].Value);else PlayerPrefs.DeleteKey(keys[i]);}
+                PlayerPrefs.Save();
+                File.WriteAllText(Path.Combine(FixtureDirectory(),"camera-viewscale-frames.json"),JsonUtility.ToJson(report,true));
+            }
+        }
+
         private static void VerifyNetworkView(string directory)
         {
             bool smoothRespawn=AppearanceSettings.SmoothRespawn;
@@ -162,13 +312,13 @@ namespace Ball.Editor
                     "Visible radius animation changed ordinary camera framing");
 
                 Draw(240);float ordinary=renderer.Camera.orthographicSize;
-                Load("half");Draw(240);float half=renderer.Camera.orthographicSize;
-                Load("double");Draw(240);float doubled=renderer.Camera.orthographicSize;
+                Load("half");Draw(600);float half=renderer.Camera.orthographicSize;
+                Load("double");Draw(600);float doubled=renderer.Camera.orthographicSize;
                 // In this score range the official 8/sqrt branch is active.
                 // Scaling after that response would produce 0.5x/2x instead.
                 Check(Mathf.Abs(half/ordinary-1/Mathf.Sqrt(2))<.002f&&Mathf.Abs(doubled/ordinary-Mathf.Sqrt(2))<.002f,
                     "Server coefficient was absent or applied after the nonlinear camera response");
-                Load("reset");Draw(240);
+                Load("reset");Draw(600);
                 Check(Mathf.Abs(renderer.Camera.orthographicSize-ordinary)<.025f,
                     "Default coefficient did not restore the original view");
 
