@@ -37,6 +37,7 @@ namespace Ball.Editor
             VerifyCameraExpansionIsContinuous();
             VerifyVisibleFoodCache();
             VerifyIngestionMassCap();
+            VerifyDecaySporeFloor();
             var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,foodCount:0,players:1));
             for(int i=0;i<sim.Viruses.Length;i++) sim.Viruses[i]=new V2(10,10);
             float total=sim.PlayerMass[0];
@@ -167,6 +168,17 @@ namespace Ball.Editor
             }
             finally { UnityEngine.Object.DestroyImmediate(stickObject); UnityEngine.Object.DestroyImmediate(eventsObject); }
             UnityEngine.Debug.Log("BALL_GAMEPLAY_REGRESSION PASSED");
+        }
+
+        private static void VerifyDecaySporeFloor()
+        {
+            var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:31));
+            Array.Clear(sim.VirusActive,0,sim.VirusActive.Length);
+            for(int i=0;i<4000;i++) sim.Step(new PlayerCommand());
+            Check(sim.PlayerMass[0]>=IngestionRules.MinimumMassToEatSpore-.001f,
+                "Mass decay crossed the minimum spore-eating floor");
+            Check(IngestionRules.CanEat(sim.PlayerMass[0],new V2(100,100),14,new V2(100,100)),
+                "Decay floor no longer permits eating a 14-point spore");
         }
 
         public static void VerifyCameraOnly()

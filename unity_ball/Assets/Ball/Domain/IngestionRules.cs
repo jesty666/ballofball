@@ -13,6 +13,9 @@ namespace Ball.Domain
         private const long CloseDistanceSquared = 513802; // Original Q20 0.49.
         private const float MaxMass = 30000;
         private const float MaxCoordinate = 250; // Current MatchConfig.WorldSize.
+        // Dynamic spores emitted by Feed carry 14 points. Keep decay above the
+        // product's minimum useful growth state so a player can always eat one.
+        public const float MinimumMassToEatSpore = 30f;
 
         public static float Radius(float mass) { return (float)Math.Sqrt(.042f*mass+.15f); }
         public static bool CanEat(float receiverMass,V2 receiverPosition,float consumedMass,V2 consumedPosition)

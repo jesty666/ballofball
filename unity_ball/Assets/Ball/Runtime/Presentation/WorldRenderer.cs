@@ -519,7 +519,19 @@ namespace Ball.Runtime
                         if(prediction!=null && i/16==owner && renderedPresentationEpochs[i]==prediction.Owned.PresentationEpoch && presentedBodies[i].Active)
                             presentation.BridgeOwnedFromRendered(i,presentedBodies[i].Generation,positions[i]);
                         if(!presentation.TryBodySample(i,i/16==owner,out sample))
-                        { presentedBodies[i]=new Body(); renderedGenerations[i]=0; renderedPresentationEpochs[i]=0; continue; }
+                        {
+                            // A newly committed baseline can be newer than
+                            // the first buffered render bracket. Keep an
+                            // authoritative active remote body visible until
+                            // that bracket catches up instead of blanking the
+                            // whole remote roster for one frame.
+                            if(!body.Active)
+                            { presentedBodies[i]=new Body(); renderedGenerations[i]=0; renderedPresentationEpochs[i]=0; continue; }
+                            sample=new NetworkPresentation.BodyPresentationSample
+                            { Owner=body.Owner, Position=body.Position, Velocity=body.Velocity,
+                              Mass=body.Mass, LifeGeneration=body.Generation,
+                              SpawnVersion=simulation.SpawnVersions[body.Owner], Epoch=0, BornAt=-1 };
+                        }
                         if(prediction!=null && i/16==owner)
                             sample.VisualIdentity=prediction.Owned.CanonicalBodyVisualIdentity(i,sample.LifeGeneration);
                     }
@@ -769,7 +781,7 @@ namespace Ball.Runtime
                 if(!PlayerIdentity.IsMutual(b.Owner)||Mathf.Abs(p.X-view.x)>halfX+r||Mathf.Abs(p.Y-view.y)>halfY+r) continue;
                 float diameter=r*Camera.pixelHeight/Camera.orthographicSize;
                 if(diameter<24) continue;
-                float size=Mathf.Min(diameter*.32f,Mathf.Clamp(diameter*.18f,14,22))*2*Camera.orthographicSize/Mathf.Max(1,Camera.pixelHeight);
+                float size=Mathf.Min(diameter*.40f,Mathf.Clamp(diameter*.18f,14,28))*2*Camera.orthographicSize/Mathf.Max(1,Camera.pixelHeight);
                 drawZ=bodyDepths[i]-.001f;
                 Handshake(new V2(p.X,p.Y+r*.60f),size);
                 VisibleMutualMarkers++;

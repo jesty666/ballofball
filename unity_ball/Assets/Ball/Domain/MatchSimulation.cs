@@ -906,8 +906,14 @@ namespace Ball.Domain
                     // the near-center feed fallback with each tiny correction.
                     if(b.Velocity.LengthSquared>=1f) b.LastVelocity=b.Velocity;
                 }
-                if (Tick % 25 == 0 && b.Mass > 10)
-                    b.Mass *= 1 - (.0023f + .0025f * Math.Max(0, PlayerMass[b.Owner] / 6500 - 1));
+                if (Tick % 25 == 0 && b.Mass > 10 && PlayerMass[b.Owner] > IngestionRules.MinimumMassToEatSpore)
+                {
+                    float otherMass = PlayerMass[b.Owner] - b.Mass;
+                    float decayed = b.Mass * (1 - (.0023f + .0025f * Math.Max(0, PlayerMass[b.Owner] / 6500 - 1)));
+                    // Clamp the owner's aggregate rather than allowing the
+                    // last decay tick to cross the useful spore-eating floor.
+                    b.Mass = Math.Max(decayed, IngestionRules.MinimumMassToEatSpore - otherMass);
+                }
                 Bodies[i] = b;
             }
         }
