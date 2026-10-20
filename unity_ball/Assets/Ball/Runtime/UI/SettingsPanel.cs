@@ -11,6 +11,7 @@ namespace Ball.Runtime
         private Action closed;
         private Func<string,Sprite> art;
         private Button graphicsTab,controlsTab,cameraTab,audioTab,otherTab,exitTab;
+        private ScrollRect settingsScroll;
         private Action exitGame;
         private bool closing;
         public void Close() { if(closing) return; closing=true; closed?.Invoke(); Destroy(gameObject); }
@@ -97,13 +98,14 @@ namespace Ball.Runtime
             var viewport=Panel(transform,new Vector2(0,-67),new Vector2(1080,432),Color.clear);
             viewport.GetComponent<Image>().raycastTarget=true;
             viewport.gameObject.AddComponent<RectMask2D>();
-            var scroll=viewport.gameObject.AddComponent<ScrollRect>();
+            var scroll=viewport.gameObject.AddComponent<ScrollRect>(); settingsScroll=scroll;
             scroll.horizontal=false; scroll.vertical=true; scroll.movementType=ScrollRect.MovementType.Clamped;
             scroll.scrollSensitivity=42; scroll.inertia=true; scroll.decelerationRate=.12f;
             content=new GameObject("SettingsScrollContent",typeof(RectTransform)).GetComponent<RectTransform>();
             content.SetParent(viewport,false); content.anchorMin=content.anchorMax=new Vector2(.5f,.5f);
             content.pivot=new Vector2(.5f,.5f); content.sizeDelta=new Vector2(1080,760); content.anchoredPosition=Vector2.zero;
             scroll.viewport=viewport; scroll.content=content; scroll.verticalNormalizedPosition=1;
+            content.anchoredPosition=new Vector2(0,150);
             ShowGraphics();
         }
         private RectTransform Panel(Transform parent,Vector2 position,Vector2 dimensions,Color color)
@@ -187,6 +189,11 @@ namespace Ball.Runtime
             MarkTab(audioTab,audioTab==selected); MarkTab(otherTab,otherTab==selected);
             if(exitTab!=null) MarkTab(exitTab,exitTab==selected);
             ClearContent();
+            if(settingsScroll!=null)
+            {
+                settingsScroll.StopMovement(); settingsScroll.verticalNormalizedPosition=1;
+                content.anchoredPosition=new Vector2(0,150);
+            }
         }
         private void ShowExit()
         {
