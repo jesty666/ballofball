@@ -7,6 +7,7 @@ namespace Ball.Editor
         public static void Run()
         {
             OfficialInputVerification.Run();
+            OfficialJoystickThresholdVerification.Run();
             OfficialNativeSteeringVerification.Run();
             OfficialStickGeometryVerification.Run();
             OfficialVirusCapacityVerification.Run();
@@ -17,7 +18,7 @@ namespace Ball.Editor
             OfficialArrowVerification.Run();
             GameplayRegression.Verify();
             NetworkVerification.Verify();
-            Debug.Log("OFFICIAL_FEEL_VERIFICATION PASS input native_steering stick_geometry virus_capacity body_visual camera arrow gameplay network");
+            Debug.Log("OFFICIAL_FEEL_VERIFICATION PASS input joystick_threshold native_steering stick_geometry virus_capacity body_visual camera arrow gameplay network");
         }
     }
 }

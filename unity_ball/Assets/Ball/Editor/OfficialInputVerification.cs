@@ -284,12 +284,16 @@ namespace Ball.Editor
 
             data=Press(module,stick,input,start,85);
             data.position=equal;data.delta=equal-start;data.pointerCurrentRaycast=RaycastAt(equal,85);
-            typeof(PointerInputModule).GetMethod("ProcessDrag",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(module,new object[]{data});
+            module.GetType().GetMethod("ProcessDrag",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(module,new object[]{data});
+            Check(!data.dragging&&!stick.IsDragging&&input.TouchDirection.Y==1,
+                "The production EventSystem started a drag at the exact screen-pixel threshold");
+            data.position=beyond;data.delta=beyond-equal;data.pointerCurrentRaycast=RaycastAt(beyond,85);
+            module.GetType().GetMethod("ProcessDrag",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(module,new object[]{data});
             Check(data.dragging&&stick.IsDragging&&input.TouchDirection.X>0,
-                "An EventSystem-accepted boundary drag was gated a second time");
+                "The production EventSystem did not accept a drag beyond its float threshold");
             float acceptedMagnitude=input.TouchDirection.LengthSquared;
-            data.position=start+Vector2.right;data.delta=data.position-equal;data.pointerCurrentRaycast=RaycastAt(data.position,85);
-            typeof(PointerInputModule).GetMethod("ProcessDrag",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(module,new object[]{data});
+            data.position=start+Vector2.right;data.delta=data.position-beyond;data.pointerCurrentRaycast=RaycastAt(data.position,85);
+            module.GetType().GetMethod("ProcessDrag",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(module,new object[]{data});
             Check(data.dragging&&stick.IsDragging&&input.TouchDirection.X>0&&input.TouchDirection.LengthSquared<acceptedMagnitude,
                 "An accepted EventSystem drag stopped updating below the start threshold");
             Dispatch(module,data,false,true);

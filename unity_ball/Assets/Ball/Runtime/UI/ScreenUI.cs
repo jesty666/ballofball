@@ -63,7 +63,8 @@ namespace Ball.Runtime
             font=Resources.Load<Font>("Fonts/yuehei");
             if(font==null) font=Resources.Load<Font>("Fonts/NotoSansSC-Regular");
             if(font==null) font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            if(EventSystem.current==null) new GameObject("EventSystem",typeof(EventSystem),typeof(StandaloneInputModule));
+            if(EventSystem.current==null) new GameObject("EventSystem",typeof(EventSystem),typeof(OfficialStandaloneInputModule));
+            else OfficialStandaloneInputModule.Configure(EventSystem.current);
             ControlSettings.ApplyJoystickDragThreshold();
         }
         private void Clear(bool background=true)
