@@ -103,9 +103,9 @@ namespace Ball.Runtime
             scroll.horizontal=false; scroll.vertical=true; scroll.movementType=ScrollRect.MovementType.Clamped;
             scroll.scrollSensitivity=42; scroll.inertia=true; scroll.decelerationRate=.12f;
             content=new GameObject("SettingsScrollContent",typeof(RectTransform)).GetComponent<RectTransform>();
-            content.SetParent(viewport,false); content.anchorMin=content.anchorMax=new Vector2(.5f,1);
-            content.pivot=new Vector2(.5f,1); content.sizeDelta=new Vector2(1080,760); content.anchoredPosition=Vector2.zero;
-            scroll.viewport=viewport; scroll.content=content; scroll.verticalNormalizedPosition=1;
+            content.SetParent(viewport,false); content.anchorMin=content.anchorMax=new Vector2(.5f,.5f);
+            content.pivot=new Vector2(.5f,.5f); content.sizeDelta=new Vector2(1080,760); content.anchoredPosition=Vector2.zero;
+            scroll.viewport=viewport; scroll.content=content; scroll.verticalNormalizedPosition=.5f;
             ShowGraphics();
         }
         private RectTransform Panel(Transform parent,Vector2 position,Vector2 dimensions,Color color)
@@ -130,7 +130,7 @@ namespace Ball.Runtime
             button.onClick.AddListener(()=>action()); return button;
         }
         private Vector2 ContentPosition(Transform parent,Vector2 position)
-        { return parent==content?new Vector2(position.x,position.y-SettingsViewportHalfHeight):position; }
+        { return position; }
         private void ClearContent()
         { for(int i=content.childCount-1;i>=0;i--) { var child=content.GetChild(i).gameObject; child.SetActive(false); Destroy(child); } }
         private Button[] Options(string title,float row,string[] names,int chosen,Action<int> select,float rowHeight=99,float optionSpacing=0)
@@ -193,7 +193,7 @@ namespace Ball.Runtime
             ClearContent();
             if(settingsScroll!=null)
             {
-                settingsScroll.StopMovement(); settingsScroll.verticalNormalizedPosition=1;
+                settingsScroll.StopMovement(); settingsScroll.verticalNormalizedPosition=.5f;
             }
         }
         private void ShowExit()
