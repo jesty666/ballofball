@@ -226,7 +226,7 @@ namespace Ball.Runtime
             Options("摇杆触控范围",firstRow-step,new[]{"左半屏","全屏"},ControlSettings.FullscreenStick?1:0,i=>ControlSettings.FullscreenStick=i==1,54,270);
             SliderOption("摇杆透明度",firstRow-step*2,ControlSettings.JoystickOpacity,20,100,v=>ControlSettings.JoystickOpacity=Mathf.RoundToInt(v),true);
             SliderOption("摇杆灵敏度",firstRow-step*3,ControlSettings.JoystickSensitivity,0,100,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v),true);
-            SliderOption("摇杆延迟",firstRow-step*4,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
+            SliderOption("摇杆响应速度",firstRow-step*4,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
             Options("分身触发方式",firstRow-step*5,new[]{"按下分身","按下后抬起分身"},ControlSettings.SplitOnRelease?1:0,i=>ControlSettings.SplitOnRelease=i==1,54,270);
             SliderOption("箭头转向速度",firstRow-step*6,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
             SliderOption("合球动画",firstRow-step*7,AppearanceSettings.MergeAnimationOffset,AppearanceSettings.MinimumMergeAnimationOffset,AppearanceSettings.MaximumMergeAnimationOffset,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
