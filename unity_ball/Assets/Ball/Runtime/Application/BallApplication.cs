@@ -277,6 +277,7 @@ namespace Ball.Runtime
                 if(networkPresentation.UseLatestOrdinary2D!=ordinary2D)
                     networkPresentation=new NetworkPresentation(ordinary2D);
                 networkPresentation.Capture(scene,arrivedAt);
+                worldRenderer?.CaptureNetworkBodyVisuals(scene,networkPresentation,Time.time);
                 networkPrediction.Owned.Capture(scene,arrivedAt,roomConnection.HasRoundTripSample ? roomConnection.RoundTripMillis/1000.0 : 0);
             }
         }

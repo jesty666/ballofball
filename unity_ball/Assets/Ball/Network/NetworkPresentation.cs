@@ -4,7 +4,7 @@ using Ball.Domain;
 namespace Ball.Network
 {
     // A presentation-only server-time history. Canonical state and ACK timing
-    // stay in ReplicatedScene; packet arrival never restarts an animation.
+    // stay in ReplicatedScene; packet arrival never restarts motion playback.
     public sealed class NetworkPresentation
     {
         public const int SnapshotCapacity = 16;
@@ -358,6 +358,20 @@ namespace Ball.Network
                 float step = (float)(elapsed * Math.Max(.25, pose.Velocity.Length * .25));
                 bodyCorrections[i] = step >= distance ? new V2() : bodyCorrections[i] * ((distance - step) / distance);
             }
+        }
+
+        // Observe the latest remote score without declaring a rendered frame
+        // or moving either presentation playhead during a batch of commits.
+        public bool TryCommittedBodySample(int index,out BodyPresentationSample sample)
+        {
+            sample=new BodyPresentationSample();
+            if(!initialized||index<0||index>=bodyCount||!UsesLatestMotion(index))return false;
+            var pose=snapshots[(start+count-1)%SnapshotCapacity].Poses[index];
+            if(!pose.Active)return false;
+            sample=new BodyPresentationSample { Mass=pose.Mass,Owner=pose.Owner,SpawnVersion=pose.SpawnVersion,
+                LifeGeneration=(int)pose.LifeGeneration,Epoch=pose.Epoch,BornAt=pose.BornAt,
+                Position=pose.Position,Velocity=pose.Velocity };
+            return true;
         }
 
         public bool TryBodySample(int index, bool useOwnedTime, out BodyPresentationSample sample)

@@ -1412,3 +1412,41 @@ F-026，`severity=n/a_re/category=reverse_algo/status=validated/confidence=high`
 ### 24.3 仍待实测的内容
 
 本次ADB只核对连接及前台包，并独立截图；画面仍为首页下载官方客户端弹窗，没有重复进行相同空root采样。截图不判断用户此前是否入局，也不提供活球或native参数。尚无普通吐球、吃回会改变全局倍率的静态证据，因此不以F-026解释普通画面抖动。恒定1路径退化为此前已验公式；普通live held A/B、皮肤ZoomScale、动态真机对照继续未知，用户held80ms保持。多条消息在一次render前质量先变再恢复、可能丢失可见半径重启的候选只作待证，未据公式推导改写生产。没有新.NET/业务/性能运行、Player构建、部署或发布指针修改，完整目标仍active。
+
+## 25. E-043与E-044：逐消息质量变化与本次设备状态
+
+- observed_at: 2026-10-21，Asia/Shanghai；基线`12be794b6aef5d41a16587e6de063e27ed5965bc`。
+- source_type: saved managed IL / source / actual Unity execution / read-only device sampling；linked_workitem: WI-003,WI-005,WI-006；finding_id: F-027；path_id: P-002。
+- source_ref: [E043专项](E:/ballofball/work/2026-10-20-feel-parity/e043-score-events/2026-10-21_reverse-score-events-report.md)、[独立审查](E:/ballofball/work/2026-10-20-feel-parity/e043-score-events/final-code-review.md)、`body-commits-e043-before.json`、`body-commits-e043-guard-before.json`、`body-commits-e043-attempt2.json`及对应Unity日志；[E044采样审计](E:/ballofball/work/2026-10-20-feel-parity/e044-live-match/2026-10-21_reverse-live-match-report.md)。
+- supersedes: 第24.3节的多消息质量变化候选，在本节限定的普通远端呈现范围内完成实际红绿验证；既有冻结和失败输出保留。
+
+### 25.1 官方接收与每帧插值的顺序
+
+F-027，`severity=n/a_re/category=reverse_algo/status=validated/confidence=high`，evidence_ids=[E-043]：官方`SetScore`相同分数直接返回，不同分数进入`PreSetRadius → SetRadius(force=true)`；动画仍受`IsRadiusAnima`与严格`abs(current-target)>ScaleSize`控制。满足条件时`ASetRadius`保存当前显示值、目标、系数和`RunTime+1.7`期限，本方法不插值；`ASettingRadius`才在渲染帧插值，已过期则只停止，不补最终snap。阈值内变化立即吸附，因此中间消息不能只压成最终质量或修订号。
+
+保存`DrawCircle.il.txt`的五方法共447条指令，与E033独立方法IL逐行一致；token为`06000D78/79/7B/73/76`。`SetScore:0000..0007`为同分短路；`SetRadius:0038..0051`启动、`0067..008e`立即吸附；`ASetRadius:00bd..00c8`设期限；`ASettingRadius:000b..001f`过期停止、`0020..003e`计算进度、`005e..0084`更新缩放。普通非自定义缩放分支是本次对照范围，未套用SnayTLife或ZoomScale覆盖。
+
+项目原先只在render比较最终质量：1000→4000已动画到`.2s`后，`.4s`连续接收4014、4000，原render得到半径`8.5233612`，官方逐接收模型为`7.1920881`；连续同分4000、4000则应继续原期限。1000→1004→4000在一次render前还必须保留1004引起的立即吸附。
+
+### 25.2 实施与实际验证
+
+`BodyVisualState.ReceiveAt`仅更新质量目标、阈值吸附、捕获系数及绝对期限，`AdvanceAt`每render只插值一次。`NetworkPresentation.TryCommittedBodySample`纯读最新已提交远端样本，不设置`presented`或移动播放时间；应用在每次前台`Capture`之后立即调用renderer接收，以`Time.time`作为动画时钟。接收状态按presentation实例和正epoch隔离，life/AOI/spawn变化重建；render不能再次清掉同epoch已接收的状态。自身预测、缓冲呈现和3D继续使用原render流程。
+
+| 标签 | 实际结果 | 说明 |
+| --- | --- | --- |
+| `e043-before` | 28项、4失败，最大误差2.1918087，Unity退出1 | 多次消息回原分数、相同量化半径及中间snap差异 |
+| `e043` | 28项、0失败，最大误差`4.7683716e-7`，完整Unity退出0 | 首轮接收与插值分离 |
+| `e043-guard-before` | 55项、恰1失败，最大误差6.4174333，Unity退出1 | 默认接收epoch0误抑制controlled新baseline的Epoch0 fallback重置 |
+| `e043-attempt2` | 55项、0失败，最大误差`9.5367432e-7`，完整Unity退出0 | 仅正epoch可抑制reset；最终在`3e-5`容差内通过 |
+
+新增合同覆盖重复分数、一次draw前多次commit、量化目标相同、阈值内中间snap、life/AOI/spawn、接收后漏render跨期限、首次批量消息播放时间、新实例复用数字epoch、同实例Reset、接收后修改设置及controlled fallback。真实`ReplicatedScene.Apply`对canonical SHA验证后进入Capture/renderer；官方参考模型将SetScore与Draw分开，不使用生产`BodyVisualState`求期望。
+
+最终原有input202、摇杆71例1048项、native36538、geometry146、virus1685、cadence106、arrow876及body/gameplay/network通过。旧相机96项ordinary/legacy3D最大误差0；倍率269项最大误差`1.5258789e-5`；真实吐球自然吃回42650项/16组center和zoom误差0。四轮四保护文件before/after/current一致。复现用`verify-e043.ps1 -Target Unity -Label e043-rerun`新标签，不覆盖历史输出。
+
+本修复保证前台普通2D latest远端已提交消息的接收顺序。后台通知原本合并、单个消息内部eat后的临时分数、owned预测内的质量事件没有由本次修复恢复；不据55项绿灯声明所有手感已1:1。P-002补充为`verified commit → latest remote score纯读 → ReceiveAt按消息更新 → Render一次AdvanceAt`。没有新.NET/业务/性能运行、Player构建或部署，held80ms保持。
+
+### 25.3 用户新入局通知后的E044样本
+
+在设备`a402ea77`、PID17968保存100份新样本，时间为`01:57:28.910..01:57:30.971 +08:00`，跨度2061ms，99个间隔20..22ms；全部SelfPlayer空、UdpPtr零、native feed/A/B不可用，采样器和Frida错误均0。约11.767秒后的独立截图仍为首页下载官方客户端弹窗；不是同刻画面，不用于否认用户此前入局。已向用户核对是否同一台小米22081212C及同一独立客户端，仍待回复，不再重复空采样。
+
+100份`.1199999973`仅证明已保存EncryptFloat的XOR/IEEE754自洽，不是普通长按重复间隔。原始JSON SHA256=`8085358D1FCD83F35BD660EAF87E7BC4DEB0D81501BAA28336A8EDF482F652AB`，独立审计SHA256=`4197AD6A5F4117AC51FCAB37DC97ABFA33479F58D6F1025A2F7AE9E0CCE4579E`。普通live held、活球皮肤配置和动态真机对照继续未知，完整目标active。

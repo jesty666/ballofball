@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using Ball.Domain;
@@ -35,7 +36,8 @@ namespace Ball.Editor
                 VerifyRendererClock();
                 VerifyOwnedClockMigration();
                 VerifyLatestNetworkRenderer();
-                Debug.Log("OFFICIAL_BODY_VISUAL_VERIFICATION PASS fixed_deadline coefficient_offset retarget threshold immediate_removal camera_independence absolute_game_clock low_fps skipped_render owned_clock_migration");
+                VerifyBatchedNetworkScores();
+                Debug.Log("OFFICIAL_BODY_VISUAL_VERIFICATION PASS fixed_deadline coefficient_offset retarget threshold immediate_removal camera_independence absolute_game_clock low_fps skipped_render owned_clock_migration batched_score_events intermediate_snap score_event_lifecycle");
             }
             catch(Exception error)
             {
@@ -298,7 +300,312 @@ namespace Ball.Editor
             finally{renderer.Dispose();}
         }
 
+        private static void VerifyBatchedNetworkScores()
+        {
+            AppearanceSettings.MergeAnimationOffset=0;
+            var failures=new List<string>();
+            var rows=new List<CommitFixtureRow>();
+            int checks=0;
+            float maxError=0;
+            void Record(float actual,float expected,float now,string reason)
+            {
+                float error=Mathf.Abs(actual-expected);
+                maxError=Mathf.Max(maxError,error);
+                checks++;
+                rows.Add(new CommitFixtureRow{name=reason,gameTime=now,expected=expected,actual=actual,
+                    error=error,passed=error<.00003f});
+                if(error>=.00003f)
+                    failures.Add(reason+": "+actual.ToString("R")+" expected "+expected.ToString("R"));
+            }
+            void Draw(NetworkScoreFixture fixture,float now,string reason,float golden=float.NaN)
+            {
+                float expected=fixture.Reference.Draw(now);
+                if(!float.IsNaN(golden))Near(expected,golden,"Official score-event reference: "+reason);
+                Record(fixture.Draw(now),expected,now,reason);
+            }
+            void StartGrowth(NetworkScoreFixture fixture)
+            {
+                fixture.Commit(1000,0);Draw(fixture,0,"Initial committed radius",6.43f);
+                fixture.Commit(4000,0);Draw(fixture,0,"Initial animation frame",6.432568f);
+                Draw(fixture,.2f,"Initial animation at .2s",7.189825f);
+            }
+
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                fixture.Commit(4000,.4f);fixture.Commit(4000,.4f);
+                Draw(fixture,.4f,"Equal scores must not restart the deadline",8.523362f);
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                fixture.Commit(4014,.4f);fixture.Commit(4000,.4f);
+                Draw(fixture,.4f,"A transient score change must survive a return to the rendered score",7.192089f);
+                Draw(fixture,.6f,"A score batch must interpolate only once per draw");
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                fixture.Commit(4001,.4f);fixture.Commit(4000,.4f);
+                Draw(fixture,.4f,"Changed scores with equal quantized radii must still restart",7.192089f);
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                fixture.Commit(1000,0);Draw(fixture,0,"Intermediate-snap initial radius",6.43f);
+                fixture.Commit(1004,.2f);fixture.Commit(4000,.2f);
+                Draw(fixture,.2f,"An intermediate subpixel snap must precede the later animation",6.442564f);
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                fixture.Commit(4014,.4f);fixture.Commit(50,.4f,life:2);
+                Draw(fixture,.4f,"A new life must discard the previous life's score batch");
+                fixture.Commit(50,.6f,life:2);
+                Draw(fixture,.6f,"A repeated new-life score must remain settled");
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                fixture.Commit(4014,.4f);fixture.Commit(0,.4f);fixture.Commit(100,.4f);
+                Draw(fixture,.4f,"Same-life AOI reentry must discard the removed body's score batch");
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                fixture.Commit(4014,.4f);fixture.Commit(1000,.4f,spawn:2);
+                Draw(fixture,.4f,"A new spawn must discard scores from the previous spawn");
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                fixture.Commit(4014,.4f,arrival:100);fixture.Commit(4000,.4f,arrival:100.01);
+                Draw(fixture,2.2f,"Skipped rendering must expire the receive-time deadline",7.189825f);
+                Draw(fixture,2.4f,"An expired received animation must remain stopped",7.189825f);
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                fixture.Commit(1000,0,arrival:100);
+                fixture.Commit(1004,.25f,arrival:100.01);fixture.Commit(4000,.25f,arrival:100.02);
+                Record(fixture.RenderTime,fixture.FirstBatchRenderTime,.25f,
+                    "Score receipt must keep the first-batch playhead at the latest commit");
+                Draw(fixture,.25f,"First-batch receipts must defer interpolation until the first draw",6.442564f);
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                uint oldEpoch=fixture.Epoch;
+                fixture.ReplacePresentation(.4f,100);
+                Record(fixture.Epoch,oldEpoch,.4f,"The replacement fixture must reuse the same numeric epoch");
+                Draw(fixture,.4f,"A different presentation instance must reset the old visual state",12.85f);
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                uint oldEpoch=fixture.Epoch;
+                fixture.ResetPresentation(.4f,100);
+                Record(fixture.Epoch!=oldEpoch?1:0,1,.4f,"Resetting one presentation must issue a fresh epoch");
+                Draw(fixture,.4f,"A reset presentation must reset the old visual state",12.85f);
+            }
+            using(var fixture=new NetworkScoreFixture())
+            {
+                StartGrowth(fixture);
+                try
+                {
+                    AppearanceSettings.MergeAnimationOffset=-10;
+                    fixture.Commit(4014,.4f);fixture.Commit(4000,.4f);
+                    AppearanceSettings.MergeAnimationOffset=10;
+                    Draw(fixture,.4f,"Rendering must retain the coefficient captured by the score receipt");
+                }
+                finally { AppearanceSettings.MergeAnimationOffset=0; }
+            }
+            {
+                var scene=new ReplicatedScene();
+                var presentation=new NetworkPresentation(true);
+                var renderer=new WorldRenderer();
+                var view=new ViewRect{MaxX=250*1024,MaxY=250*1024};
+                var players=new[]{new PlayerView{Slot=0,Nickname="Owner",SpawnVersion=1},
+                    new PlayerView{Slot=1,Nickname="Remote",SpawnVersion=1}};
+                void Baseline(uint id,uint tick,int mass,float gameTime,double arrival)
+                {
+                    var body=new Entity{EntityId=(1ul<<32)|1,Kind=EntityKind.Body,OwnerSlot=0,
+                        LifeGeneration=1,X=100*1024,Y=100*1024,Mass=(uint)(mass*1024)};
+                    var canonical=new CanonicalState{ServerTick=tick,View=view};
+                    canonical.Entities.Add(body);canonical.Players.Add(players);
+                    ByteString hash;
+                    using(var sha=System.Security.Cryptography.SHA256.Create())hash=ByteString.CopyFrom(sha.ComputeHash(canonical.ToByteArray()));
+                    var baseline=new SceneBaseline{StateId=id,PlayersCount=2,ControlledSlot=0,Mode="free",
+                        DurationTicks=22500,WorldSize=250*1024,StepMillis=40,CoordinateScale=1024,MassScale=1024,
+                        SimulationVersion=MatchSimulation.SimulationVersion,View=view,StateSha256=hash};
+                    baseline.Entities.Add(body);baseline.Players.Add(players);
+                    scene.Apply(new Envelope{ProtocolVersion=1,RoomId="RADIUS-CONTROLLED-FALLBACK",RoomGeneration=1,
+                        SessionGeneration=1,SubscriptionGeneration=1,BaselineId=id,ServerTick=tick,Baseline=baseline});
+                    presentation.Capture(scene,arrival);
+                    NetworkScoreFixture.Receive(renderer,scene,presentation,gameTime);
+                }
+                try
+                {
+                    renderer.Camera.aspect=16f/9f;
+                    Baseline(1,25,1000,0,0);presentation.Advance(.12);
+                    renderer.RenderAtGameTime(scene,1,1f/60,0,null,presentation,.12f);
+                    NetworkPresentation.BodyPresentationSample sample;float radius;
+                    Check(renderer.TryGetBodyVisual(0,out sample,out radius),"Controlled source body missing");
+                    Record(sample.Epoch!=0?1:0,1,.12f,"The controlled source must start with a buffered nonzero epoch");
+                    Record(radius,6.43f,.12f,"The controlled source must start at its ordinary radius");
+
+                    Baseline(2,100,4000,.4f,.4);
+                    Record((float)presentation.OwnedRenderServerTimeSeconds,3.96f,.4f,
+                        "A replacement baseline must begin ahead of the controlled playhead");
+                    Record(presentation.TryBodySample(0,true,out sample)?1:0,0,.4f,
+                        "The controlled bracket must be unavailable before the replacement baseline time");
+                    renderer.RenderAtGameTime(scene,1,1f/60,0,null,presentation,.4f);
+                    Check(renderer.TryGetBodyVisual(0,out sample,out radius)&&sample.Mass==4000&&sample.LifeGeneration==1&&sample.SpawnVersion==1,
+                        "Controlled fallback did not use the replacement baseline body");
+                    Record(sample.Epoch,0,.4f,"The controlled replacement must use the authoritative zero-epoch fallback");
+                    Record(radius,12.85f,.4f,"A controlled zero-epoch fallback must reset the previous buffered visual state");
+                }
+                finally { renderer.Dispose(); }
+            }
+            var report=new CommitFixtureReport{passed=failures.Count==0,pipelinePresent=NetworkScoreFixture.PipelinePresent,
+                checks=checks,failures=failures.Count,maxError=maxError,rows=rows.ToArray()};
+            string[] args=Environment.GetCommandLineArgs();
+            int outputAt=Array.IndexOf(args,"-officialBodyCommitReport");
+            string path=outputAt>=0&&outputAt+1<args.Length?Path.GetFullPath(args[outputAt+1]):
+                Path.GetFullPath(Path.Combine(Application.dataPath,"../../work/2026-10-20-feel-parity/e043-score-events/body-commit-report.json"));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path,JsonUtility.ToJson(report,true));
+            Debug.Log("OFFICIAL_BODY_VISUAL_SCORE_EVENTS checks="+checks+" failures="+failures.Count);
+            Check(failures.Count==0,"Batched network score events: "+string.Join("; ",failures));
+        }
+
+        private sealed class NetworkScoreFixture : IDisposable
+        {
+            private static readonly MethodInfo capture=typeof(WorldRenderer).GetMethod("CaptureNetworkBodyVisuals",
+                BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,
+                new[]{typeof(ReplicatedScene),typeof(NetworkPresentation),typeof(float)},null);
+            public static bool PipelinePresent { get { return capture!=null; } }
+            private readonly ReplicatedScene scene=new ReplicatedScene();
+            private NetworkPresentation presentation=new NetworkPresentation(true);
+            private readonly WorldRenderer renderer=new WorldRenderer();
+            private readonly ViewRect view=new ViewRect{MaxX=250*1024,MaxY=250*1024};
+            private uint state,remoteLife=1,remoteSpawn=1;
+            private bool remoteActive;
+            public OfficialRadiusReference Reference;
+            public uint Epoch { get { return presentation.BodyEpoch(16); } }
+            public float RenderTime { get { return (float)presentation.RenderServerTimeSeconds; } }
+            public float FirstBatchRenderTime { get { return (float)(presentation.LatestServerTimeSeconds-presentation.BufferDelaySeconds); } }
+
+            public NetworkScoreFixture()
+            { renderer.Camera.aspect=16f/9f; }
+
+            public void Commit(int mass,float gameTime,uint life=1,uint spawn=1,double arrival=double.NaN)
+            {
+                var players=new[]{new PlayerView{Slot=0,Nickname="Owner",SpawnVersion=1},
+                    new PlayerView{Slot=1,Nickname="Remote",SpawnVersion=spawn}};
+                Entity BodyEntity(int slot,int bodyMass,uint generation) => new Entity
+                { EntityId=(1ul<<32)|(uint)(slot+1),Kind=EntityKind.Body,OwnerSlot=(uint)(slot/16),
+                    LifeGeneration=generation,X=100*1024,Y=100*1024,Mass=(uint)(bodyMass*1024) };
+                var entities=mass>0?new[]{BodyEntity(0,1000,1),BodyEntity(16,mass,life)}:new[]{BodyEntity(0,1000,1)};
+                var canonical=new CanonicalState{ServerTick=state+1,View=view};
+                canonical.Entities.Add(entities);canonical.Players.Add(players);
+                ByteString hash;
+                using(var sha=System.Security.Cryptography.SHA256.Create())hash=ByteString.CopyFrom(sha.ComputeHash(canonical.ToByteArray()));
+                var message=new Envelope{ProtocolVersion=1,RoomId="RADIUS-SCORE-EVENTS",RoomGeneration=1,
+                    SessionGeneration=1,SubscriptionGeneration=1,BaselineId=1,ServerTick=state+1};
+                if(state==0)
+                {
+                    message.Baseline=new SceneBaseline{StateId=++state,PlayersCount=2,ControlledSlot=0,Mode="free",
+                        DurationTicks=22500,WorldSize=250*1024,StepMillis=40,CoordinateScale=1024,MassScale=1024,
+                        SimulationVersion=MatchSimulation.SimulationVersion,View=view,StateSha256=hash};
+                    message.Baseline.Entities.Add(entities);message.Baseline.Players.Add(players);
+                }
+                else
+                {
+                    message.Delta=new Ball.Network.V1.SceneDelta{BaseStateId=state,StateId=++state,View=view,StateSha256=hash};
+                    message.Delta.Upserts.Add(entities);message.Delta.Players.Add(players);
+                    if(mass==0&&remoteActive)
+                        message.Delta.Removals.Add(new EntityRemoval{EntityId=(1ul<<32)|17,LifeGeneration=remoteLife});
+                }
+                scene.Apply(message);Capture(gameTime,double.IsNaN(arrival)?state*.04:arrival);
+                if(mass<=0||!remoteActive||remoteLife!=life||remoteSpawn!=spawn)Reference=default;
+                if(mass>0)Reference.SetScore(mass,gameTime,renderer.Camera.orthographicSize*.00125f);
+                remoteActive=mass>0;remoteLife=life;remoteSpawn=spawn;
+            }
+
+            private void Capture(float gameTime,double arrival)
+            {
+                presentation.Capture(scene,arrival);
+                Receive(renderer,scene,presentation,gameTime);
+            }
+
+            public static void Receive(WorldRenderer target,ReplicatedScene scene,NetworkPresentation presentation,float gameTime)
+            {
+                // The optional hook keeps this fixture runnable against the
+                // render-only implementation for a genuine numeric red run.
+                if(capture!=null)capture.Invoke(target,new object[]{scene,presentation,gameTime});
+            }
+
+            public void ReplacePresentation(float gameTime,double arrival)
+            {
+                presentation=new NetworkPresentation(true);
+                Reference=default;Capture(gameTime,arrival);
+                Reference.SetScore(scene.Bodies[16].Mass,gameTime,renderer.Camera.orthographicSize*.00125f);
+            }
+
+            public void ResetPresentation(float gameTime,double arrival)
+            {
+                presentation.Reset();
+                Reference=default;Capture(gameTime,arrival);
+                Reference.SetScore(scene.Bodies[16].Mass,gameTime,renderer.Camera.orthographicSize*.00125f);
+            }
+
+            public float Draw(float gameTime)
+            {
+                renderer.RenderAtGameTime(scene,1,1f/60,0,null,presentation,gameTime);
+                NetworkPresentation.BodyPresentationSample sample;float radius;
+                Check(renderer.TryGetBodyVisual(16,out sample,out radius),"Committed score-event body missing");
+                Check(sample.Mass==scene.Bodies[16].Mass&&sample.LifeGeneration==remoteLife&&sample.SpawnVersion==remoteSpawn,
+                    "Score-event fixture did not sample the latest committed body");
+                return radius;
+            }
+
+            public void Dispose() { renderer.Dispose(); }
+        }
+
+        // DrawCircle SetScore/SetRadius side effects and ASettingRadius are
+        // deliberately separate: score commits never advance interpolation.
+        private struct OfficialRadiusReference
+        {
+            private float score,radius,target,deadline,coefficient;
+            private bool initialized,animating;
+
+            public void SetScore(float nextScore,float gameTime,float scaleSize)
+            {
+                float nextRadius=(int)(Mathf.Sqrt(nextScore*.165f+.6f)*50f)*.01f;
+                if(!initialized)
+                { initialized=true;score=nextScore;radius=target=nextRadius;return; }
+                if(score==nextScore)return;
+                score=nextScore;target=nextRadius;
+                animating=Mathf.Abs(radius-target)>scaleSize;
+                if(animating)
+                { deadline=gameTime+1.7f;coefficient=.588f+AppearanceSettings.MergeAnimationOffset*.001f; }
+                else { deadline=0;radius=target; }
+            }
+
+            public float Draw(float gameTime)
+            {
+                if(!animating)return radius;
+                if(deadline<gameTime) { animating=false;return radius; }
+                float progress=Mathf.Clamp01(1-(deadline-gameTime)*coefficient);
+                radius+=(target-radius)*progress;
+                return radius;
+            }
+        }
+
         [Serializable] private sealed class CurveFixture
         { public float[] steps,expected,actual; }
+        [Serializable] private sealed class CommitFixtureReport
+        { public bool passed,pipelinePresent;public int checks,failures;public float maxError;public CommitFixtureRow[] rows; }
+        [Serializable] private sealed class CommitFixtureRow
+        { public string name;public float gameTime,expected,actual,error;public bool passed; }
     }
 }

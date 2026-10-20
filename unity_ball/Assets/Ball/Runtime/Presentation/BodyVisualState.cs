@@ -30,27 +30,34 @@ namespace Ball.Runtime
         public float AdvanceAt(ulong identity,float mass,float gameTime,float minimumAnimatedChange)
         { return AdvanceCore(identity,mass,0,minimumAnimatedChange,true,gameTime); }
 
-        private float AdvanceCore(ulong identity,float mass,float delta,float minimumAnimatedChange,bool useGameTime,float gameTime)
+        public void ReceiveAt(ulong identity,float mass,float gameTime,float minimumAnimatedChange)
+        { ReceiveCore(identity,mass,minimumAnimatedChange,true,gameTime); }
+
+        private bool ReceiveCore(ulong identity,float mass,float minimumAnimatedChange,bool useGameTime,float gameTime)
         {
-            float next=DisplayRadius(mass);
             if(!initialized||generation!=identity)
             {
                 initialized=true; generation=identity; score=mass;
-                target=Radius=next; elapsed=0; animating=false;
+                target=Radius=DisplayRadius(mass); elapsed=0; animating=false;
                 absoluteDeadline=false;
-                return Radius;
+                return false;
             }
-            bool retargeted=score!=mass;
-            if(retargeted)
+            if(score!=mass)
             {
-                score=mass; target=next; elapsed=0;
+                score=mass; target=DisplayRadius(mass); elapsed=0;
                 absoluteDeadline=useGameTime;
                 if(useGameTime)deadline=gameTime+AnimationDuration;
                 animating=Mathf.Abs(Radius-target)>Mathf.Max(0,minimumAnimatedChange);
-                if(!animating) { Radius=target; return Radius; }
+                if(!animating) { Radius=target; return false; }
                 coefficient=.588f+AppearanceSettings.MergeAnimationOffset*.001f;
             }
-            if(!animating) return Radius;
+            return animating;
+        }
+
+        private float AdvanceCore(ulong identity,float mass,float delta,float minimumAnimatedChange,bool useGameTime,float gameTime)
+        {
+            bool retargeted=!initialized||generation!=identity||score!=mass;
+            if(!ReceiveCore(identity,mass,minimumAnimatedChange,useGameTime,gameTime))return Radius;
             // SetRadius starts its deadline at the current game clock. Every
             // later score change restarts it, including equal quantized radii.
             float remaining;

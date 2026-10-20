@@ -67,6 +67,8 @@ namespace Ball.Runtime
         private float[] virusDepths;
         private int[] virusOrder;
         private BodyVisualState[] visualStates;
+        private uint[] receivedBodyEpochs;
+        private NetworkPresentation bodyVisualPresentation;
         private ulong[] renderedStableIdentities;
         private readonly BodyVisualState[] previousOwnedVisualStates=new BodyVisualState[16];
         private readonly ulong[] previousOwnedStableIdentities=new ulong[16];
@@ -470,6 +472,46 @@ namespace Ball.Runtime
         public void RenderAtGameTime(IMatchReadModel simulation, float alpha, float delta, int owner, NetworkPrediction prediction,
             NetworkPresentation presentation, float gameTime)
         { RenderCore(simulation,alpha,delta,owner,prediction,presentation,true,gameTime); }
+
+        public void CaptureNetworkBodyVisuals(ReplicatedScene scene,NetworkPresentation presentation,float gameTime)
+        {
+            if(scene==null||!scene.Ready||presentation==null||!presentation.UseLatestOrdinary2D||
+                AppearanceSettings.ThreeDimensional)return;
+            EnsureBodyStorage(scene.Bodies.Length);
+            if(!ReferenceEquals(bodyVisualPresentation,presentation))
+            {
+                System.Array.Clear(receivedBodyEpochs,0,receivedBodyEpochs.Length);
+                bodyVisualPresentation=presentation;
+            }
+            float threshold=Camera.orthographicSize*.00125f;
+            for(int i=0;i<scene.Bodies.Length;i++)
+            {
+                NetworkPresentation.BodyPresentationSample sample;
+                if(!presentation.TryCommittedBodySample(i,out sample))
+                { receivedBodyEpochs[i]=0;continue; }
+                if(receivedBodyEpochs[i]!=sample.Epoch)visualStates[i]=new BodyVisualState();
+                receivedBodyEpochs[i]=sample.Epoch;
+                // Each verified score is received in order. Interpolation is
+                // deferred until Render, including when a batch returns to its
+                // initial score or an intermediate score snaps immediately.
+                visualStates[i].ReceiveAt((ulong)(uint)sample.LifeGeneration,sample.Mass,gameTime,threshold);
+            }
+        }
+
+        private void EnsureBodyStorage(int count)
+        {
+            if(positions!=null&&positions.Length==count)return;
+            positions=new V2[count]; radii=new float[count]; bodyDepths=new float[count]; visualStates=new BodyVisualState[count]; order=new int[count];
+            receivedBodyEpochs=new uint[count];bodyVisualPresentation=null;
+            presentedBodies=new Body[count]; presentedSpawnVersions=new int[count]; presentedBirthTimes=new double[count]; drawnBodies=new bool[count];
+            renderedGenerations=new int[count];
+            renderedPresentationEpochs=new uint[count];
+            renderedStableIdentities=new ulong[count];
+            nameOwner=new int[count];
+            nameText=new string[count];
+            for(int i=0;i<count;i++)nameOwner[i]=-1;
+        }
+
         private void RenderCore(IMatchReadModel simulation, float alpha, float delta, int owner, NetworkPrediction prediction,
             NetworkPresentation presentation, bool useGameTime, float gameTime)
         {
@@ -484,18 +526,7 @@ namespace Ball.Runtime
             // the bounded motion/prediction step used by this renderer.
             float radiusDelta=threeDimensional?delta:animationDelta;
             if(prediction!=null) prediction.Advance(delta);
-            if(positions==null||positions.Length!=simulation.Bodies.Length)
-            {
-                int count=simulation.Bodies.Length;
-                positions=new V2[count]; radii=new float[count]; bodyDepths=new float[count]; visualStates=new BodyVisualState[count]; order=new int[count];
-                presentedBodies=new Body[count]; presentedSpawnVersions=new int[count]; presentedBirthTimes=new double[count]; drawnBodies=new bool[count];
-                renderedGenerations=new int[count];
-                renderedPresentationEpochs=new uint[count];
-                renderedStableIdentities=new ulong[count];
-                nameOwner=new int[count];
-                nameText=new string[count];
-                for(int i=0;i<count;i++) nameOwner[i]=-1;
-            }
+            EnsureBodyStorage(simulation.Bodies.Length);
             int bodyCount=0;
             System.Array.Copy(visualStates,owner*16,previousOwnedVisualStates,0,16);
             System.Array.Copy(renderedStableIdentities,owner*16,previousOwnedStableIdentities,0,16);
@@ -564,7 +595,8 @@ namespace Ball.Runtime
                 presentedSpawnVersions[i]=presentedSpawn; presentedBirthTimes[i]=bornAt;
                 renderedGenerations[i]=body.Generation;
                 if(presentation!=null&&presentation.UseLatestOrdinary2D&&renderedStableIdentities[i]==0&&
-                    renderedPresentationEpochs[i]!=presentationEpoch)
+                    renderedPresentationEpochs[i]!=presentationEpoch&&
+                    !(ReferenceEquals(bodyVisualPresentation,presentation)&&receivedBodyEpochs[i]!=0&&receivedBodyEpochs[i]==presentationEpoch))
                     visualStates[i]=new BodyVisualState();
                 renderedPresentationEpochs[i]=presentationEpoch;
                 if(renderedStableIdentities[i]!=0)
