@@ -69,7 +69,7 @@ namespace Ball.Runtime
             nameText.rectTransform.anchorMin=Vector2.zero; nameText.rectTransform.anchorMax=Vector2.one;
             nameText.rectTransform.offsetMin=new Vector2(22,6); nameText.rectTransform.offsetMax=new Vector2(-74,-6);
             nameText.alignment=TextAnchor.MiddleLeft; playerNameInput.textComponent=nameText;
-            playerNameInput.characterLimit=PlayerIdentity.MaxNameLength; playerNameInput.text=PlayerIdentity.PlayerName;
+            playerNameInput.characterLimit=PlayerIdentity.MaxStoredNameLength; playerNameInput.text=PlayerIdentity.PlayerName;
             playerNameInput.onValueChanged.AddListener(_=>FitHomeNickname());
             playerNameInput.onEndEdit.AddListener(value=> { PlayerIdentity.SetPlayerName(value); playerNameInput.SetTextWithoutNotify(PlayerIdentity.PlayerName); FitHomeNickname(); RefreshHomePortrait(); });
             var shuffle=HomeButton(nameRect,"更换昵称",0,0,60,60,()=> {

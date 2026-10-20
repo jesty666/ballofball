@@ -201,12 +201,14 @@ namespace Ball.Runtime
             SelectTab(controlsTab);
             const float firstRow=182,step=60;
             Options("轮盘模式",firstRow,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1,54);
-            SliderOption("摇杆灵敏度",firstRow-step,ControlSettings.JoystickSensitivity,0,100,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v),true);
-            SliderOption("摇杆延迟",firstRow-step*2,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
-            Options("分身触发方式",firstRow-step*3,new[]{"按下分身","按下后抬起分身"},ControlSettings.SplitOnRelease?1:0,i=>ControlSettings.SplitOnRelease=i==1,54,270);
-            SliderOption("箭头转向速度",firstRow-step*4,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
-            SliderOption("合球动画",firstRow-step*5,AppearanceSettings.MergeAnimationOffset,AppearanceSettings.MinimumMergeAnimationOffset,AppearanceSettings.MaximumMergeAnimationOffset,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
-            float layoutRow=firstRow-step*6;
+            Options("摇杆触控范围",firstRow-step,new[]{"左半屏","全屏"},ControlSettings.FullscreenStick?1:0,i=>ControlSettings.FullscreenStick=i==1,54,270);
+            SliderOption("摇杆透明度",firstRow-step*2,ControlSettings.JoystickOpacity,20,100,v=>ControlSettings.JoystickOpacity=Mathf.RoundToInt(v),true);
+            SliderOption("摇杆灵敏度",firstRow-step*3,ControlSettings.JoystickSensitivity,0,100,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v),true);
+            SliderOption("摇杆延迟",firstRow-step*4,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
+            Options("分身触发方式",firstRow-step*5,new[]{"按下分身","按下后抬起分身"},ControlSettings.SplitOnRelease?1:0,i=>ControlSettings.SplitOnRelease=i==1,54,270);
+            SliderOption("箭头转向速度",firstRow-step*6,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
+            SliderOption("合球动画",firstRow-step*7,AppearanceSettings.MergeAnimationOffset,AppearanceSettings.MinimumMergeAnimationOffset,AppearanceSettings.MaximumMergeAnimationOffset,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
+            float layoutRow=firstRow-step*8;
             Row("按键布局",layoutRow,54);
             string[] assets={"joystick_ring","split_button","feed_button"};
             for(int i=0;i<3;i++)

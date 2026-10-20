@@ -84,7 +84,7 @@ namespace Ball.Runtime
             var info=Box(networkLayout,"PartySelfInfo",new Vector2(0,-152),new Vector2(352,40),new Color(.93f,1f,.84f,.92f));
             SettingsPanel.Round(info.GetComponent<Image>()); info.GetComponent<Image>().raycastTarget=false;
             NetworkText(info,username,Vector2.zero,new Vector2(328,36),23).name="PartySelfUsername";
-            var nickname=NetworkField("PartyRoundNickname","本轮昵称（最多14字）",new Vector2(0,-193),new Vector2(352,40),ownNickname,false,PlayerIdentity.MaxNameLength);
+            var nickname=NetworkField("PartyRoundNickname","本轮昵称（最多14字，可带颜色）",new Vector2(0,-193),new Vector2(352,40),ownNickname,false,PlayerIdentity.MaxStoredNameLength);
             nickname.GetComponent<Image>().color=new Color(.43f,.57f,.44f,.86f);
             nickname.textComponent.color=Color.white;nickname.textComponent.fontSize=22;
             nickname.lineType=InputField.LineType.SingleLine;nickname.interactable=available;
@@ -166,7 +166,7 @@ namespace Ball.Runtime
         private void SetPartyNameSkin(Image avatar,string nickname)
         {
             if(avatar==null)return;Sprite sprite=Art("ball_huihui_1");OfficialSkinCatalog.Skin skin;
-            int id=OfficialSkinCatalog.TextureId(OfficialSkinCatalog.MatchName(nickname));
+            int id=OfficialSkinCatalog.TextureId(OfficialSkinCatalog.MatchName(PlayerIdentity.VisibleName(nickname)));
             if(OfficialSkinCatalog.TryGet(id,out skin))
             {
                 string key="home_skin_"+skin.id;

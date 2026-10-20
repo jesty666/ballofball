@@ -220,7 +220,7 @@ namespace Ball.Runtime
             VerifyAccount(SampleAccount);
             await Capture(prefix+"nickname_edited",width,height,true);
             nickname.text="这是一个十四字的比赛用昵称哦多一个";nickname.onEndEdit.Invoke(nickname.text);
-            Check(nickname.characterLimit==PlayerIdentity.MaxNameLength&&nickname.text=="这是一个十四字的比赛用昵称哦"&&
+            Check(nickname.characterLimit==PlayerIdentity.MaxStoredNameLength&&nickname.text=="这是一个十四字的比赛用昵称哦"&&
                 PlayerIdentity.PlayerName==nickname.text,"Home pasted nickname exceeded fourteen characters");
             Check(PlayerIdentity.NormalizePlayerName(new string('甲',13)+"😀后续")==new string('甲',13),
                 "Truncating a stored nickname broke a surrogate pair");
@@ -658,7 +658,7 @@ namespace Ball.Runtime
                 PlayerIdentity.SetPlayerName(names[0]);
                 ui.NetworkParty(first,account.id,noop,noop,noop,noop,noop,names[0],changed);
                 var field=Find<InputField>("PartyRoundNickname");
-                Check(field!=null&&field.IsInteractable()&&field.characterLimit==PlayerIdentity.MaxNameLength&&field.text==names[0],
+                Check(field!=null&&field.IsInteractable()&&field.characterLimit==PlayerIdentity.MaxStoredNameLength&&field.text==names[0],
                     "Party round nickname is not an editable 14-character input");
                 VerifyPartyNameSkin("TeamSeat3",names[0]);VerifyPartyNameSkin("TeamSeat1",names[1]);
                 field.ActivateInputField();await Wait(()=>ui.PartyNicknameEditing,"party nickname focus");

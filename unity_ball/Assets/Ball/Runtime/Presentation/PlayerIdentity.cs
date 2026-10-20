@@ -6,6 +6,7 @@ namespace Ball.Runtime
     public static class PlayerIdentity
     {
         public const int MaxNameLength=14;
+        public const int MaxStoredNameLength=23;
         private static readonly string[] Names={"番茄","青蛙","塔坦","咯洛洛","希哩哩","咕噜","菲露露","指南针","足球","西瓜","南瓜","狗"};
         private static readonly string[] Cached=CreateNames();
         private static readonly int[] CachedSkins=CreateSkinIds();
@@ -77,7 +78,7 @@ namespace Ball.Runtime
             UpdateSkin(); PlayerPrefs.SetInt(PlayerSkinKey,selectedSkinId); PlayerPrefs.Save();
         }
         private static void UpdateSkin()
-        { playerSkinId=selectedSkinId>=0?selectedSkinId:OfficialSkinCatalog.TextureId(OfficialSkinCatalog.MatchName(playerName)); }
+        { playerSkinId=selectedSkinId>=0?selectedSkinId:OfficialSkinCatalog.TextureId(OfficialSkinCatalog.MatchName(VisibleName(playerName))); }
         public static void SetPlayerName(string value)
         {
             playerName=NormalizePlayerName(value); UpdateSkin();
@@ -86,13 +87,35 @@ namespace Ball.Runtime
         public static string NormalizePlayerName(string value)
         {
             value=(value??string.Empty).Trim();
-            if(value.Length>MaxNameLength)
+            Color ignored; int marker=ColorMarkerLength(value,out ignored);
+            if(marker>0)
             {
-                int end=MaxNameLength;
-                if(char.IsHighSurrogate(value[end-1])&&char.IsLowSurrogate(value[end]))end--;
-                value=value.Substring(0,end);
+                string visible=value.Substring(marker); visible=TrimVisible(visible); value=value.Substring(0,marker)+visible;
+                if(visible.Length==0)value=value.Substring(0,marker)+"你";
+            }
+            else if(value.Length>MaxNameLength)
+            {
+                value=TrimVisible(value);
             }
             return string.IsNullOrEmpty(value)?"你":value;
+        }
+        public static string VisibleName(string value)
+        { Color ignored; int marker=ColorMarkerLength(value,out ignored); return marker>0?value.Substring(marker):value??string.Empty; }
+        public static Color NameColor(string value)
+        { Color color; return ColorMarkerLength(value,out color)>0?color:Color.white; }
+        private static string TrimVisible(string value)
+        {
+            int end=Math.Min(MaxNameLength,value.Length);
+            if(end>0&&end<value.Length&&char.IsHighSurrogate(value[end-1])&&char.IsLowSurrogate(value[end]))end--;
+            return value.Substring(0,end);
+        }
+        private static int ColorMarkerLength(string value,out Color color)
+        {
+            color=Color.white;
+            if(string.IsNullOrEmpty(value)||value.Length<9||value[0]!='['||value[1]!='#'||value[8]!=']')return 0;
+            string hex=value.Substring(1,7);
+            if(!ColorUtility.TryParseHtmlString(hex,out color))return 0;
+            color.a=1;return 9;
         }
     }
 }

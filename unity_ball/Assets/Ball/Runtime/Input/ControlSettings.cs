@@ -15,6 +15,12 @@ namespace Ball.Runtime
         public static float Size(int control) { return Mathf.Clamp(PlayerPrefs.GetFloat("controls.size."+control,Sizes[control]),MinimumSize(control),MaximumSize(control)); }
         public static Vector2 Position(int control) { return new Vector2(PlayerPrefs.GetFloat("controls.x."+control,Positions[control].x),PlayerPrefs.GetFloat("controls.y."+control,Positions[control].y)); }
         public static bool FixedStick { get { return PlayerPrefs.GetInt("controls.fixed",0)==1; } set { PlayerPrefs.SetInt("controls.fixed",value?1:0); PlayerPrefs.Save(); } }
+        public static bool FullscreenStick { get { return PlayerPrefs.GetInt("controls.fullscreen",0)==1; } set { PlayerPrefs.SetInt("controls.fullscreen",value?1:0); PlayerPrefs.Save(); } }
+        public static int JoystickOpacity
+        {
+            get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.joystickOpacity",85),20,100); }
+            set { PlayerPrefs.SetInt("controls.joystickOpacity",Mathf.Clamp(value,20,100)); PlayerPrefs.Save(); }
+        }
         public static bool SplitOnRelease
         {
             get { return PlayerPrefs.GetInt("controls.splitOnRelease",1)==1; }
@@ -162,6 +168,6 @@ namespace Ball.Runtime
             PlayerPrefs.SetFloat("controls.y."+control,Mathf.Clamp(position.y,.08f,MaximumY(control))); PlayerPrefs.Save();
         }
         public static void Reset()
-        { for(int i=0;i<3;i++) Set(i,Sizes[i],Positions[i]); FixedStick=false; SplitOnRelease=true; JoystickSensitivity=0; JoystickResponseSpeed=0; ArrowTurnSpeed=3; AppearanceSettings.MergeAnimationOffset=AppearanceSettings.DefaultMergeAnimationOffset; }
+        { for(int i=0;i<3;i++) Set(i,Sizes[i],Positions[i]); FixedStick=false; FullscreenStick=false; JoystickOpacity=85; SplitOnRelease=true; JoystickSensitivity=0; JoystickResponseSpeed=0; ArrowTurnSpeed=3; AppearanceSettings.MergeAnimationOffset=AppearanceSettings.DefaultMergeAnimationOffset; }
     }
 }

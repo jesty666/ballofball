@@ -27,6 +27,7 @@ namespace Ball.Runtime
         private const int MaxVisibleNames = 16;
         private const float VirusDisplayRadius = 2.06f*1.17f;
         private readonly int[] visibleNameSlots=new int[MaxVisibleNames],visibleNamePrefixes=new int[MaxVisibleNames];
+        private readonly Color[] visibleNameColors=new Color[MaxVisibleNames];
         // The supplied official yuehei asset records m_FontSize=16 and
         // line spacing 18.4375. Requesting a larger atlas raster keeps the
         // same metrics while avoiding blurry glyphs on high-density phones.
@@ -377,7 +378,8 @@ namespace Ball.Runtime
             if(ownerRawNames[owner]!=raw||ownerTeamPrefixes[owner]!=prefix||ownerDisplayNames[owner]==null)
             {
                 ownerRawNames[owner]=raw;ownerTeamPrefixes[owner]=prefix;
-                ownerDisplayNames[owner]=string.IsNullOrEmpty(prefix)?raw:prefix+raw;
+                string visible=PlayerIdentity.VisibleName(raw);
+                ownerDisplayNames[owner]=string.IsNullOrEmpty(prefix)?visible:prefix+visible;
             }
             prefixLength=prefix.Length;return ownerDisplayNames[owner];
         }
@@ -829,7 +831,8 @@ namespace Ball.Runtime
                 {
                     nameOwner[i]=b.Owner; nameText[i]=currentName;
                 }
-                visibleNameSlots[namesShown]=i;visibleNamePrefixes[namesShown]=prefixLength;namesShown++;
+                visibleNameSlots[namesShown]=i;visibleNamePrefixes[namesShown]=prefixLength;
+                visibleNameColors[namesShown]=PlayerIdentity.NameColor(PlayerIdentity.Name(b.Owner)); namesShown++;
             }
             visibleNameCount=namesShown;RefreshNameMesh(true);
             Clear();VisibleMutualMarkers=0;

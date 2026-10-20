@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Ball.Domain;
 using Ball.Network;
 using UnityEngine;
+using UnityEngine.Events;
 
 namespace Ball.Runtime
 {
@@ -1101,7 +1102,7 @@ namespace Ball.Runtime
                     ui.ClearNetworkHudMessage(ScreenUI.NetworkHudSource.Synchronization);
                 }
                 if(applicationPaused) return;
-                if(Input.GetKeyDown(KeyCode.Escape)) { if(!ui.CloseTopModal()) ui.OpenNetworkSettings(PrepareNetworkSettings); }
+                if(Input.GetKeyDown(KeyCode.Escape)) { if(!ui.CloseTopModal()) ui.ConfirmExitGame(LeaveNetworkGameplay); }
                 // Settings only capture input; the live match and transport keep running.
                 // Retain steering while suppressing split/feed under the settings modal.
                 if(input.ConsumeImmediateStopRequest())
@@ -1176,7 +1177,13 @@ namespace Ball.Runtime
             }
             if(Match==null) { if(Input.GetKeyDown(KeyCode.Escape)) ui.CloseTopModal(); return; }
             if(Input.GetKeyDown(KeyCode.Escape))
-            { if(!ui.CloseTopModal()) TogglePause(); }
+            {
+                if(!ui.CloseTopModal())
+                {
+                    UnityAction exitAction=trainingCamp?(UnityAction)ShowHome:(UnityAction)(()=>{Match.Finish(true);ShowResult();});
+                    ui.ConfirmExitGame(exitAction);
+                }
+            }
             if(Match.Phase!=MatchPhase.Playing||applicationPaused) return;
             input.Poll(); clock.Add(Time.unscaledDeltaTime);
             stopwatch.Restart(); int steps=0;

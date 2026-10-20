@@ -32,11 +32,13 @@ namespace Ball.Runtime
         private GameObject settingsOverlay;
         private UnityAction settingsExitGame;
         private GameObject pauseOverlay;
+        private UnityAction exitConfirmDismiss;
         public bool HasSettings { get { return settingsOverlay!=null; } }
         public bool CloseTopModal()
         {
             if(appUpdateOverlay!=null){appUpdateDismiss?.Invoke();return true;}
             if(DismissRecoveryDialog()) return true;
+            if(exitConfirmDismiss!=null){var dismiss=exitConfirmDismiss;exitConfirmDismiss=null;dismiss();return true;}
             if(messageComposer!=null)
             {messageComposer.gameObject.SetActive(false);UnityEngine.Object.Destroy(messageComposer.gameObject);messageComposer=null;return true;}
             if(networkAuthBack!=null) {
@@ -47,7 +49,7 @@ namespace Ball.Runtime
             if(editor!=null) editor.Cancel(); else settingsOverlay.GetComponent<SettingsPanel>().Close();
             return true;
         }
-        private RectTransform stickRect,knobRect,splitRect,feedRect;
+        private RectTransform stickRect,knobRect,splitRect,feedRect,stickActivationRect;
         private VirtualStick stickHandler;
         private static readonly Color Ink = new Color(.09f,.17f,.20f);
         private static readonly Color Accent = new Color(.07f,.55f,.41f);
@@ -239,6 +241,13 @@ namespace Ball.Runtime
             stickRect.anchoredPosition=Vector2.zero; stickRect.sizeDelta=Vector2.one*ControlSettings.Size(0);
             knobRect.sizeDelta=stickRect.sizeDelta*JoystickKnobRatio;
             stickRect.gameObject.SetActive(ControlSettings.FixedStick);
+            if(stickActivationRect!=null)
+            {
+                stickActivationRect.anchorMin=Vector2.zero; stickActivationRect.anchorMax=ControlSettings.FullscreenStick?Vector2.one:new Vector2(.5f,1);
+                stickActivationRect.offsetMin=stickActivationRect.offsetMax=Vector2.zero; stickActivationRect.SetAsFirstSibling();
+            }
+            Color stickColor=Color.white; stickColor.a=ControlSettings.JoystickOpacity*.01f;
+            stickRect.GetComponent<Image>().color=stickColor; knobRect.GetComponent<Image>().color=stickColor;
             Anchor(splitRect,ControlSettings.ConstrainPosition(1,ControlSettings.Size(1),ControlSettings.Position(1),page.rect.size),Vector2.zero); splitRect.sizeDelta=Vector2.one*ControlSettings.Size(1);
             Anchor(feedRect,ControlSettings.ConstrainPosition(2,ControlSettings.Size(2),ControlSettings.Position(2),page.rect.size),Vector2.zero); feedRect.sizeDelta=Vector2.one*ControlSettings.Size(2);
         }
@@ -308,6 +317,7 @@ namespace Ball.Runtime
             activation.anchorMin=Vector2.zero; activation.anchorMax=new Vector2(.5f,1);
             activation.offsetMin=activation.offsetMax=Vector2.zero;
             activation.SetAsFirstSibling();
+            stickActivationRect=activation;
             stick.SetParent(activation,false); stick.anchorMin=stick.anchorMax=new Vector2(.5f,.5f);
             RectTransform knob=Box(stick,"Knob",Vector2.zero,Vector2.one*140*JoystickKnobRatio,Color.white); knob.GetComponent<Image>().sprite=Art("joystick_knob"); knob.GetComponent<Image>().raycastTarget=false;
             stick.GetComponent<Image>().raycastTarget=false;

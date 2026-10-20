@@ -416,7 +416,7 @@ namespace Ball.Runtime
                     if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled)
                         blockedPressTouchID = int.MinValue;
                 }
-                else if (touch.phase == TouchPhase.Began && blockedPressTouchID == int.MinValue && touch.position.x < Screen.width * .5f)
+                else if (touch.phase == TouchPhase.Began && blockedPressTouchID == int.MinValue && (ControlSettings.FullscreenStick || touch.position.x < Screen.width * .5f))
                     blockedPressTouchID = touch.fingerId;
             }
             if (!active.HasValue)
@@ -449,7 +449,7 @@ namespace Ball.Runtime
         private readonly System.Collections.Generic.List<RaycastResult> stickHits=new System.Collections.Generic.List<RaycastResult>(16);
         public bool CanBeginAt(Vector2 position,int fingerId)
         {
-            if(position.x>=Screen.width*.5f||EventSystem.current==null) return false;
+            if((!ControlSettings.FullscreenStick&&position.x>=Screen.width*.5f)||EventSystem.current==null) return false;
             // Use the same click handler as EventSystem release dispatch.
             // A nested button can share our ancestors without owning the wheel.
             return IsClickTargetAt(position,fingerId);
@@ -503,7 +503,7 @@ namespace Ball.Runtime
             // The raw-touch fallback and EventSystem can observe the same
             // finger in either order. Treat that duplicate down event as
             // idempotent; it must not clear the saved steering vector.
-            if(data.position.x>=Screen.width*.5f) return;
+            if(!ControlSettings.FullscreenStick&&data.position.x>=Screen.width*.5f) return;
             if (pointer != int.MinValue)
             {
                 if (pointer != data.pointerId && blockedPressTouchID == int.MinValue)

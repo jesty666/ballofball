@@ -56,7 +56,7 @@ namespace Ball.Runtime
                 {
                     int i=visibleNameSlots[n];
                     float worldSize=NameWorldSize(radii[i]);
-                    AddName(nameText[i],positions[i],worldSize,NameColor,bodyDepths[i],visibleNamePrefixes[n]);
+                    AddName(nameText[i],positions[i],worldSize,visibleNameColors[n],bodyDepths[i],visibleNamePrefixes[n]);
                 }
                 CommitNames();
             }

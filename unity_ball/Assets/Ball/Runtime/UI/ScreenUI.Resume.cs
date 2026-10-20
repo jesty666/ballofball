@@ -49,5 +49,19 @@ namespace Ball.Runtime
             var later = NetworkButton(panel, secondaryLabel, new Vector2(-175, -105), new Vector2(290, 60), chooseSecondary);
             later.name = identity + "Secondary";
         }
+
+        public void ConfirmExitGame(UnityAction exit)
+        {
+            var panel=HomeModal("退出游戏",330,720); panel.name="ExitGameDialog";
+            var message=Label(panel,"确定要退出当前对局吗？",new UnityEngine.Vector2(0,35),new UnityEngine.Vector2(620,70),27,HomeInk);
+            message.name="ExitGameMessage";
+            bool handled=false;
+            UnityAction cancel=()=>{if(handled)return;handled=true;exitConfirmDismiss=null;CloseHomeModal();};
+            UnityAction confirm=()=>{if(handled)return;handled=true;exitConfirmDismiss=null;CloseHomeModal();exit?.Invoke();};
+            var close=panel.GetComponentInChildren<Button>();close.name="ExitGameClose";close.onClick.RemoveAllListeners();close.onClick.AddListener(cancel);
+            var yes=NetworkButton(panel,"退出",new UnityEngine.Vector2(175,-92),new UnityEngine.Vector2(260,58),confirm,true);yes.name="ExitGameConfirm";
+            var no=NetworkButton(panel,"继续游戏",new UnityEngine.Vector2(-175,-92),new UnityEngine.Vector2(260,58),cancel);no.name="ExitGameCancel";
+            exitConfirmDismiss=cancel;
+        }
     }
 }
