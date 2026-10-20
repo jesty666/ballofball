@@ -106,15 +106,15 @@ namespace Ball.Domain
                 // Only a few rotating free bots may pursue a nearby human,
                 // for a bounded clock window. Everyone else keeps clearance.
                 bool retained=j==aiTargets[id]&&other.Generation==aiTargetGenerations[id];
-                bool freePrey=freePursuit&&humanControlled[other.Owner]&&self.Mass>other.Mass*1.42f&&
+                bool freePrey=freePursuit&&humanControlled[other.Owner]&&self.Mass>other.Mass*1.55f&&
                     SpawnProtectionRemaining(other.Owner)<=0&&
                     Math.Max(0,(other.Position-self.Position).Length-self.Radius-other.Radius)<(retained?20:12);
-                if (relaxedFreeAI && humanControlled[other.Owner] && self.Mass > other.Mass * 1.3f && gap < 18 && !freePrey)
+                if (relaxedFreeAI && humanControlled[other.Owner] && self.Mass > other.Mass * 1.55f && gap < 14 && !freePrey)
                 {
                     V2 away = delta.LengthSquared > .0001f ? delta * -1f / Math.Max(.01f, distance) : new V2(1, 0);
-                    danger += away * (1 + (18 - gap) / 18 * 2);
+                    danger += away * (1 + (14 - gap) / 14 * 1.5f);
                 }
-                if (self.Mass <= other.Mass * (relaxedFreeAI ? 1.42f : 1.3f)) continue;
+                if (self.Mass <= other.Mass * (relaxedFreeAI ? 1.55f : 1.3f)) continue;
                 if (relaxedFreeAI && !freePrey) continue;
                 // Smaller prey outrun big balls. Value nearby intercepts, not an
                 // endless straight chase of a faster target far across the map.
@@ -205,7 +205,9 @@ namespace Ball.Domain
             }
             else if (Config.Mode == GameMode.Free && attackTarget >= 0)
             {
-                desired=(Bodies[attackTarget].Position+Bodies[attackTarget].Velocity*.12f-main.Position).Normalized*.65f;
+                // Free bots deliberately turn late and use a weaker pursuit
+                // vector so beginners can read and intercept their path.
+                desired=(Bodies[attackTarget].Position+Bodies[attackTarget].Velocity*.05f-main.Position).Normalized*.38f;
                 intent=BotIntent.Pursue;
             }
             else if (Config.Mode != GameMode.Free && attackTarget >= 0 &&
@@ -269,8 +271,8 @@ namespace Ball.Domain
         {
             if(desired.LengthSquared<.001f)return desired;
             double phase=(Elapsed+owner*4.17+(Config.Seed&1023)*.013)%31.0;
-            if(phase>=1.15)return desired;
-            float angle=((owner+(int)(Elapsed/31))&1)==0?.68f:-.68f;
+            if(phase>=2.4)return desired;
+            float angle=((owner+(int)(Elapsed/31))&1)==0?1.0f:-1.0f;
             float cosine=(float)Math.Cos(angle),sine=(float)Math.Sin(angle);
             return new V2(desired.X*cosine-desired.Y*sine,desired.X*sine+desired.Y*cosine);
         }
@@ -290,17 +292,17 @@ namespace Ball.Domain
 
         private bool FreeBotPursuitWindow(int owner)
         {
-            // Three seats rotate every 24 seconds, with staggered five-second
-            // turns. At most two are active together, followed by a quiet gap.
+            // One seat rotates every 36 seconds with a short three-second
+            // turn. Free mode should leave beginners readable space.
             // Clock/seed/roster derivation needs no new checkpoint fields.
-            int window=(int)(Elapsed/24f),first=(int)(((uint)Config.Seed+(uint)window*17u)%(uint)Config.Players);
-            float phase=Elapsed-window*24f;int role=0;
-            for(int offset=0;offset<Config.Players&&role<3;offset++)
+            int window=(int)(Elapsed/36f),first=(int)(((uint)Config.Seed+(uint)window*17u)%(uint)Config.Players);
+            float phase=Elapsed-window*36f;int role=0;
+            for(int offset=0;offset<Config.Players&&role<1;offset++)
             {
                 int candidate=(first+offset)%Config.Players;
                 if(humanControlled[candidate])continue;
-                float start=2+role*3;
-                if(candidate==owner)return phase>=start&&phase<start+5;
+                float start=4+role*3;
+                if(candidate==owner)return phase>=start&&phase<start+3;
                 role++;
             }
             return false;
