@@ -17,6 +17,7 @@ namespace Ball.Domain
         private float[] mainMinimumBodyMass;
         private SpatialGrid mainVirusGrid;
         private IComparer<int> mainPelletComparer,mainVirusComparer;
+        private int mainStaticPelletVersion=-1,mainStaticPelletCount;
         private bool mainFoodChanged,mainStaticFoodChanged;
 
         private void InitializeMainInteractions()
@@ -162,9 +163,23 @@ namespace Ball.Domain
             for(int slot=0;slot<Bodies.Length;slot++)
                 if(Bodies[slot].Active)LowerMainMinimumBodyMass(Bodies[slot].Owner,Bodies[slot].Mass);
             if(mainPelletOrder.Length<Pellets.Length)Array.Resize(ref mainPelletOrder,Pellets.Length);
-            int count=0;
-            for(int slot=0;slot<Pellets.Length;slot++)if(Pellets[slot].Active)mainPelletOrder[count++]=slot;
-            Array.Sort(mainPelletOrder,0,count,mainPelletComparer);
+            // Static food does not move. Re-sorting all 2,850–3,400 beans on
+            // every 40 ms tick was the main mobile cost of the new interaction
+            // schedule and could trigger a visible frame drop in training.
+            if(mainStaticPelletVersion!=StaticFoodVersion)
+            {
+                mainStaticPelletCount=0;
+                int staticLimit=Math.Min(Config.FoodCount,Pellets.Length);
+                for(int slot=0;slot<staticLimit;slot++)if(Pellets[slot].Active)
+                    mainPelletOrder[mainStaticPelletCount++]=slot;
+                Array.Sort(mainPelletOrder,0,mainStaticPelletCount,mainPelletComparer);
+                mainStaticPelletVersion=StaticFoodVersion;
+            }
+            int count=mainStaticPelletCount;
+            for(int slot=Config.FoodCount;slot<Pellets.Length;slot++)if(Pellets[slot].Active)
+                mainPelletOrder[count++]=slot;
+            int dynamicCount=count-mainStaticPelletCount;
+            if(dynamicCount>1)Array.Sort(mainPelletOrder,mainStaticPelletCount,dynamicCount,mainPelletComparer);
             foodGrid.Clear();
             for(int index=count-1;index>=0;index--)
             {int slot=mainPelletOrder[index];foodGrid.Insert(slot,Pellets[slot].Position);}
