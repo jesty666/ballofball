@@ -105,7 +105,7 @@ namespace Ball.Runtime
             content.SetParent(viewport,false); content.anchorMin=content.anchorMax=new Vector2(.5f,.5f);
             content.pivot=new Vector2(.5f,.5f); content.sizeDelta=new Vector2(1080,760); content.anchoredPosition=Vector2.zero;
             scroll.viewport=viewport; scroll.content=content; scroll.verticalNormalizedPosition=1;
-            content.anchoredPosition=new Vector2(0,150);
+            content.anchoredPosition=new Vector2(0,-150);
             ShowGraphics();
         }
         private RectTransform Panel(Transform parent,Vector2 position,Vector2 dimensions,Color color)
@@ -192,7 +192,7 @@ namespace Ball.Runtime
             if(settingsScroll!=null)
             {
                 settingsScroll.StopMovement(); settingsScroll.verticalNormalizedPosition=1;
-                content.anchoredPosition=new Vector2(0,150);
+                content.anchoredPosition=new Vector2(0,-150);
             }
         }
         private void ShowExit()
