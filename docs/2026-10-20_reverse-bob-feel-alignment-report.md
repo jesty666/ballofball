@@ -3,11 +3,11 @@
 > 日期：2026-10-20，时区 Asia/Shanghai。文档类型：普通逆向工程，`flavor = null`。
 > 对照项目：`E:\ballofball\unity_ball`；本轮基线：`main`，`a2e8932`。
 > 范围：[scope.md](E:/ballofball/work/2026-10-20-feel-parity/scope.md)；过程：[timeline.md](E:/ballofball/work/2026-10-20-feel-parity/timeline.md)。
-> 验证状态：E-032已将普通2D缩放改用完整渲染帧delta，保留严格.01门及3D原有行为。真实Unity `e032-attempt3`完整分组PASS、实际退出0；相机公式96项通过，普通2D/历史3D最大误差均0。真实权威吐球/自然吃回经142份pb连续回放，30/60/120/144 FPS、单/双球、两种到达时序共16组42634项通过；0.10秒半径策略产生的量化差异单列，不判作用户抖动。E-031容量及.NET/业务验收保持历史身份，88项源码/122项证据及历史21/27/43/10项独立复核通过。E-032当前尚无冻结清单或hash声明。用户目标是与官方比对，不预设存在视野问题；无新Player构建或发布，完整1:1尚未成立。
+> 当前验证状态：E-033进一步移除普通2D取景的额外0.10秒半径缓冲，直接采用目标显示半径。相同142份真实权威输入、单/双球与四档帧率共16组42650项通过，逐组中心和缩放公式误差均为0；完整Unity实际退出0，96项长帧公式及全部既有分组通过。历史3D半径状态保留。E-033固定93项源码和321项证据，E-032及更早证据未覆盖。此结论限普通非ZoomScale、零额外偏移的公式及项目呈现输入，不等于官方在线实机完整1:1；未构建新Player或部署。见第17节。
 
 ## 1. 概述
 
-本轮以手机上的 `com.ztgame.bob` 为参考，核对普通二维模式的轮盘、动作输入、远端呈现、质量变化以及主场景物理。恢复代码确认的输入映射、移动发送门控、分身入口、点吐点击语义、半径动画、位置递推和逐球速度箭头已落实到本地Unity。主库14个关键函数同一性、11个非空网格案例及槽位差分定位了吞噬调度差异；独立版本化的逐球交互和30分衰减政策已贯通checkpoint、replay、hash、owned预测、协议协商及房间配置。E-028修复主刺消费顺序和普通半径绝对时钟，E-029接入整数方向/独立力度和精确动作向量，E-030修复接受拖拽回中心再释放恢复旧方向。E-031实施独立Legacy64/ExpandBlocks64V1容量政策并完成跨模块验收，新增8个原生优先级案例进一步确认逐球抢食与跨owner不重扫。E-032对齐普通2D相机完整帧delta，新增真实权威吐球、自然吃回、预测身份确认及连续renderer的16组对照；公式96项与组合42634项通过，完整Unity实际退出0。0.10秒半径缓冲仍是本地策略，单/双球视野差异有明确数值，不据此认定抖动。普通房live526、长按、PRNG及服务器衰减时机仍未知。用户最新要求与官方比对，不预设存在视野问题；测试证明所列本地合同，未证明完整原作或真机手感等价。
+本轮以手机上的 `com.ztgame.bob` 为参考，核对普通二维模式的轮盘、动作输入、远端呈现、质量变化以及主场景物理。恢复代码确认的输入映射、移动发送门控、分身入口、点吐点击语义、半径动画、位置递推和逐球速度箭头已落实到本地Unity。主库14个关键函数同一性、11个非空网格案例及槽位差分定位了吞噬调度差异；独立版本化的逐球交互和30分衰减政策已贯通checkpoint、replay、hash、owned预测、协议协商及房间配置。E-028修复主刺消费顺序和普通半径绝对时钟，E-029接入整数方向/独立力度和精确动作向量，E-030修复接受拖拽回中心再释放恢复旧方向。E-031实施独立Legacy64/ExpandBlocks64V1容量政策并完成跨模块验收，新增8个原生优先级案例进一步确认逐球抢食与跨owner不重扫。E-032对齐普通2D相机完整帧delta，新增真实权威吐球、自然吃回、预测身份确认及连续renderer的16组对照；E-033随后移除普通2D额外0.10秒半径缓冲，相机公式96项和真实动作链42650项/16组通过，中心和zoom对照误差均0，完整Unity实际退出0。此前缓冲引起的差异保留为历史测量，不据此认定用户画面抖动。普通房live526、长按、PRNG及服务器衰减时机仍未知。用户最新要求与官方比对，不预设存在视野问题；测试证明所列本地合同，未证明完整原作或真机手感等价。
 
 ## 2. 范围与样本
 
@@ -472,6 +472,16 @@ E-018原始启动参数保存在日志头部，执行方法为 `Ball.Editor.Offi
 - repro_steps: 第16节`verify-e032.ps1`新标签；完整authority→wire→prediction/presentation→renderer对照使用真实出生及自然吃回，不以人工mass pulse替代。
 - remediation: 普通2D zoom使用完整帧delta，严格.01门及3D保留；E-032完整Unity通过，组合42634项/16组通过。
 
+### F-017：普通2D取景移除非官方小半径缓冲
+
+- severity: n/a_re；category: reverse_algo；status: validated；implementation_status: implemented_in_E033。
+- evidence_ids: [E-005,E-032,E-033]。
+- location: `GameCoreCenter.GetPlayerView` Method0x12b9、`DrawCircle.get_ViewRadius`、`WorldRenderer.RenderCore`。
+- impact: 官方非ZoomScale分支以呈现位置加减立即更新的目标Radius构造bounds；本地0.10秒半径响应使吐球/吃回期间取景不同。E-033修复前16组实测差异保留，修复后同输入16组的中心及zoom最大误差均为0。
+- confidence: high；residual_risk: 动态ZoomScale皮肤、OffsetRight、特殊模式、全局viewscale变更及官方实时网络尚未以本组夹具证明。
+- repro_steps: 以新标签执行`verify-e033.ps1 -Target Unity -Label e033-rerun`；Before专用于已记录的旧filter源码，不能在修复后当作预期失败运行。
+- remediation: 普通2D直接使用`BodyVisualState.DisplayRadius`；保留可见半径动画、非线性zoom、严格.01门及历史3D。以真实权威吐球自然吃回的公式对照取代人工mass pulse的“抑制抖动”阈值测试。
+
 ## 7. Paths
 
 ### P-001
@@ -537,8 +547,8 @@ E-018原始启动参数保存在日志头部，执行方法为 `Ball.Editor.Offi
 | 普通2D箭头 | E-031-final PASS，876 checks | Velocity/低速门、缓存/生命、3D兼容及24帧真实Transform对照 |
 | 半径/移除/相机独立 | E-031-final PASS | 绝对Time.time期限、5FPS、漏渲染、静止时钟、owned身份迁移及既有移除检查 |
 | 最新二维呈现 | E-031-final PASS | 既有黄金数值/生命/bridge/owned等继续通过；新增virus双模式640帧连续性 |
-| 相机公式 | E-032-attempt3 96项PASS | 普通2D/历史3D最大误差均0；Before最大误差4.0204773、实际退出1 |
-| 真实吐球吃回相机对照 | E-032-attempt3 42634项/16组PASS | 142份权威pb，单/双球×30/60/120/144 FPS×两种到达时序；保留.10秒半径策略差异，不判作抖动 |
+| 相机公式 | E-033 96项PASS | 普通2D/历史3D最大误差均0；E-032 Before最大误差4.0204773、实际退出1 |
+| 真实吐球吃回相机对照 | E-033 42650项/16组PASS | 142份权威pb，单/双球×30/60/120/144 FPS×两种到达时序；普通2D直接目标半径，中心和zoom误差均0 |
 | main 局部 oracle | projectile 400步、ingestion 1405例、selfmerge 6例、clock 8例 PASS | native 附件与 E-012；不覆盖全局顺序 |
 | 非空native交互 | PASS，11案例 | E-016；真实消费链，限客户端主库语义，非服务器权威等价 |
 | 新增原生优先级 | E-031 8/8通过 | 真实完整Player::Update；项目本轮只读对照，食物权威加分政策单列 |
@@ -552,7 +562,7 @@ E-018原始启动参数保存在日志头部，执行方法为 `Ball.Editor.Offi
 | Unity刺容量 | E-031-final 1685项PASS | latest/buffered各55帧；Camera.Render高槽上屏改变267像素、离屏0，既有camera/半径/刺位置误差0 |
 | 业务验证 | E-031 build及13项持久化通过 | E-027另4项历史host-policy检查保留，无发布 |
 | 满房Release成本 | E-028独立平均2.642ms，P95 3.787ms，最差6.760ms | 历史源码性能；E-029聚合附带成本不作为新独立基准 |
-| Unity完整分组 | E-032-attempt3全组PASS、实际退出0 | 加入相机公式与真实吐球吃回对照；E-031固定计数/保护文件及历史清单仍按其时点保存 |
+| Unity完整分组 | E-033全组PASS、实际退出0 | 包含直接目标半径的真实吐球吃回对照；E-031/E-032历史计数、保护文件及清单按其时点保存 |
 | Windows Player构建 | 失败，退出1，无新exe | E-021；本机Editor版本与HEAD不同，splash检查及缺少DevelopmentServer.json失败 |
 
 保留的失败记录包括：latest 测试首次因 fixture 使用协议非法颜色 `7` 被 `ReplicatedScene.Validate` 拒绝，修为合法 `4`；owned 历史生命 fixture 初始 `.08` 恰好到达新生命，改为 `.05` 以真正检查旧生命桥接。修正后 R-05 退出码为 0，没有通过修改生产校验或 owned 实现来适配错误 fixture。
@@ -567,7 +577,7 @@ Windows构建另行失败退出1。日志同时记录启动logo/splash设置未�
 
 ## 9. 后续验收边界
 
-E-031已完成版本化刺容量实施与最终跨模块验收，Legacy64保留历史语义，新工厂显式V1，10000仅为工程界限。新增8个原生优先级例未暴露新的确定项目排序缺陷，官方客户端食物不加分与项目严格权威即时加分仍须区分。E-032已对齐相机full-delta并完成大帧及真实吐球自然吃回连续对照，0.10秒半径缓冲仍为本地策略，其单/双球视野差异分别量化。到达时序有变化的60/120/144 FPS出现可取消的额外未claim预览，但真实birth均确认相同identity，不能强求所有预览都成为真实birth。用户目标是官方比对，不预设存在抖动。普通房live526/长按、PRNG、源设备prefab和服务器权威调度仍未知，PlayerIds正序及Main末尾衰减仍是项目政策；客户端300个空世界tick无衰减不证明服务器规则。还需处理无标记历史存档、Player构建及真机同条件对照，完整目标继续；Editor/.NET通过不表示发布或完整等价。
+E-031已完成版本化刺容量实施与最终跨模块验收，Legacy64保留历史语义，新工厂显式V1，10000仅为工程界限。新增8个原生优先级例未暴露新的确定项目排序缺陷，官方客户端食物不加分与项目严格权威即时加分仍须区分。E-032已对齐相机full-delta并完成大帧及真实吐球自然吃回连续对照；E-033进一步移除普通2D额外0.10秒半径缓冲，同输入16组的中心和zoom对照误差均0，历史3D保留原状态。到达时序有变化的60/120/144 FPS出现可取消的额外未claim预览，但真实birth均确认相同identity，不能强求所有预览都成为真实birth。用户目标是官方比对，不预设存在抖动。普通房live526/长按、PRNG、源设备prefab和服务器权威调度仍未知，PlayerIds正序及Main末尾衰减仍是项目政策；客户端300个空世界tick无衰减不证明服务器规则。还需处理无标记历史存档、Player构建及真机同条件对照，完整目标继续；Editor/.NET通过不表示发布或完整等价。
 
 ## 10. 后续箭头、动作与顺序复核
 
@@ -1064,3 +1074,37 @@ E-032本地验收覆盖上述公式和真实连续链，未新增Player构建或
 & 'E:\ballofball\work\2026-10-20-feel-parity\verify-e032.ps1' -Target DotNet -Label e032-rerun
 & 'E:\ballofball\work\2026-10-20-feel-parity\verify-e032.ps1' -Target Unity -Label e032-rerun
 ```
+
+## 17. E-033：普通目标半径取景的直接对照
+
+- title: 依据真实调用链移除普通2D的额外小半径滤波，以完整吐球自然吃回轨迹检验公式一致性。
+- observed_at: 2026-10-20，本机Asia/Shanghai；精确时间由源码清单记录。
+- source_type: recovered IL/source/actual Unity execution；linked_workitem: WI-003,WI-005,WI-006；finding_ids: F-017；path_ids: P-002。
+- source_ref: `GameCoreCenter.GetPlayerView` Method0x12b9/RVA560352；`DrawCircle.ViewRadius/SetRadius/Score2Radius`；`camera-e033-before`与`camera-e033`。
+- artifact_path: `E:\ballofball\work\2026-10-20-feel-parity`。
+- content_hash: `e033-source-manifest.json`为`E2BF1429C6F45ACDED5776D4CE7FAED5D22F583A9526E9E4C2D55D1E72833F1E`；`e033-final.sha256`为`B0CEDAB54D321D64EF179B9156874BFFBB2A815D7F8BB95E399019F57B1139EF`。
+- supersedes: E-032关于当前普通2D保留0.10秒半径策略的实施状态；不改写其历史结果和已冻结文件。
+
+### 17.1 分支证据与实施
+
+真实路径为`CameraFollow.Update2D/GetOrthAndtarget → GameCoreCenter.GetPlayerView`，不能用相似的`PlayerBase.GetPlayerView`代替直接证据。普通分支对本方每球读取`SelfControl.CurPos`和`ViewRadius`，取矩形中点；`ViewRadius`在`ZoomScale=false`时直接返回目标`Radius`。`SetRadius`先立即更新Radius，再启动可见尺寸动画，故非ZoomScale相机不应继承1.7秒动画或额外0.10秒逐球半径滤波。
+
+E-033普通2D改为直接使用量化目标显示半径，历史3D仍取原`CameraViewRadiusState`，该状态继续逐帧维护以保持模式切换连续性。可见半径动画、呈现位置、物理、缩放公式及动作预测均未为此改变。删除人工交替586/600质量并断言“跳动必须减小”的旧测试；当前用户要求是官方行为对照，真实FullDomain动作链按官方目标半径独立计算的中心和zoom成为相应验收条件。
+
+官方仍有其他分支：ZoomScale或ZoomScale3D配置可使ViewRadius取实际transform scale；全局`curviewscale`向`viewscale`做delta系数Lerp，默认初始化1；`ViewScaleFactor`初始化.5；非观战位置有外界裁剪，最终相机还可增加`OffsetRight*Size`。这些规则不能被“所有配置都直接零偏移”概括。本项目静态普通皮肤和本组正常边界、恒定倍率夹具只证明其中对应路径，后续运行时采样及特殊分支另行记录。
+
+### 17.2 红绿与真实完整回归
+
+Before仅增强真实链验收，生产仍为提交`914a4c2`的半径filter；实际Unity退出1，16组完整结果全部落盘，首个断言报告单球30fps zoom差`.0906496`。这与E-032已量化的单球最大zoom差`.1050987244`、双球最大中心差`.8030726314px`一致，不将其定性为用户画面抖动。
+
+生产修复后实际Unity退出0。`camera-e033/feed-chain/feed-camera-comparison.json`为`passed:true/checks:42650/trials:16`，各组`maxCenterDifferencePixels=0`、`maxZoomDifference=0`、`finalZoomDifference=0`；保留相同真实出生、自然吃回、生命周期、权威质量、可取消预览与确认身份断言。相机长帧96项、输入179/native36538/geometry130/virus1685/cadence106/arrow876及body/gameplay/network分组全部通过。没有因相机对齐更改Owned不预测ingestion的职责。
+
+`freeze-e033.ps1`记录93项source、321项evidence；冻结时逐项验证历史E02821/E02927/E03043/E031122/E032646及native-capacity10均匹配，Unity四个保护文件before/after/current一致。源码清单只代表该阶段，后续输入边界修复须另行记录；未新增.NET或业务重跑、Player构建和部署。
+
+### 17.3 复现与调用路径
+
+```powershell
+& 'E:\ballofball\work\2026-10-20-feel-parity\verify-e033.ps1' -Target Unity -Label e033-rerun
+```
+
+脚本从已冻结的E-032真实输入和E-031相机系数fixture复制只读数据到新目录，拒绝覆盖已有标签。P-002在此补充：真实权威出生/回吃 → 验证并安装wire状态 → owned/presentation选定样本 → 直接目标Radius构造bounds → 官方非线性目标与完整帧delta Lerp；每步由E-032/E-033输入和实际渲染结果关联。剩余风险仍包括官方实时参数、特殊模式/皮肤、服务器调度及真机同条件对照，完整目标保持active。

@@ -596,11 +596,11 @@ namespace Ball.Runtime
             for (int i=owner*16;i<(owner+1)*16;i++) if(presentedBodies[i].Active)
             {
                 Body b = presentedBodies[i]; V2 p=positions[i];
-                // Small feed/re-ingestion pulses otherwise move the enclosing
-                // midpoint even when all positions are stationary. Stabilize
-                // radius contributions only; never delay camera translation.
                 ulong viewIdentity=renderedStableIdentities[i]!=0?renderedStableIdentities[i]:(ulong)(uint)b.Generation;
-                float r=cameraViewRadii[i].Advance(b.Owner,presentedSpawnVersions[i],viewIdentity,b.Mass,delta,resetViewShape);
+                // Keep the historical 3D radius state continuous across mode
+                // changes. Ordinary 2D bounds use DrawCircle's target radius.
+                float legacyViewRadius=cameraViewRadii[i].Advance(b.Owner,presentedSpawnVersions[i],viewIdentity,b.Mass,delta,resetViewShape);
+                float r=threeDimensional?legacyViewRadius:BodyVisualState.DisplayRadius(b.Mass);
                 hasPlayerBody=true; center += p * b.Mass; mass += b.Mass;
                 visibleSpawnVersion=presentedSpawnVersions[i];
                 minX=Mathf.Min(minX,p.X-r); minY=Mathf.Min(minY,p.Y-r);

@@ -23,8 +23,7 @@ namespace Ball.Editor
                 GameplayRegression.VerifyCameraOnly();
                 VerifyOrdinaryZoomFrames();
                 VerifyNetworkView(FixtureDirectory());
-                VerifyFeedJitter(FixtureDirectory());
-                Debug.Log("OFFICIAL_CAMERA_VERIFICATION PASS direct_sample_center mass_pulse_radius_filter coefficient_wire pre_nonlinear_scale capped_smooth_zoom");
+                Debug.Log("OFFICIAL_CAMERA_VERIFICATION PASS direct_sample_center target_view_radius coefficient_wire pre_nonlinear_scale capped_smooth_zoom");
             }
             catch(Exception error)
             {
@@ -104,66 +103,6 @@ namespace Ball.Editor
                 string directory=FixtureDirectory();Directory.CreateDirectory(directory);
                 File.WriteAllText(Path.Combine(directory,"camera-frame-delta.json"),JsonUtility.ToJson(report,true));
             }
-        }
-
-        [Serializable] private sealed class FeedJitterMetrics
-        { public float splitPeakCenterStepPixels,singlePeakBackgroundStepPixels;public bool stabilized;public FeedJitterRate[] rates; }
-        [Serializable] private sealed class FeedJitterRate
-        { public int fps;public float splitPeakCenterStepPixels,singlePeakBackgroundStepPixels; }
-        private static void VerifyFeedJitter(string directory)
-        {
-            var metrics=new FeedJitterMetrics();
-            var rates=new System.Collections.Generic.List<FeedJitterRate>();
-            bool saved=AppearanceSettings.SmoothRespawn;AppearanceSettings.SmoothRespawn=false;
-            try
-            {
-                foreach(int fps in new[]{30,60,120,144})
-                {
-                var rate=new FeedJitterRate{fps=fps};rates.Add(rate);
-                foreach(int count in new[]{1,2})
-                {
-                    var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,minimumViruses:0));
-                    Array.Clear(sim.Bodies,0,sim.Bodies.Length);
-                    for(int i=0;i<count;i++)sim.Bodies[i]=new Body{Active=true,Owner=0,Generation=i+1,Mass=600,Position=new V2(115+i*20,115+i*20),Previous=new V2(115+i*20,115+i*20)};
-                    var renderer=new WorldRenderer();
-                    try
-                    {
-                        renderer.Camera.aspect=16f/9f;float dt=1f/fps;
-                        renderer.Render(sim,1,dt);
-                        for(int n=0;n<fps;n++)renderer.Render(sim,1,dt);
-                        Vector3 prior=renderer.Camera.transform.position;
-                        float priorScale=renderer.Camera.orthographicSize;
-                        for(int n=0;n<fps*4;n++)
-                        {
-                            // Stationary cells, 14-point feed/re-ingestion
-                            // pulses. Any camera translation is mass-induced.
-                            sim.Bodies[0].Mass=((n*20/fps)&1)==0?586:600;
-                            renderer.Render(sim,1,dt);
-                            Vector3 current=renderer.Camera.transform.position;float scale=renderer.Camera.orthographicSize;
-                            float step=Vector3.Distance(current,prior)*900/(2*scale);
-                            if(count==2)rate.splitPeakCenterStepPixels=Mathf.Max(rate.splitPeakCenterStepPixels,step);
-                            else rate.singlePeakBackgroundStepPixels=Mathf.Max(rate.singlePeakBackgroundStepPixels,20*Mathf.Abs(1/scale-1/priorScale)*450);
-                            prior=current;priorScale=scale;
-                        }
-                        sim.Bodies[0].Mass=600;for(int n=0;n<fps*2;n++)renderer.Render(sim,1,dt);
-                        Vector3 before=renderer.Camera.transform.position;
-                        for(int i=0;i<count;i++){sim.Bodies[i].Position+=new V2(.3f,.2f);sim.Bodies[i].Previous=sim.Bodies[i].Position;}
-                        renderer.Render(sim,1,dt);
-                        Check(Vector3.Distance(renderer.Camera.transform.position,before+new Vector3(.3f,.2f,0))<.0001f,"Feed stabilization added translation lag");
-                    }
-                    finally{renderer.Dispose();}
-                }
-                Check(rate.splitPeakCenterStepPixels*fps/60<.15f,"Feed pulses still cause subpixel center jumps");
-                Check(rate.singlePeakBackgroundStepPixels*fps/60<.10f,"Feed/re-ingestion still pulses the background scale");
-                if(fps==60){metrics.splitPeakCenterStepPixels=rate.splitPeakCenterStepPixels;metrics.singlePeakBackgroundStepPixels=rate.singlePeakBackgroundStepPixels;}
-                }
-                metrics.rates=rates.ToArray();
-                Directory.CreateDirectory(directory);
-                metrics.stabilized=true;
-                File.WriteAllText(Path.Combine(directory,"feed-camera-fixed.json"),JsonUtility.ToJson(metrics,true));
-                Debug.Log("FEED_CAMERA_JITTER "+JsonUtility.ToJson(metrics));
-            }
-            finally{AppearanceSettings.SmoothRespawn=saved;}
         }
 
         private static string FixtureDirectory()

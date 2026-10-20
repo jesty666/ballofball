@@ -1,5 +1,13 @@
 # Feed / re-ingestion camera micro-jitter
 
+Historical refinement: E033 removes this extra radius filter from ordinary 2D
+camera framing to match the recovered non-ZoomScale target-radius path. The user
+clarified that the goal is comparison with the official game, without assuming a
+jitter defect. Sixteen actual authority feed/re-ingestion timelines now match the
+reference camera center and zoom with zero measured error. Historical 3D keeps
+the previous radius state. See the alignment report section17; the measurements
+below retain their original synthetic-fixture and release context.
+
 Reproduced a rendering-level cause without moving the balls: a 14-point feed /
 re-ingestion pulse changes the target display radius, causing the enclosing
 bounds midpoint to shift and the zoom target to oscillate. With two600-point

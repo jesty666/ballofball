@@ -32,7 +32,7 @@ namespace Ball.Editor
         [Serializable] private sealed class Report
         {
             public bool passed;public int checks;public string error="";public Trial[] trials;
-            public string comparison="Actual Full Domain feed birth, natural re-ingestion, serialized authority, action prediction and renderer. Official ordinary camera is independently evaluated from presented positions and target display radii. Measured camera differences include this project's retained .10-second small-radius framing policy; they are not classified as jitter defects. This does not measure the official device's live network or server scheduling.";
+            public string comparison="Actual Full Domain feed birth, natural re-ingestion, serialized authority, action prediction and renderer. Official ordinary camera is independently evaluated from presented positions and direct target display radii, without an additional radius filter. This does not measure the official device's live network, ZoomScale configuration or server scheduling, or establish a jitter defect.";
         }
         [Serializable] private sealed class Trial
         {
@@ -72,9 +72,14 @@ namespace Ball.Editor
                     var trial=new Trial{scenario=scenario.id,fps=fps,jitteredArrival=jitter};trials.Add(trial);
                     Verify(directory,scenario,fps,jitter,trial);
                 }
+                foreach(var trial in trials)
+                    Check(trial.maxCenterDifferencePixels<.002f&&trial.maxZoomDifference<.0001f,
+                        "Ordinary camera differs from direct official target radii: "+trial.scenario+" fps="+trial.fps+
+                        " varied_arrival="+trial.jitteredArrival+" center_pixels="+trial.maxCenterDifferencePixels+
+                        " zoom="+trial.maxZoomDifference);
                 report.passed=true;
                 Debug.Log("OFFICIAL_FEED_CAMERA PASS checks="+report.checks+" trials="+trials.Count+
-                    " real_birth_natural_return authority_owned_claim renderer official_formula_comparison retained_local_radius_policy");
+                    " real_birth_natural_return authority_owned_claim renderer direct_official_target_radii");
             }
             catch(Exception error) {report.error=error.ToString();throw;}
             finally
