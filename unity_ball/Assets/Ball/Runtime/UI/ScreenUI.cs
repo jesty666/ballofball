@@ -402,7 +402,9 @@ namespace Ball.Runtime
         { rankingEntries[row].gameObject.SetActive(visible&&rankingExpanded); }
         private void SetRank(int row,int place,string name,bool self)
         {
-            rankingRows[row].text=name; rankingRows[row].color=self?new Color(.53f,.96f,.27f):new Color(.87f,.87f,.87f);
+            bool custom=name!=null&&name.StartsWith("[#",StringComparison.Ordinal);
+            rankingRows[row].text=PlayerIdentity.VisibleName(name);
+            rankingRows[row].color=custom?PlayerIdentity.NameColor(name):self?new Color(.53f,.96f,.27f):new Color(.87f,.87f,.87f);
             rankingBadges[row].gameObject.SetActive(place<=3);
             if(place<=3) rankingBadges[row].sprite=Art(place==1?"rank_crown":place==2?"rank_silver":"rank_bronze");
             rankingPlaces[row].text=place==1?"":place.ToString();
