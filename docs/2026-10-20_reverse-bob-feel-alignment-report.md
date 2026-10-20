@@ -6,6 +6,7 @@
 > 当前验证状态：E-033进一步移除普通2D取景的额外0.10秒半径缓冲，直接采用目标显示半径。相同142份真实权威输入、单/双球与四档帧率共16组42650项通过，逐组中心和缩放公式误差均为0；完整Unity实际退出0，96项长帧公式及全部既有分组通过。历史3D半径状态保留。E-033固定93项源码和321项证据，E-032及更早证据未覆盖。此结论限普通非ZoomScale、零额外偏移的公式及项目呈现输入，不等于官方在线实机完整1:1；未构建新Player或部署。见第17节。
 > 后续补证（2026-10-21）：E-034真实完整Scene.Update原生8/8、公开Domain.Step八例/169项通过，未发现新的确定排序差异；E-036取得一份Team活球相机参数，但该时点ZoomScale及live526/held仍未知。E-033提交`b5a3a42`与远端food排序缓存`b298337`合入`25ce917`后已push并核实远端，合并后`--official-feel-checks`实际退出0；冻结清单继续只代表原时点。见第17.4、18、19节。
 > 输入阶段验收（E-035）：轮盘真实UGUI派发采用同目标严格float阈值，触摸40..0px、鼠标固定4px；混合模块选择与非默认hover配置继承均已修复。最终真实Unity退出0，25例247项及完整分组通过，相机96项、真实吐球吃回42650项/16组继续零公式误差。最新独立冻结101项source/323项evidence，239项及原23例阶段保持各自历史身份，见第20节；未声称真机或官方完整1:1。
+> 当前补证（E-037至E-039）：新增原始命中对象变化的提前起拖分支，包含零delta；最终完整Unity退出0、摇杆31例340项、组件几何146项通过，见第22节。普通held两层调用链已恢复，但用户回复后的当前采样仍无SelfPlayer/native scene，不能把首页`.12`当作重复吐球周期，见第21节。尚未完成官方普通对局的动态手感验收。
 
 ## 1. 概述
 
@@ -1273,3 +1274,69 @@ P-001/P-002补充只读路径：动态`adb pidof` → 短时attach → metadata�
 `-Target Before`使用既定Before断言，不能在修复后源码上当作当前通过测试。P-001本阶段为`ScreenUI配置 → EventSystem自动选择 → BaseInput样本 → 官方严格门 → base派发 → 轮盘原始方向/释放合同`，由E-024/E-026/E-035及F-020关联。普通房live526、held节奏、活球ZoomScale和线上PRNG/权威时序仍未闭合；完整目标保持active。该阶段尚无新的commit/push记录，后续提交必须记录实际结果。
 
 实际派发验证运行于Edit Mode，Play Mode延迟Destroy分支未单独执行。
+
+### 20.6 已提交与推送的实际状态
+
+E-035代码、测试及正式报告提交为`946f7c2325b78a5c1ee0f87c3016205c8b805fb9`。远端新增`7c10671765dda5918ea83bbd06784d02c7cb0ed4`修复静态缓存复用导致的孢子网格自循环，无冲突合入`8179effe6fe6fc41ac393116ce983a1b59b3180b`。合并后`.NET --official-feel-checks`实际退出0，push成功，独立`ls-remote`核实main为`8179eff`。日志`dotnet-official-postmerge-e035-hover.log` SHA256=`6C49B27B8BDAF0F1EE9D6FE9B93BFBCE251DE776773FE6D208AFE73D5FDB4755`。旧101source/323evidence仍表示合并前冻结，不将它们用于证明合并后Domain源码身份。原有AGENTS、Home metadata、package lock及ProjectVersion脏改动保留且未提交。
+
+## 21. E-038与E-039：普通长按吐球调用链及当前采样
+
+- observed_at: 2026-10-21，Asia/Shanghai；当前feed样本为`00:53:39.929–00:53:41.988`。
+- source_type: recovered IL / complete native disassembly / memory / screenshot；linked_workitem: WI-002,WI-003,WI-005,WI-006。
+- source_ref: [调用链专项](E:/ballofball/work/2026-10-20-feel-parity/e038-held-caller/2026-10-21_reverse-held-caller-report.md)、[当前采样审计](E:/ballofball/work/2026-10-20-feel-parity/e039-live-current/2026-10-21_reverse-current-capture-audit.md)。
+- content_hash: E-038的36项`e038-held-caller.sha256`清单SHA256=`CD59DFD41196C94131716DEE5882608A69BE335554982BD6E15647B6BF90A4CB`；E-039审计报告SHA256=`5A8B00B27D7D3E16FD2E90C047F5C44F733AC7DF45D0FAD2995342B11A716638`；feed采样器SHA256=`C066213CAFDA10AFFD229AD6677BF96F88A1179B62596AABC35D1992D93067F4`。
+- supersedes: 补充普通native重复循环的定位和当前EncryptFloat解码覆盖；不改变E-036历史活球身份，也未取得普通活球A/B实值。
+
+### 21.1 两层节奏与可读取的native配置
+
+F-021，`severity=n/a_re/category=reverse_algo/status=validated/confidence=high`，evidence_ids=[E-038]：普通`isLibFreeType=true`路径在按住时设置`lastSendSpiting=ThreadTime+.05`，随后严格超过`.12`才首次提交一次`ReqFreeType(1)`，native后台循环再按A/B两套期限重复。逻辑启动条件为严格`>.17`，不是墙钟已实测170ms，也不是每120ms连续产球。`maxFeedSpeedNum`来自UGC按钮配置，只影响非lib分支；`SendOffset`控制移动提交。
+
+P-004（callflow）为`OnPress → FreeTypePress → AutoSpiting/FreeTypeSpiting → ReqFreeType/ReqFeedType → SceneMgr::FeedType → SyncMsgLoop`。13个完整native函数已与fresh runtime归档段逐字节核对。`NetUdpClient.UdpPtr`就是SceneMgr root；`+0x328/+0x340`的两个24字节libc++ string，经逐字节XOR `0x86`后十进制解析，保存当前A/B门控配置。当前毫秒在`+0x1c`，期限在`+0x308/+0x30c`。空root、坏字符串及解码未执行不能当成官方127ms默认值。526消息的`FeedInterval/Verify/Time/Force/SFeedInterval`与native字段已核对，当前字段优先于等待下一条消息。
+
+### 21.2 用户回复后实际取得的样本
+
+用户回复进入普通对局后，动态PID17968的100次只读feed采样全部`_SelfPlayer=null/UdpPtr=0x0`，随后camera也没有活球与皮肤配置输出。稍后截图显示首页“请前往下载球球大作战官方客户端”弹窗。已向用户核对ADB设备与客户端；截图不用于推断此前每个瞬间，也不据此认定客户端来源或具体失败原因。
+
+F-022，`severity=n/a_re/category=reverse_algo/status=validated/confidence=high`，evidence_ids=[E-038,E-039]：EncryptFloat实例的封闭父泛型静态key、数组和index均可只读定位。当前100份原始值重算XOR/IEEE754全部一致，`SpitingDeltaTime≈.12`，`metadataStable=true`仅表示读前后index/数组引用一致。采样跨度2059ms，99个实际间隔20–22ms；均为顺序读取，非原子帧。普通native A/B及deadline读取分支本次未执行，不视为其运行时验收。
+
+本批没有输入注入、游戏对象写入、gameplay getter/setter调用或持久hook。项目held80ms继续是用户已选政策，未由首页`.12`字段改写或标成官方实测周期。P-004的当前配置后半段、活球ZoomScale及吐球/自然吃回时的动态镜头仍需同一有效对局的证据，完整目标保持active。
+
+## 22. E-037：原始命中对象变化时提前起拖
+
+- observed_at: 2026-10-21，Asia/Shanghai；基线`8179effe6fe6fc41ac393116ce983a1b59b3180b`。
+- source_type: recovered ARM64 / source / actual Unity execution；linked_workitem: WI-002,WI-005,WI-006；finding_ids: F-023；path_ids: P-001。
+- source_ref: [目标变化专项](E:/ballofball/work/2026-10-20-feel-parity/e037-target-change/2026-10-21_reverse-drag-target-report.md)、`joystick-threshold-e037-before.json`、`joystick-threshold-e037-attempt5.json`及对应Unity日志。
+- content_hash: `2026-10-21T01:08:00.0666919+08:00`冻结101项`e037-source-manifest.json`，SHA256=`D287171662D9FD82F699B91385B48C881A84ADBB01EDA3B1828518B1A24C864D`；803项`e037-final.sha256`，SHA256=`20B554B9738958B0D2B3B66C275130799EFF945FAEA83C287F5CCEA0A4CE47C1`。冻结前逐项复核旧E-035 hover323项，保留旧清单及全部失败材料。
+- raw_excerpt: Before为31例322项、恰6失败、Unity退出1；最终为31例340项、0失败、完整聚合及Unity退出0。
+- supersedes: E-035之后仅按同目标距离门决定第一次起拖的实施状态；不将此前阶段描述改写为当时已经覆盖目标变化。
+
+### 22.1 官方分支与生产修复
+
+F-023，`severity=n/a_re/category=reverse_algo/status=validated/confidence=high`，evidence_ids=[E-024,E-035,E-037]：官方`ProcessTouches`先保存`last=current`，再更新原始hit；`ProcessPress`在未起拖且`last(+0x38)!=current(+0x40)`时直接起拖，零delta也允许。5份原始ARM64窗口及25个opcode锚点已核对。初按仅初始化，不能把Began的新目标误当成变化；必须比较原始对象，多个子图形共享handler仍可能发生变化。未取得官方实际Collider布局，不能把项目屏幕中线称为官方边界。
+
+`VirtualStick`在BeginPointer保存实际按下hit，在第一次接受前加入原始目标变化条件，release/reset清理；`OfficialStandaloneInputModule`复用`pointerPressRaycast`并要求同owner。非零位移继续base派发；新接受且delta为零时显式派发begin/drag并保留UGUI清理顺序、Cursor lock守卫与finally恢复。已接受拖动继续采样，其他UI继续base。原始零向量与方向锁存、held80ms均未为此改变。
+
+P-001补充为`原始按下hit → 首次实际hit变化或严格float距离门 → 同owner接受 → 原轮盘采样 → 已采方向释放合同`。六个新增案例经真实`BaseInput.inputOverride → module.Process → RaycastAll`验证2px命中变化、零delta遮挡、共享handler子Image变化，各覆盖后续raw-first/module-first；初按先确认未起拖。
+
+### 22.2 失败保留与测试坐标修正
+
+| 标签 | 实际结果 | 解释 |
+| --- | --- | --- |
+| `e037-before` | 31例322项、恰6个`changed_*`失败，Unity退出1 | 真实生产分支缺失；原25例通过。包装脚本参数与局部变量大小写冲突随后修正，未覆盖已有红灯 |
+| `e037` | 聚合先在旧input释放断言失败，Unity退出1 | 旧测试错误要求变hit门内Moved仍不起拖；改验真实起拖、保留已采方向及非click释放不stop |
+| `e037-attempt2` | input194通过，摇杆31例337项、3个module-first向量失败 | 世界空间渲染夹具的camera与raw null-camera映射不同；共同平移root/camera到屏幕中心，加入6点投影同值守卫 |
+| `e037-attempt3` | 摇杆31例340项通过，geometry第38项失败，Unity退出1 | 固定中心使用人工WorldSpace camera，精确中心前置条件需单独核对 |
+| `e037-attempt4` | 固定中心前置守卫失败，Unity退出1 | 起点原本就是`(80,240)`；event-camera得到`(-80,-1.52587891E-05)`，null-camera得到精确`(-80,0)`。取整假说被数据否定 |
+| `e037-attempt5` | input194、摇杆31例340项、geometry146及完整聚合通过，Unity退出0 | 几何组件回调按生产Overlay使用null camera；真实RaycastAll/CanBeginAt仍作前置验证，固定中心精确守卫和所有零方向/释放断言保留 |
+
+人工camera只服务离屏渲染和命中验证。geometry为直接组件回调测试，真实module派发由31例专项承担；没有给生产增加epsilon或放宽精确零断言。最终native36538、virus1685、cadence106、arrow876及body/gameplay/network全部PASS，相机96项与真实吐球/自然吃回42650项16组通过，各组center/zoom误差0；Unity四保护文件在所有尝试before/after及最终current一致。
+
+### 22.3 复现与持续边界
+
+使用未使用的新标签运行，保留已落盘失败和成功输出：
+
+```powershell
+& 'E:\ballofball\work\2026-10-20-feel-parity\verify-e037.ps1' -Target Unity -Label e037-rerun
+```
+
+本批没有新增.NET/业务或独立性能重跑，没有构建Player或部署。初次按下raw-first、鼠标目标变化和默认轮盘路径外的`pointerPress!=pointerDrag`清理未分别实跑。官方dragStarted不直接取消点击，项目已接受拖动后不click的兼容合同仍存在；31例绿灯不证明完整NGUI点击/取消状态机1:1。普通活球held A/B、皮肤与动态镜头仍需有效局内采样，完整目标保持active。

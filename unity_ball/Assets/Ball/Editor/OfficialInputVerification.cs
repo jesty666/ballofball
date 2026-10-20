@@ -415,15 +415,31 @@ namespace Ball.Editor
         }
         private static void VerifyNonClickRelease(StandaloneInputModule module,VirtualStick stick,GameInput input,Vector2 start,Vector2 end,int id,bool rawFirst)
         {
-            var data=Press(module,stick,input,start,id);RawSample(stick,TouchPhase.Moved,end);
-            Check(!stick.IsDragging&&input.TouchDirection.Y==1,"Sub-threshold exit changed steering before release");
-            data.position=end;data.pointerCurrentRaycast=RaycastAt(end,id);
+            var data=Press(module,stick,input,start,id);
+            Check(!stick.IsDragging&&!data.dragging&&input.TouchDirection.Y==1,
+                "A non-click release fixture began dragging before its target changed");
+            data.position=end;data.delta=end-start;data.pointerCurrentRaycast=RaycastAt(end,id);
+            Check(data.delta.sqrMagnitude>0&&data.delta.sqrMagnitude<ControlSettings.JoystickDragThresholdPixels*ControlSettings.JoystickDragThresholdPixels&&
+                data.pointerCurrentRaycast.gameObject!=data.pointerPressRaycast.gameObject,
+                "Non-click release fixture requires an actual changed raw target below the distance threshold");
             Check(ExecuteEvents.GetEventHandler<IPointerClickHandler>(data.pointerCurrentRaycast.gameObject)!=stick.gameObject,
                 "Release fixture remained on the wheel click handler");
+            if(rawFirst)
+            {
+                RawSample(stick,TouchPhase.Moved,end);
+                Check(stick.IsDragging&&!data.dragging,"Raw-first changed-target movement did not accept before the module");
+            }
+            module.GetType().GetMethod("ProcessDrag",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(module,new object[]{data});
+            Check(data.dragging&&stick.IsDragging&&stick.touchID==id&&data.pointerDrag==stick.gameObject,
+                "Real module changed-target drag did not retain the original wheel owner");
+            if(!rawFirst)RawSample(stick,TouchPhase.Moved,end);
+            V2 direction=input.TouchDirection;
+            Check(direction.LengthSquared>0&&!input.TouchCentered&&!input.ConsumeImmediateStopRequest(),
+                "Changed-target movement failed to produce steering before the non-click release");
             if(rawFirst){RawSample(stick,TouchPhase.Ended,end);Dispatch(module,data,false,true);}
             else{Dispatch(module,data,false,true);RawSample(stick,TouchPhase.Ended,end);}
-            Check(!stick.IsTouching&&input.TouchDirection.Y==1&&!input.ConsumeImmediateStopRequest(),
-                "A non-wheel release generated a stop rawFirst="+rawFirst+" pointer="+id);
+            Check(!stick.IsTouching&&input.KeepLastDirection&&(input.TouchDirection-direction).LengthSquared<.000001f&&!input.ConsumeImmediateStopRequest(),
+                "A non-wheel release changed accepted steering or generated a stop rawFirst="+rawFirst+" pointer="+id);
         }
         private static void VerifyWheelLongPressDispatch(StandaloneInputModule module,VirtualStick stick,GameInput input,Vector2 start)
         {
@@ -486,16 +502,34 @@ namespace Ball.Editor
             var cameraObject=new GameObject("InputVerificationCamera",typeof(Camera));
             Camera camera=cameraObject.GetComponent<Camera>();
             camera.orthographic=true;camera.orthographicSize=Screen.height*.5f;camera.aspect=(float)Screen.width/Screen.height;
-            camera.transform.position=new Vector3(0,0,-100);camera.nearClipPlane=.1f;camera.farClipPlane=1000;
+            Vector3 screenCenter=new Vector3(Screen.width*.5f,Screen.height*.5f,0);
+            camera.transform.position=screenCenter+new Vector3(0,0,-100);camera.nearClipPlane=.1f;camera.farClipPlane=1000;
             camera.pixelRect=new Rect(0,0,Screen.width,Screen.height);
             root.GetComponent<CanvasScaler>().enabled=false;
             Canvas canvas=root.GetComponent<Canvas>();canvas.renderMode=RenderMode.WorldSpace;canvas.worldCamera=camera;
-            RectTransform rootRect=(RectTransform)root.transform;rootRect.position=Vector3.zero;rootRect.localScale=Vector3.one;
+            // Match Overlay's screen/world coordinates so raw null-camera and
+            // EventSystem camera samples use the same local pointer geometry.
+            RectTransform rootRect=(RectTransform)root.transform;rootRect.position=screenCenter;rootRect.localScale=Vector3.one;
             rootRect.sizeDelta=new Vector2(Screen.width,Screen.height);
             RectTransform safe=Field<RectTransform>(ui,"safeArea");safe.anchorMin=Vector2.zero;safe.anchorMax=Vector2.one;safe.offsetMin=safe.offsetMax=Vector2.zero;
             Canvas.ForceUpdateCanvases();
             foreach(Graphic graphic in root.GetComponentsInChildren<Graphic>())graphic.Rebuild(CanvasUpdate.PreRender);
             camera.Render();Canvas.ForceUpdateCanvases();
+            RectTransform activation=(RectTransform)Field<VirtualStick>(ui,"stickHandler").transform;
+            Vector2 start=new Vector2(Mathf.Floor(Screen.width*.25f),Mathf.Floor(Screen.height*.4f));
+            float maximumError=0;
+            foreach(RectTransform rect in new[]{rootRect,activation})
+            foreach(Vector2 point in new[]{start,start+Vector2.right*2f,start+Vector2.right*80f})
+            {
+                Vector2 rawLocal,eventLocal;
+                bool rawMapped=RectTransformUtility.ScreenPointToLocalPointInRectangle(rect,point,null,out rawLocal);
+                bool eventMapped=RectTransformUtility.ScreenPointToLocalPointInRectangle(rect,point,camera,out eventLocal);
+                float error=(rawLocal-eventLocal).sqrMagnitude;maximumError=Mathf.Max(maximumError,error);
+                if(!rawMapped||!eventMapped||error>.00000001f)
+                    throw new InvalidOperationException("Input Canvas raw/event camera projection differs: target="+rect.name+
+                        " screen="+point+" raw="+rawLocal+" event="+eventLocal);
+            }
+            Debug.Log("OFFICIAL_INPUT_CANVAS_PROJECTION PASS samples=6 maxSquaredError="+maximumError);
             return camera;
         }
         internal static void DestroyUI(ScreenUI ui)

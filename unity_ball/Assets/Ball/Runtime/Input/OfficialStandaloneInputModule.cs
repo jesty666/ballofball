@@ -14,20 +14,38 @@ namespace Ball.Runtime
                 return;
             }
 
-            bool accepted = data.dragging || (stick.touchID == data.pointerId && stick.IsDragging);
-            if (!accepted && data.useDragThreshold)
+            bool ownsPointer = stick.touchID == data.pointerId;
+            bool accepted = data.dragging || (ownsPointer && stick.IsDragging);
+            bool changedTarget = !accepted && ownsPointer &&
+                data.pointerCurrentRaycast.gameObject != data.pointerPressRaycast.gameObject;
+            if (!accepted && !changedTarget && data.useDragThreshold)
             {
                 float threshold = data.pointerId < 0 ? 4f : ControlSettings.JoystickDragThresholdPixels;
                 if ((data.position - data.pressPosition).sqrMagnitude <= threshold * threshold) return;
             }
 
-            // Keep UGUI's drag/click dispatch, replacing only its integer >= start gate.
             // A raw sample from this owner may already have accepted the drag.
             bool useDragThreshold = data.useDragThreshold;
             try
             {
                 data.useDragThreshold = false;
-                base.ProcessDrag(data);
+                if (!data.dragging && (accepted || changedTarget) && !data.IsPointerMoving())
+                {
+                    // UGUI skips zero-delta frames, but a new raw target can
+                    // start the official drag even while the finger is still.
+                    if (Cursor.lockState == CursorLockMode.Locked) return;
+                    ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.beginDragHandler);
+                    data.dragging = true;
+                    if (data.pointerPress != data.pointerDrag)
+                    {
+                        ExecuteEvents.Execute(data.pointerPress, data, ExecuteEvents.pointerUpHandler);
+                        data.eligibleForClick = false;
+                        data.pointerPress = null;
+                        data.rawPointerPress = null;
+                    }
+                    ExecuteEvents.Execute(data.pointerDrag, data, ExecuteEvents.dragHandler);
+                }
+                else base.ProcessDrag(data);
             }
             finally { data.useDragThreshold = useDragThreshold; }
         }

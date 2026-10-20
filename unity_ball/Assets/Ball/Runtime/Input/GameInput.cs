@@ -362,6 +362,7 @@ namespace Ball.Runtime
         private bool dragging;
         private bool clickEligible,clickDragStarted;
         private float pressTime;
+        private GameObject pressRaycastTarget;
         private bool targetRelativeFeed = true;
         public bool IsTouching { get { return pointer != int.MinValue; } }
         public bool IsDragging { get { return dragging; } }
@@ -442,11 +443,16 @@ namespace Ball.Runtime
         }
         private bool IsClickTargetAt(Vector2 position,int fingerId)
         {
-            if(EventSystem.current==null)return false;
+            GameObject target=RaycastTargetAt(position,fingerId);
+            return target!=null&&ExecuteEvents.GetEventHandler<IPointerClickHandler>(target)==gameObject;
+        }
+        private GameObject RaycastTargetAt(Vector2 position,int fingerId)
+        {
+            if(EventSystem.current==null)return null;
             if(stickProbe==null)stickProbe=new PointerEventData(EventSystem.current);
             stickProbe.Reset();stickProbe.position=position;stickProbe.pointerId=fingerId;
             stickHits.Clear();EventSystem.current.RaycastAll(stickProbe,stickHits);
-            return stickHits.Count>0&&ExecuteEvents.GetEventHandler<IPointerClickHandler>(stickHits[0].gameObject)==gameObject;
+            return stickHits.Count>0?stickHits[0].gameObject:null;
         }
         private void UpdateClickNotification(float now,Vector2 position)
         {
@@ -510,6 +516,7 @@ namespace Ball.Runtime
             dragging = false;
             clickEligible=true;clickDragStarted=false;pressTime=Time.realtimeSinceStartup;
             pressScreenPosition=position;
+            pressRaycastTarget=RaycastTargetAt(position,pointerId);
             RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform,position,eventCamera,out center);
             if(Ring!=null)
             {
@@ -525,7 +532,10 @@ namespace Ball.Runtime
             {
                 float dragThreshold=ControlSettings.JoystickDragThresholdPixels;
                 float distanceSquared=(position-pressScreenPosition).sqrMagnitude;
-                if(distanceSquared<=dragThreshold*dragThreshold)return;
+                // Before the first accepted drag all earlier raw hits still equal
+                // the press hit; UICamera starts immediately on the first change.
+                bool changedTarget=RaycastTargetAt(position,pointer)!=pressRaycastTarget;
+                if(!changedTarget&&distanceSquared<=dragThreshold*dragThreshold)return;
                 dragging=true;
                 if(InputSource!=null)InputSource.BeginTouch();
             }
@@ -567,6 +577,7 @@ namespace Ball.Runtime
         private void ReleasePointer(bool allowClick=true)
         {
             pointer=releasedPointer=int.MinValue;
+            pressRaycastTarget=null;
             targetRelativeFeed = true;
             bool shouldClick=allowClick&&!dragging&&clickEligible;dragging=false;
             clickEligible=false;clickDragStarted=false;
@@ -596,6 +607,7 @@ namespace Ball.Runtime
         public void ResetJoystick()
         {
             pointer = releasedPointer = int.MinValue; blockedPressTouchID = int.MinValue; dragging=false;clickEligible=false;clickDragStarted=false;targetRelativeFeed = true;
+            pressRaycastTarget=null;
             if (Knob != null) Knob.anchoredPosition = Vector2.zero;
             if(Ring!=null) Ring.gameObject.SetActive(ControlSettings.FixedStick);
             if (InputSource != null) InputSource.ResetTouch();
