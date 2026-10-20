@@ -15,7 +15,7 @@ namespace Ball.Runtime
         private Action exitGame;
         private bool closing;
         private const float SettingsViewportHalfHeight=216f;
-        public void Close() { if(closing) return; closing=true; closed?.Invoke(); Destroy(gameObject); }
+        public void Close() { if(closing) return; closing=true; PlayerPrefs.Save(); closed?.Invoke(); Destroy(gameObject); }
         private static readonly Color Ink=new Color(.43f,.51f,.34f);
         private static readonly Color Wash=new Color(.96f,.99f,.87f);
         private static readonly Color Green=new Color(.48f,.78f,.36f);
@@ -258,7 +258,8 @@ namespace Ball.Runtime
             handleArea.SetParent(track,false);handleArea.sizeDelta=new Vector2(460,0);
             var handle=Panel(handleArea,Vector2.zero,new Vector2(26,26),Ink);Round(handle.GetComponent<Image>());
             var slider=track.gameObject.AddComponent<Slider>();slider.minValue=minimum;slider.maxValue=maximum;slider.wholeNumbers=true;
-            slider.handleRect=handle;slider.targetGraphic=handle.GetComponent<Image>();slider.fillRect=fill;slider.value=value;slider.onValueChanged.AddListener(changed);
+            slider.handleRect=handle;slider.targetGraphic=handle.GetComponent<Image>();slider.fillRect=fill;slider.value=value;
+            slider.onValueChanged.AddListener(v=>{changed(v);PlayerPrefs.Save();});
             var label=TextAt(content,FormatSliderValue(value,percentage),new Vector2(390,row),new Vector2(80,48),22);label.alignment=TextAnchor.MiddleCenter;
             slider.onValueChanged.AddListener(v=>label.text=FormatSliderValue(v,percentage));
         }
