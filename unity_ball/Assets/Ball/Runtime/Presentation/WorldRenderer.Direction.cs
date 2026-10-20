@@ -9,6 +9,7 @@ namespace Ball.Runtime
         private int directionOwner=-1;
         private V2 controlDirection;
         private V2[] movementAxes;
+        private Quaternion[] movementRotations;
         private int[] movementGenerations,movementSpawns;
         private bool[] movementNearTarget;
         public int VisibleMovementIndicators{get;private set;}
@@ -21,15 +22,31 @@ namespace Ball.Runtime
             {
                 directionMesh?.Clear();VisibleMovementIndicators=0;
                 if(movementAxes!=null)System.Array.Clear(movementAxes,0,movementAxes.Length);
+                if(movementRotations!=null)System.Array.Clear(movementRotations,0,movementRotations.Length);
             }
-            // Preserve the stick magnitude. Rotation belongs to each rendered
-            // arrow, never to the shared target used to derive its direction.
+            // Preserve the stick magnitude and the explicit visibility policy.
             directionOwner=owner;controlDirection=next;
         }
         private V2 StableMovementAxis(int slot,V2 toward)
         {
             Body body=presentedBodies[slot];
-            bool fresh=movementAxes[slot].LengthSquared<.000001f||movementGenerations[slot]!=body.Generation||movementSpawns[slot]!=presentedSpawnVersions[slot];
+            bool fresh=Quaternion.Dot(movementRotations[slot],movementRotations[slot])<.000001f||movementGenerations[slot]!=body.Generation||movementSpawns[slot]!=presentedSpawnVersions[slot];
+            if(!threeDimensional)
+            {
+                // The ordinary source arrow follows NetVelocity, including
+                // inertia and launch motion. CreateArrow starts at identity.
+                Quaternion rotation=fresh?Quaternion.identity:movementRotations[slot];
+                if(body.Velocity.LengthSquared>.001f)
+                    rotation=Quaternion.Lerp(rotation,
+                        Quaternion.FromToRotation(Vector3.right,new Vector3(body.Velocity.X,body.Velocity.Y,0)),
+                        ControlSettings.ArrowRotatePercent);
+                movementRotations[slot]=rotation;
+                Vector3 forward=rotation*Vector3.right;
+                V2 velocityAxis=new V2(forward.x,forward.y);
+                movementAxes[slot]=velocityAxis;movementNearTarget[slot]=false;
+                movementGenerations[slot]=body.Generation;movementSpawns[slot]=presentedSpawnVersions[slot];
+                return velocityAxis;
+            }
             float distance=toward.Length;
             float nearThreshold=fresh||!movementNearTarget[slot] ? .05f : .10f;
             bool near=distance<nearThreshold;
@@ -44,10 +61,10 @@ namespace Ball.Runtime
                 float to=Mathf.Atan2(desired.Y,desired.X)*Mathf.Rad2Deg;
                 float dt=Mathf.Max(0,Time.unscaledDeltaTime),ratio=ControlSettings.ArrowRotateRatio;
                 float step=Mathf.DeltaAngle(from,to)*(1-Mathf.Exp(-dt*ratio));
-                // A geometry crossover cannot flip an arrow in one frame.
                 float angle=from+Mathf.Clamp(step,-540*ratio/10*dt,540*ratio/10*dt);
                 float radians=angle*Mathf.Deg2Rad;axis=new V2(Mathf.Cos(radians),Mathf.Sin(radians));
             }
+            movementRotations[slot]=Quaternion.Euler(0,0,Mathf.Atan2(axis.Y,axis.X)*Mathf.Rad2Deg);
             movementAxes[slot]=axis;movementNearTarget[slot]=near;
             movementGenerations[slot]=body.Generation;movementSpawns[slot]=presentedSpawnVersions[slot];
             return axis;
@@ -55,9 +72,10 @@ namespace Ball.Runtime
         private void RenderMovementIndicators(int observed)
         {
             Clear();VisibleMovementIndicators=0;
-            if(movementAxes==null||movementAxes.Length!=presentedBodies.Length)
+            if(movementAxes==null||movementAxes.Length!=presentedBodies.Length||movementRotations==null)
             {
                 movementAxes=new V2[presentedBodies.Length];movementGenerations=new int[presentedBodies.Length];
+                movementRotations=new Quaternion[presentedBodies.Length];
                 movementSpawns=new int[presentedBodies.Length];movementNearTarget=new bool[presentedBodies.Length];
             }
             if(observed==directionOwner&&controlDirection.LengthSquared>.000001f)
@@ -71,16 +89,23 @@ namespace Ball.Runtime
                 }
                 if(alive)
                 {
-                    // Identical formula and physical radii to the simulation;
-                    // animated visible size never shifts the aim target.
-                    V2 target=MovementTargetRules.FromBounds(left,right,bottom,top,controlDirection);
+                    // The 3D presentation retains its shared physical target.
+                    // Ordinary 2D instead reads each body's current velocity.
+                    V2 target=threeDimensional?MovementTargetRules.FromBounds(left,right,bottom,top,controlDirection):new V2();
                     float pixelsPerUnit=Mathf.Max(1,Camera.pixelHeight)/Mathf.Max(.001f,2*Camera.orthographicSize);
                     float screenScale=Mathf.Max(1,Camera.pixelHeight)/720f;
                     for(int i=observed*16;i<(observed+1)*16;i++)if(drawnBodies[i])
                     {
                         V2 point=positions[i],toward=target-point;float radius=radii[i],diameter=radius*2*pixelsPerUnit;
                         if(diameter<10*screenScale)continue;
-                        V2 axis=StableMovementAxis(i,toward),side=new V2(-axis.Y,axis.X);
+                        V2 axis=StableMovementAxis(i,toward),side;
+                        if(threeDimensional)side=new V2(-axis.Y,axis.X);
+                        else
+                        {
+                            // Project both rotated local axes independently: a full
+                            // quaternion can shorten or mirror the XY outline.
+                            Vector3 up=movementRotations[i]*Vector3.up;side=new V2(up.x,up.y);
+                        }
                         // Keep arrow length proportional to the rendered body. The old
                         // 34px ceiling made arrows shrink visually on large balls.
                         float length=Mathf.Max(diameter*.18f,7*screenScale)/pixelsPerUnit;

@@ -69,6 +69,9 @@ test('Lobby restores rooms and match attempts while presence starts offline', as
     const room = first.create(account, 'teams', '持久房间');
     first.ready(account, room.id, true);
     await first.start(account, room.id);
+    assert.equal((firstHost.provisions[0] as { interactionSchedule: number }).interactionSchedule, 1);
+    assert.equal((firstHost.provisions[0] as { decayPolicy: number }).decayPolicy, 1);
+    assert.equal((firstHost.provisions[0] as { virusCapacityPolicy: number }).virusCapacityPolicy, 1);
     first.touch(queued);
     const attempt = first.match(queued, 'free');
     await first.flush();
@@ -117,6 +120,25 @@ test('Legacy running room rows retain an existing room with the exact provision 
     assert.equal(second.get(id).state, 'running');
     assert.equal(host.provisions.length, 1, 'Legacy restore must not replace the original host roster');
     assert.equal(second.ticket(firstAccount, id, 'player').playerSlot, 0);
+  } finally { await database.close(); }
+});
+
+test('Restoring an unmarked physics specification preserves its original identity', async () => {
+  const database = await databaseWithAccounts(), host = new FakeHost();
+  try {
+    const first = new Lobby(host, key, 'ws://localhost', Date.now, '', database);
+    const id = await startedRoom(first);
+    const original = { ...host.rooms.get(id) } as Record<string, unknown>;
+    delete original.interactionSchedule; delete original.decayPolicy; delete original.virusCapacityPolicy;
+    host.rooms.set(id, original);
+    await database.query('UPDATE lobby_rooms SET provision_spec=$1 WHERE id=$2', [JSON.stringify(original), id]);
+    const restored = new Lobby(host, key, 'ws://localhost', Date.now, '', database);
+    await restored.restore(); await restored.flush();
+    assert.equal(restored.get(id).state, 'running');
+    assert.equal(host.provisions.length, 1);
+    const persisted = (await database.query<{ provision_spec: string }>(
+      'SELECT provision_spec FROM lobby_rooms WHERE id=$1', [id])).rows[0];
+    assert.deepEqual(JSON.parse(persisted.provision_spec), original);
   } finally { await database.close(); }
 });
 

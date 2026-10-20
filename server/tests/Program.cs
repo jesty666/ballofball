@@ -12,9 +12,61 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
+if (args.Contains("--official-feel-checks"))
+{
+    var failures = new List<string>();
+    async Task CheckAsync(string name, Func<Task> check)
+    {
+        try { await check(); }
+        catch (Exception error)
+        {
+            failures.Add(name);
+            Console.Error.WriteLine("OFFICIAL_FEEL_CHECK FAIL " + name + " " + error);
+        }
+    }
+    Task CheckSync(string name, Action check) => CheckAsync(name, () => { check(); return Task.CompletedTask; });
+    await CheckSync(nameof(MainProjectileOracleChecks), MainProjectileOracleChecks.Run);
+    await CheckSync(nameof(MainIngestionOracleChecks), MainIngestionOracleChecks.Run);
+    await CheckSync(nameof(MainSelfMergeOracleChecks), MainSelfMergeOracleChecks.Run);
+    await CheckSync(nameof(MainInteractionChecks), MainInteractionChecks.Run);
+    await CheckSync(nameof(MainWheelInteractionChecks), MainWheelInteractionChecks.Run);
+    await CheckSync(nameof(VirusCapacityChecks), VirusCapacityChecks.Run);
+    await CheckAsync(nameof(VirusCapacityNetworkChecks), VirusCapacityNetworkChecks.Run);
+    await CheckSync(nameof(PhysicsPolicyChecks), PhysicsPolicyChecks.Run);
+    await CheckSync(nameof(NativeSteeringChecks), NativeSteeringChecks.Run);
+    await CheckAsync(nameof(NativeSteeringNetworkChecks), NativeSteeringNetworkChecks.Run);
+    await CheckSync(nameof(NativeClockWireChecks), NativeClockWireChecks.Run);
+    await CheckSync(nameof(NativeFeedPulseChecks), NativeFeedPulseChecks.Run);
+    await CheckSync(nameof(SeparatedSplitDirectionChecks), SeparatedSplitDirectionChecks.Run);
+    await CheckAsync(nameof(ActionOnlyClientChecks), ActionOnlyClientChecks.Run);
+    await CheckAsync(nameof(SeparatedClientControlChecks), SeparatedClientControlChecks.Run);
+    await CheckAsync(nameof(FeedClickChecks), FeedClickChecks.Run);
+    await CheckAsync(nameof(HeldFeedCadenceChecks), HeldFeedCadenceChecks.Run);
+    await CheckAsync(nameof(OwnedPredictionChecks), OwnedPredictionChecks.Run);
+    await CheckSync(nameof(OwnedActionPredictionChecks), OwnedActionPredictionChecks.Run);
+    await CheckAsync(nameof(OwnedActionRecoveryChecks), OwnedActionRecoveryChecks.Run);
+    await CheckSync(nameof(OwnedPresentationBridgeChecks), OwnedPresentationBridgeChecks.Run);
+    await CheckSync(nameof(OfficialLatestPresentationChecks), OfficialLatestPresentationChecks.Run);
+    await CheckSync(nameof(PresentationJitterChecks), PresentationJitterChecks.Run);
+    await CheckSync(nameof(ActionPresentationChecks), ActionPresentationChecks.Run);
+    await CheckSync(nameof(FeedPresentationChecks), FeedPresentationChecks.Run);
+    await CheckSync(nameof(CheckpointChecks), CheckpointChecks.Run);
+    if (failures.Count != 0)
+        throw new InvalidOperationException("Official feel checks failed: " + string.Join(", ", failures));
+    Console.WriteLine("OFFICIAL_FEEL_DOMAIN_CHECKS PASS native_oracles input_actions prediction presentation legacy_checkpoint");
+    return;
+}
+
 if (args.Contains("--social-compass-camera")) { await SocialCompassCameraChecks.Run(); return; }
+if (args.Contains("--main-interactions")) { MainInteractionChecks.Run(); return; }
+if (args.Contains("--main-wheel-interactions")) { MainWheelInteractionChecks.Run(); return; }
+if (args.Contains("--physics-policies")) { PhysicsPolicyChecks.Run(); return; }
+if (args.Contains("--native-steering")) { NativeSteeringChecks.Run(); return; }
+if (args.Contains("--native-steering-network")) { await NativeSteeringNetworkChecks.Run(); return; }
+if (args.Contains("--physics-policy-network")) { await OwnedPackingIntegrationChecks.RunPhysicsPolicies(); return; }
 if (args.Contains("--training-camp")) { TrainingCampChecks.Run(); return; }
 if (args.Contains("--view-coefficient")) { ViewCoefficientChecks.Run(args.ElementAtOrDefault(Array.IndexOf(args,"--view-coefficient")+1)??"work/official-camera-20261020"); return; }
+if (args.Contains("--feed-camera-fixture")) { FeedCameraFixtureChecks.Run(args.ElementAtOrDefault(Array.IndexOf(args,"--feed-camera-fixture")+1)??"work/official-feed-camera-20261020"); return; }
 if (args.Contains("--free-beginner-bots")) { FreeBeginnerBotChecks.Run(); return; }
 if (args.Contains("--split-ball-order")) { SplitBallOrderChecks.Run(); return; }
 if (args.Contains("--home-server-latency")) { await HomeServerLatencyChecks.Run(); return; }
@@ -37,6 +89,7 @@ if (args.Contains("--latest-state")) { LatestStateChecks.Run(); return; }
 if (args.Contains("--input-resync")) { await InputResyncChecks.Run(); return; }
 if (args.Contains("--input-control-backlog")) { await InputControlBacklogChecks.Run(); return; }
 if (args.Contains("--separated-client-control")) { await SeparatedClientControlChecks.Run(); return; }
+if (args.Contains("--action-only-client")) { await ActionOnlyClientChecks.Run(); return; }
 if (args.Contains("--separated-split-direction")) { SeparatedSplitDirectionChecks.Run(); return; }
 if (args.Contains("--separated-split-direction-repro")) { SeparatedSplitDirectionChecks.RunLegacyRepro(); return; }
 if (args.Contains("--split-legacy-fingerprint")) { SeparatedSplitDirectionChecks.RunLegacyFingerprint(); return; }
@@ -108,6 +161,9 @@ if (args.Contains("--background-maintenance")) { await BackgroundMaintenanceChec
 if (args.Contains("--client-recovery")) { await ClientRecoveryChecks.Run(); return; }
 if (args.Contains("--prediction-continuity")) { PredictionContinuityChecks.Run(); return; }
 if (args.Contains("--presentation-jitter")) { PresentationJitterChecks.Run(); return; }
+if (args.Contains("--official-latest-presentation")) { OfficialLatestPresentationChecks.Run(); return; }
+if (args.Contains("--virus-capacity")) { VirusCapacityChecks.Run(); return; }
+if (args.Contains("--virus-capacity-network")) { await VirusCapacityNetworkChecks.Run(); return; }
 if (args.Contains("--action-presentation")) { ActionPresentationChecks.Run(); return; }
 if (args.Contains("--feed-presentation")) { FeedPresentationChecks.Run(); return; }
 if (args.Contains("--split-presentation-repro")) { SplitPresentationReproChecks.Run(); return; }
@@ -153,7 +209,10 @@ await PeerSendSchedulingChecks.Run();
 await InputSchedulingChecks.Run();
 await InputControlBacklogChecks.Run();
 SeparatedSplitDirectionChecks.Run();
+NativeSteeringChecks.Run();
+await NativeSteeringNetworkChecks.Run();
 await SeparatedClientControlChecks.Run();
+await ActionOnlyClientChecks.Run();
 await InputTimingChecks.Run();
 await InputResyncChecks.Run();
 await RoomAdmissionChecks.Run();
@@ -188,6 +247,9 @@ OwnedActionBirthClockChecks.Run();
 await CameraViewClientChecks.Run();
 await CameraViewAoiChecks.Run();
 PresentationJitterChecks.Run();
+OfficialLatestPresentationChecks.Run();
+VirusCapacityChecks.Run();
+await VirusCapacityNetworkChecks.Run();
 ActionPresentationChecks.Run();
 FeedPresentationChecks.Run();
 SplitPresentationChecks.Run();

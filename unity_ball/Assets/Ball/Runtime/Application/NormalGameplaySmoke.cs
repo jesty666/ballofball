@@ -310,7 +310,7 @@ namespace Ball.Runtime
         private static PointerEventData Pointer(int id,Vector2 position)
         { Check(EventSystem.current!=null,"normal_event_system_missing"); return new PointerEventData(EventSystem.current) { pointerId=id,position=position }; }
         private static void Tap(string name,int id)
-        { var hold=Find<Button>(name).GetComponent<HoldButton>(); var data=Pointer(id,Vector2.zero); hold.OnPointerDown(data); hold.OnPointerUp(data); }
+        { var hold=Find<Button>(name).GetComponent<HoldButton>(); var data=Pointer(id,Vector2.zero); hold.OnPointerDown(data); hold.OnPointerUp(data);hold.OnPointerClick(data); }
         private async Task ExitGameplay()
         { await Click("设置"); await Click("退出游戏"); await Click("ExitCurrentGame"); await Wait(() => Field<bool>("networkLobbyVisible") && !Field<bool>("networkOperation"),"normal_left_match"); }
         private async Task OptionalBarrier()

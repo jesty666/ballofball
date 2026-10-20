@@ -58,11 +58,14 @@ namespace Ball.Runtime
             set { PlayerPrefs.SetInt("appearance.showPerformance",value?1:0);PlayerPrefs.Save(); }
         }
         // Official merge-animation control is a signed slider from -10 to 10.
-        // Zero keeps the native presentation duration.
+        // It offsets the response coefficient, with a fixed 1.7-second deadline.
+        public const int MinimumMergeAnimationOffset=-10;
+        public const int MaximumMergeAnimationOffset=10;
+        public const int DefaultMergeAnimationOffset=0;
         public static int MergeAnimationOffset
         {
-            get { return Mathf.Clamp(PlayerPrefs.GetInt("appearance.mergeAnimationOffset",-10),-10,10); }
-            set { PlayerPrefs.SetInt("appearance.mergeAnimationOffset",Mathf.Clamp(value,-10,10)); PlayerPrefs.Save(); }
+            get { return Mathf.Clamp(PlayerPrefs.GetInt("appearance.mergeAnimationOffset",DefaultMergeAnimationOffset),MinimumMergeAnimationOffset,MaximumMergeAnimationOffset); }
+            set { PlayerPrefs.SetInt("appearance.mergeAnimationOffset",Mathf.Clamp(value,MinimumMergeAnimationOffset,MaximumMergeAnimationOffset)); PlayerPrefs.Save(); }
         }
         public static bool SmoothRespawn
         {

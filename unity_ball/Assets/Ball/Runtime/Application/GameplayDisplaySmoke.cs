@@ -124,11 +124,27 @@ namespace Ball.Runtime
             PlayerIdentity.SetNetworkNames(new[]{"本轮名称","另一位玩家"});
             foreach(var axis in new[]{new V2(1,0),new V2(-1,0),new V2(0,1),new V2(0,-1)})
             {
+                model.Bodies[0].Velocity=model.Bodies[1].Velocity=axis;
                 world.SetMovementIndicator(-1,new V2());world.SetMovementIndicator(0,axis);world.Render(model,1,0,0);var vertices=Mesh("MovementDirectionBatch").vertices;
                 Check(world.VisibleMovementIndicators==2&&vertices.Length>=8&&vertices.Length%2==0,"direction_marker_must_only_cover_own_cells");
+                float left=float.MaxValue,right=float.MinValue,bottom=float.MaxValue,top=float.MinValue;
                 for(int i=0;i<2;i++)
-                {V2 p;Check(world.TryGetBodyPosition(i,out p),"missing_owned_visual");Vector3 tip=vertices[i*(vertices.Length/2)];Check((tip.x-p.X)*axis.X+(tip.y-p.Y)*axis.Y>0,"direction_marker_points_opposite_input");}
+                {
+                    V2 p;Check(world.TryGetBodyPosition(i,out p),"missing_owned_visual");float r=model.Bodies[i].Radius;
+                    left=Mathf.Min(left,p.X-r);right=Mathf.Max(right,p.X+r);bottom=Mathf.Min(bottom,p.Y-r);top=Mathf.Max(top,p.Y+r);
+                }
+                V2 target=MovementTargetRules.FromBounds(left,right,bottom,top,axis);
+                for(int i=0;i<2;i++)
+                {
+                    V2 p;Check(world.TryGetBodyPosition(i,out p),"missing_owned_visual");V2 desired=(target-p).Normalized;
+                    Vector3 expected=AppearanceSettings.ThreeDimensional?new Vector3(desired.X,desired.Y,0):
+                        Quaternion.Lerp(Quaternion.identity,Quaternion.FromToRotation(Vector3.right,new Vector3(model.Bodies[i].Velocity.X,model.Bodies[i].Velocity.Y,0)),ControlSettings.ArrowRotatePercent)*Vector3.right;
+                    V2 actual=Field<V2[]>(world,"movementAxes")[i];
+                    Check((actual-new V2(expected.x,expected.y)).Length<.001f,"fresh_arrow_disagrees_with_identity_lerp");
+                    Vector3 tip=vertices[i*(vertices.Length/2)];Check((tip.x-p.X)*expected.x+(tip.y-p.Y)*expected.y>0,"direction_marker_disagrees_with_fresh_rotation");
+                }
             }
+            model.Bodies[0].Velocity=model.Bodies[1].Velocity=new V2(.65f,.75f);
             world.SetMovementIndicator(0,new V2(.65f,.75f));world.Render(model,1,0,0);
             var turning=Field<V2[]>(world,"movementAxes")[0];
             Check(turning.Y<.95f,"arrow_snapped_instead_of_turning");
@@ -141,6 +157,7 @@ namespace Ball.Runtime
             // Two equal fragments reproduce target crossovers during gentle
             // crossed feeding. Check actual arrow mesh and its stable axes.
             model=World(GameMode.Free,1);model.Bodies[0]=Cell(0,51,600,115,125);model.Bodies[1]=Cell(0,52,600,135,125);
+            model.Bodies[0].Velocity=model.Bodies[1].Velocity=new V2(1,0);
             world.SetMovementIndicator(-1,new V2());world.SetMovementIndicator(0,new V2(.37f,0));world.Render(model,1,0,0);
             Check(world.VisibleMovementIndicators==2&&Field<V2[]>(world,"movementAxes")[1].X>.99f,"cross_feed_arrow_disagrees_with_actual_target");
             for(int n=0;n<16;n++)
@@ -163,14 +180,24 @@ namespace Ball.Runtime
                 await Task.Delay(16);
             }
             var beforeAxis=Field<V2[]>(world,"movementAxes")[1];
+            Quaternion beforeRotation=Field<Quaternion[]>(world,"movementRotations")[1];
+            model.Bodies[1].Velocity=new V2(-1,0);
             world.SetMovementIndicator(0,new V2(.1f,0));world.Render(model,1,0,0);
             var afterAxis=Field<V2[]>(world,"movementAxes")[1];
             float rotation=Vector2.Angle(new Vector2(beforeAxis.X,beforeAxis.Y),new Vector2(afterAxis.X,afterAxis.Y));
-            Check(rotation<=540*ControlSettings.ArrowRotateRatio/10*Time.unscaledDeltaTime+.05f,"fragment_arrow_exceeds_rotation_limit");
-            // Slot reuse must initialize a fresh life immediately, not inherit
-            // the older cell's near-target flag or turning animation.
+            if(AppearanceSettings.ThreeDimensional)
+                Check(rotation<=540*ControlSettings.ArrowRotateRatio/10*Time.unscaledDeltaTime+.05f,"fragment_arrow_exceeds_rotation_limit");
+            else
+            {
+                Vector3 expected=Quaternion.Lerp(beforeRotation,
+                    Quaternion.FromToRotation(Vector3.right,Vector3.left),ControlSettings.ArrowRotatePercent)*Vector3.right;
+                Check((afterAxis-new V2(expected.x,expected.y)).Length<.001f,"ordinary_arrow_disagrees_with_captured_quaternion_lerp");
+            }
+            // Slot reuse restarts at CreateArrow's identity before ArrowUpdate.
             model.Bodies[1].Generation++;world.Render(model,1,0,0);
-            Check(Field<V2[]>(world,"movementAxes")[1].X<-.99f,"reused_fragment_inherits_old_arrow");
+            Vector3 freshExpected=AppearanceSettings.ThreeDimensional?Vector3.left:
+                Quaternion.Lerp(Quaternion.identity,Quaternion.FromToRotation(Vector3.right,Vector3.left),ControlSettings.ArrowRotatePercent)*Vector3.right;
+            Check((Field<V2[]>(world,"movementAxes")[1]-new V2(freshExpected.x,freshExpected.y)).Length<.001f,"reused_fragment_inherits_old_arrow");
             await Capture(prefix+"-cross-feed-direction-stability");
             world.SetMovementIndicator(-1,new V2());
             var input=new GameInput();input.BeginTouch();input.SetTouchDirection(new V2(.6f,.8f),false);input.ReleaseTouch();
@@ -258,7 +285,7 @@ namespace Ball.Runtime
             Check(!stick.CanBeginAt(pointer.position,701),"microphone_touch_can_steal_stick");
             stick.OnPointerDown(pointer);stick.OnPointerUp(pointer);microphone.onClick.Invoke();
             Check(clicks==1&&(input.Consume(world.Camera,new V2()).Direction-moving).Length<.00001f,"microphone_stopped_movement");
-            input.QueueSplit();input.SetFeedPressed(true);
+            input.QueueSplit();input.SetFeedPressed(true);input.ClickFeed();
             Find<Button>("设置").onClick.Invoke();Canvas.ForceUpdateCanvases();await Task.Delay(80);
             var command=input.Consume(world.Camera,new V2());
             Check((command.Direction-moving).Length<.00001f&&!command.Split&&!command.Feed&&!command.FeedClick,"settings_cleared_steering_or_kept_actions");

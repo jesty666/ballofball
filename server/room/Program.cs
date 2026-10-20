@@ -149,6 +149,9 @@ app.MapGet("/rooms/{id}", async (string id, HttpContext context, RoomRegistry re
         peer.SupportsFeedClicks=hello.Hello.FeedClicks&&hello.Hello.IndependentControls;
         peer.SupportsHeldFeed80=hello.Hello.HeldFeed80&&hello.Hello.IndependentControls;
         peer.SupportsOwnedPrediction = hello.Hello.OwnedPrediction;
+        peer.SupportsPhysicsPolicies = hello.Hello.PhysicsPolicies;
+        peer.SupportsNativeSteering = hello.Hello.NativeSteering && hello.Hello.IndependentControls;
+        peer.SupportsVirusCapacityV1 = hello.Hello.VirusCapacityV1;
         peer.SupportsEnemyBodyIngestions = hello.Hello.EnemyBodyIngestions &&
             hello.Hello.OwnedPrediction && hello.Hello.IndependentControls;
         peer.SupportsActionBirths = hello.Hello.ActionBirths;

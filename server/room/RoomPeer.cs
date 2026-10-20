@@ -11,6 +11,9 @@ public interface IRoomPeer
     bool SupportsCompactDeltas { get; }
     bool SupportsIndependentControls => false;
     bool SupportsOwnedPrediction => false;
+    bool SupportsPhysicsPolicies => false;
+    bool SupportsNativeSteering => false;
+    bool SupportsVirusCapacityV1 => false;
     bool SupportsActionBirths => false;
     bool SupportsPackedOwnedPhysics => false;
     bool SupportsEnemyBodyIngestions => false;

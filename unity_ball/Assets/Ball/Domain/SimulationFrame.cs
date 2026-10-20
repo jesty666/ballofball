@@ -90,6 +90,7 @@ namespace Ball.Domain
         private readonly PlayerRecord[] rosterPlayers;
         private readonly BallRecord[] rosterBalls;
         private readonly V2[] previousDirections;
+        private readonly int[] previousNativePower;
         private uint epoch, baselineId;
         private Pending pending;
         public sealed class Pending
@@ -108,7 +109,8 @@ namespace Ball.Domain
             playerIds = (int[])source.Config.PlayerIds.Clone();
             rosterPlayers = source.Config.SceneRoster == null ? null : (PlayerRecord[])source.Config.SceneRoster.Players.Clone();
             rosterBalls = source.Config.SceneRoster == null ? null : (BallRecord[])source.Config.SceneRoster.Balls.Clone();
-            previousDirections = new V2[source.Config.Players]; source.ReplayCopyDirections(previousDirections);
+            previousDirections = new V2[source.Config.Players];previousNativePower=new int[source.Config.Players];
+            source.ReplayCopyDirections(previousDirections,previousNativePower);
         }
         public SimulationBaseline CaptureBaseline() { ValidateConfiguration(); return SimulationBaseline.Capture(simulation, epoch, baselineId); }
         public void ChangeBaseline(uint nextBaseline)
@@ -124,7 +126,7 @@ namespace Ball.Domain
                 throw new ArgumentException("One selected command per player is required");
             for (int i = 0; i < selectedCommands.Length; i++) SimulationStateCodec.ValidateCommand(selectedCommands[i]);
             if (selectedIdentities != null && selectedIdentities.Length != selectedCommands.Length) throw new ArgumentException("Input identity length mismatch");
-            var resets = new bool[selectedCommands.Length]; simulation.ReplayDetectControlResets(previousDirections, resets);
+            var resets = new bool[selectedCommands.Length]; simulation.ReplayDetectControlResets(previousDirections,previousNativePower,resets);
             pending = new Pending { ControlResets = resets, Tick = simulation.Tick, Commands = (PlayerCommand[])selectedCommands.Clone(),
                 Humans = simulation.ReplayHumanMask(), Identities = selectedIdentities == null ? new SimulationInputIdentity[selectedCommands.Length] :
                     (SimulationInputIdentity[])selectedIdentities.Clone(), Before = hasher.Hash(simulation) };
@@ -140,7 +142,7 @@ namespace Ball.Domain
             if (simulation.Tick != selection.Tick + 1) throw new InvalidOperationException("Authority did not advance exactly one fixed step");
             var frame = new SimulationFrame(epoch, baselineId, selection.Tick, selection.Commands, selection.Humans, selection.Identities,
                 configuration, selection.Before, hasher.Hash(simulation), true, selection.ControlResets);
-            simulation.ReplayCopyDirections(previousDirections);
+            simulation.ReplayCopyDirections(previousDirections,previousNativePower);
             return frame;
         }
         public SimulationFrame Step(PlayerCommand[] selectedCommands, SimulationInputIdentity[] identities = null)

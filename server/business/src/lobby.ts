@@ -17,7 +17,8 @@ type Member = { account: Account; roundNickname: string; team: number; ready: bo
 type MatchMember = Account & {roundNickname?: string};
 type RoomSpecification = { requestId: string; roomId: string; roomGeneration: number; mode: Mode; players: number;
   foodCount: number; playerStartMass: number; members: { accountId: string; playerSlot: number; nickname: string }[];
-  allowSpectators: boolean; durationSeconds?: number; aiDifficulty?: AiDifficulty };
+  allowSpectators: boolean; durationSeconds?: number; aiDifficulty?: AiDifficulty;
+  interactionSchedule?: number; decayPolicy?: number; virusCapacityPolicy?: number };
 type Room = { id: string; generation: number; version: number; name: string; mode: Mode; hostId: string;
   state: 'waiting' | 'starting' | 'running' | 'finished' | 'closed'; members: Map<string, Member>;
   allowSpectators: boolean; requestId: string; createdAt: number; expiresAt: number; provisionSpec?: RoomSpecification;
@@ -1021,6 +1022,7 @@ export class Lobby {
     return { requestId: room.requestId, roomId: room.id, roomGeneration: room.generation,
       mode: room.mode, players: playerCapacity(room.mode), foodCount: room.mode === 'teams' ? 3400 : 3000, playerStartMass: 50,
       durationSeconds: MATCH_DURATION_SECONDS, ...(room.mode === 'teams' ? {aiDifficulty: aiDifficulty(room.aiDifficulty)} : {}),
+      interactionSchedule: 1, decayPolicy: 1, virusCapacityPolicy: 1,
       members: [...room.members.values()].map(member => ({ accountId: member.account.id, playerSlot: member.slot,
         nickname: member.roundNickname })), allowSpectators: room.allowSpectators };
   }

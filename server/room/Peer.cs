@@ -28,6 +28,9 @@ public sealed class Peer : IRoomPeer
     public bool SupportsCompactDeltas { get; set; }
     public bool SupportsIndependentControls { get; set; }
     public bool SupportsOwnedPrediction { get; set; }
+    public bool SupportsPhysicsPolicies { get; set; }
+    public bool SupportsNativeSteering { get; set; }
+    public bool SupportsVirusCapacityV1 { get; set; }
     public bool SupportsActionBirths { get; set; }
     public bool SupportsPackedOwnedPhysics { get; set; }
     public bool SupportsEnemyBodyIngestions { get; set; }

@@ -12,16 +12,17 @@ namespace Ball.Domain
         internal void ReplayHumanMask(bool[] mask, bool[] controlResets)
         {
             for (int i = 0; i < mask.Length; i++)
-            { SetHumanControlled(i, mask[i]); if (controlResets[i]) directions[i] = new V2(); }
+            { SetHumanControlled(i, mask[i]); if (controlResets[i]) ClearSteering(i); }
         }
-        internal void ReplayCopyDirections(V2[] destination) { Array.Copy(directions, destination, directions.Length); }
-        internal void ReplayDetectControlResets(V2[] previous, bool[] resets)
+        internal void ReplayCopyDirections(V2[] destination,int[] powers)
+        { Array.Copy(directions,destination,directions.Length);Array.Copy(nativePowerRaw,powers,nativePowerRaw.Length); }
+        internal void ReplayDetectControlResets(V2[] previous,int[] powers,bool[] resets)
         {
             for (int i = 0; i < previous.Length; i++)
             {
                 if (BitConverter.SingleToInt32Bits(directions[i].X) == BitConverter.SingleToInt32Bits(previous[i].X) &&
-                    BitConverter.SingleToInt32Bits(directions[i].Y) == BitConverter.SingleToInt32Bits(previous[i].Y)) continue;
-                if (BitConverter.SingleToInt32Bits(directions[i].X) != 0 || BitConverter.SingleToInt32Bits(directions[i].Y) != 0)
+                    BitConverter.SingleToInt32Bits(directions[i].Y) == BitConverter.SingleToInt32Bits(previous[i].Y)&&nativePowerRaw[i]==powers[i]) continue;
+                if (BitConverter.SingleToInt32Bits(directions[i].X) != 0 || BitConverter.SingleToInt32Bits(directions[i].Y) != 0||nativePowerRaw[i]!=NativeSteeringRules.RawPowerAbsent)
                     throw new InvalidOperationException("Out-of-step steering mutation requires a new baseline");
                 // SetHumanControlled can toggle twice between fixed steps. The
                 // final mask alone cannot preserve its steering-clear effect.
@@ -82,6 +83,8 @@ namespace Ball.Domain
             SimulationStateCodec.WriteResult(w, Result);
             SimulationStateCodec.WriteInts(w, playerBodyIngestions); SimulationStateCodec.WriteInts(w, playerEliminations);
             SimulationStateCodec.WriteInts(w, playerAliveTicks); w.Write((byte)(playerStatisticsComplete ? 2 : 1));
+            if(Config.Interactions==InteractionSchedule.MainPerBallV1)SimulationStateCodec.WriteBallOrder(w,Bodies,nextBallOrderKey);
+            SimulationStateCodec.WriteNativePower(w,nativePowerRaw,Config.Players,humanControlled);
         }
     }
 
@@ -136,6 +139,10 @@ namespace Ball.Domain
         public byte[] Hash(MatchConfig config, MatchSimulationCheckpoint checkpoint)
         {
             if (config == null || checkpoint == null) throw new ArgumentNullException("checkpoint");
+            if((checkpoint.InteractionSchedule??0)!=(int)config.Interactions||(checkpoint.DecayPolicy??0)!=(int)config.Decay||
+                (checkpoint.VirusCapacityPolicy??0)!=(int)config.VirusCapacity)
+                throw new ArgumentException("Checkpoint physics policies differ from configuration","checkpoint");
+            VirusCapacityRules.ValidateCheckpoint(checkpoint);
             try
             {
                 writer.Write(0x31485343);

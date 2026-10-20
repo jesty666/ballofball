@@ -205,7 +205,7 @@ namespace Ball.Runtime
             SliderOption("摇杆延迟",firstRow-step*2,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
             Options("分身触发方式",firstRow-step*3,new[]{"按下分身","按下后抬起分身"},ControlSettings.SplitOnRelease?1:0,i=>ControlSettings.SplitOnRelease=i==1,54,270);
             SliderOption("箭头转向速度",firstRow-step*4,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
-            SliderOption("合球动画",firstRow-step*5,AppearanceSettings.MergeAnimationOffset,-10,10,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
+            SliderOption("合球动画",firstRow-step*5,AppearanceSettings.MergeAnimationOffset,AppearanceSettings.MinimumMergeAnimationOffset,AppearanceSettings.MaximumMergeAnimationOffset,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
             float layoutRow=firstRow-step*6;
             Row("按键布局",layoutRow,54);
             string[] assets={"joystick_ring","split_button","feed_button"};

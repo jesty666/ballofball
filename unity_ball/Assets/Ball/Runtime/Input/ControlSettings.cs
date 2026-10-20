@@ -17,7 +17,7 @@ namespace Ball.Runtime
         public static bool FixedStick { get { return PlayerPrefs.GetInt("controls.fixed",0)==1; } set { PlayerPrefs.SetInt("controls.fixed",value?1:0); PlayerPrefs.Save(); } }
         public static bool SplitOnRelease
         {
-            get { return PlayerPrefs.GetInt("controls.splitOnRelease",0)==1; }
+            get { return PlayerPrefs.GetInt("controls.splitOnRelease",1)==1; }
             set { PlayerPrefs.SetInt("controls.splitOnRelease",value?1:0); PlayerPrefs.Save(); }
         }
         // Official LocalDataManager stores both input sliders as percentages.
@@ -37,8 +37,15 @@ namespace Ball.Runtime
             {
                 MigrateSensitivityToOfficialRange();
                 MigrateResponseToOfficialRange();
-                PlayerPrefs.SetInt(PercentageSettingsVersionKey,2); PlayerPrefs.Save();
+                version=3;
             }
+            else if(version<3)
+            {
+                RemapPercentage("controls.joystickSensitivity",40f,1f,40f,0f);
+                RemapPercentage("controls.joystickResponseSpeed",.08f,.01f,.04f,.01f);
+                version=3;
+            }
+            PlayerPrefs.SetInt(PercentageSettingsVersionKey,version); PlayerPrefs.Save();
             percentageSettingsMigrated=true;
         }
         private static void MigrateLegacyPercentage(string key)
@@ -54,7 +61,7 @@ namespace Ball.Runtime
             if(!PlayerPrefs.HasKey(key))return;
             float oldPercent=Mathf.Clamp(PlayerPrefs.GetInt(key,50),0,100)*.01f;
             float oldThresholdPixels=Mathf.Lerp(80f,0f,oldPercent);
-            int officialPercent=Mathf.Clamp(Mathf.RoundToInt(Mathf.InverseLerp(40f,1f,oldThresholdPixels)*100f),0,100);
+            int officialPercent=Mathf.Clamp(Mathf.RoundToInt(Mathf.InverseLerp(40f,0f,oldThresholdPixels)*100f),0,100);
             PlayerPrefs.SetInt(key,officialPercent);
         }
         private static void MigrateResponseToOfficialRange()
@@ -63,8 +70,14 @@ namespace Ball.Runtime
             if(!PlayerPrefs.HasKey(key))return;
             float oldPercent=Mathf.Clamp(PlayerPrefs.GetInt(key,50),0,100)*.01f;
             float oldInterval=Mathf.Lerp(.06f,.02f,oldPercent);
-            int officialPercent=Mathf.Clamp(Mathf.RoundToInt(Mathf.InverseLerp(.08f,.01f,oldInterval)*100f),0,100);
+            int officialPercent=Mathf.Clamp(Mathf.RoundToInt(Mathf.InverseLerp(.04f,.01f,oldInterval)*100f),0,100);
             PlayerPrefs.SetInt(key,officialPercent);
+        }
+        private static void RemapPercentage(string key,float oldMinimum,float oldMaximum,float minimum,float maximum)
+        {
+            if(!PlayerPrefs.HasKey(key))return;
+            float oldValue=Mathf.Lerp(oldMinimum,oldMaximum,Mathf.Clamp01(PlayerPrefs.GetInt(key,0)*.01f));
+            PlayerPrefs.SetInt(key,Mathf.RoundToInt(Mathf.InverseLerp(minimum,maximum,oldValue)*100f));
         }
         public static int JoystickSensitivity
         {
@@ -77,10 +90,10 @@ namespace Ball.Runtime
             set { EnsurePercentageSettingsMigrated(); PlayerPrefs.SetInt("controls.joystickResponseSpeed",Mathf.Clamp(value,0,100)); PlayerPrefs.Save(); }
         }
         // Official GameCoreCenter.RefreshSendOffset maps 0..100% onto
-        // 80ms..GameConfig.JostickOffset (10ms in the recovered config).
+        // 40ms..GameConfig.JostickOffset (10ms fallback in this sample).
         public static float JoystickResponseInterval
         {
-            get { return Mathf.Lerp(.08f,.01f,JoystickResponseSpeed/100f); }
+            get { return Mathf.Lerp(.04f,.01f,JoystickResponseSpeed/100f); }
         }
         // SendMove checks `timeoffset > SendOffset` once per FixedUpdate and
         // increments timeoffset after the check, so the observable cadence is
@@ -93,16 +106,22 @@ namespace Ball.Runtime
                 return (Mathf.Floor(JoystickResponseInterval/fixedStep)+1f)*fixedStep;
             }
         }
+        private static float arrowRotatePercent=-1;
         public static int ArrowTurnSpeed
         {
             get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.arrowTurnSpeed",3),1,5); }
-            set { PlayerPrefs.SetInt("controls.arrowTurnSpeed",Mathf.Clamp(value,1,5)); PlayerPrefs.Save(); }
+            set
+            {
+                PlayerPrefs.SetInt("controls.arrowTurnSpeed",Mathf.Clamp(value,1,5));
+                arrowRotatePercent=Mathf.Lerp(Mathf.Clamp01(Time.deltaTime*16),1,ArrowRotateRatio/100);
+                PlayerPrefs.Save();
+            }
         }
         // Official GameSettingSystemPanel maps its slider to UICamera's global
         // touchDragThreshold in screen pixels, not to a normalized stick radius.
         public static float JoystickDragThresholdPixels
         {
-            get { return Mathf.Lerp(40f,1f,JoystickSensitivity/100f); }
+            get { return Mathf.Lerp(40f,0f,JoystickSensitivity/100f); }
         }
         public static void ApplyJoystickDragThreshold()
         {
@@ -111,10 +130,20 @@ namespace Ball.Runtime
         }
         public static float ArrowRotateRatio
         {
-            // Official BallArrow.rotateRatioDefault is 10. The settings
-            // slider changes that ratio directly rather than converting it
-            // to an angular velocity.
+            // Keep the project's five presets around the source's default
+            // 10 percent. The source UI itself exposes every integer 0..100.
             get { return Mathf.Lerp(5f,15f,(ArrowTurnSpeed-1)/4f); }
+        }
+        public static float ArrowRotatePercent
+        {
+            get
+            {
+                // UINetData captures this coefficient on its first read or
+                // setting change, rather than recomputing it every frame.
+                if(arrowRotatePercent==-1)
+                    arrowRotatePercent=Mathf.Lerp(Mathf.Clamp01(Time.deltaTime*16),1,ArrowRotateRatio/100);
+                return arrowRotatePercent;
+            }
         }
         private static float MaximumY(int control) { return control==0?.65f:1f; }
         public static Vector2 ConstrainPosition(int control,float size,Vector2 position,Vector2 surfaceSize)
@@ -133,6 +162,6 @@ namespace Ball.Runtime
             PlayerPrefs.SetFloat("controls.y."+control,Mathf.Clamp(position.y,.08f,MaximumY(control))); PlayerPrefs.Save();
         }
         public static void Reset()
-        { for(int i=0;i<3;i++) Set(i,Sizes[i],Positions[i]); FixedStick=false; SplitOnRelease=false; JoystickSensitivity=0; JoystickResponseSpeed=0; ArrowTurnSpeed=3; AppearanceSettings.MergeAnimationOffset=-10; }
+        { for(int i=0;i<3;i++) Set(i,Sizes[i],Positions[i]); FixedStick=false; SplitOnRelease=true; JoystickSensitivity=0; JoystickResponseSpeed=0; ArrowTurnSpeed=3; AppearanceSettings.MergeAnimationOffset=AppearanceSettings.DefaultMergeAnimationOffset; }
     }
 }

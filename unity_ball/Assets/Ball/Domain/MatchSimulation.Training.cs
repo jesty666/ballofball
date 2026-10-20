@@ -6,8 +6,9 @@ namespace Ball.Domain
     {
         public const float StartingScore=1500;
         public const float TargetScore=600;
-        public static MatchConfig CreateConfiguration()
-        {return new MatchConfig(GameMode.Practice,players:6,duration:float.MaxValue,playerStartMass:StartingScore,uniformStartMass:true,trainingTargets:true);}
+        public static MatchConfig CreateConfiguration(VirusCapacityPolicy virusCapacity=VirusCapacityPolicy.Legacy64)
+        {return new MatchConfig(GameMode.Practice,players:6,duration:float.MaxValue,playerStartMass:StartingScore,uniformStartMass:true,trainingTargets:true,
+            interactions:InteractionSchedule.MainPerBallV1,decay:DecayPolicy.SporeFloor30,virusCapacity:virusCapacity);}
     }
 
     public sealed partial class MatchSimulation
@@ -42,7 +43,7 @@ namespace Ball.Domain
             if(!found)return false;
             int owner=slot/MatchConfig.MaxFragments;
             Bodies[slot]=new Body{Active=true,Owner=owner,ExternalId=-1,Mass=TrainingCampRules.TargetScore,
-                Position=position,Previous=position,Generation=++generation};
+                Position=position,Previous=position,Generation=++generation,OrderKey=AllocateBallOrderKey()};
             UpdateMass();return true;
         }
         public void ResetTrainingScore()

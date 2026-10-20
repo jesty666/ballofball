@@ -1,9 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <DefineConstants>$(DefineConstants);BALL_ROOM_SERVER</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../domain/Ball.Domain.csproj" />
     <ProjectReference Include="../protocol/Ball.Protocol.csproj" />
+    <Compile Include="../../unity_ball/Assets/Ball/Network/NativeInputCodec.cs" Link="NativeInputCodec.cs" />
   </ItemGroup>
 </Project>

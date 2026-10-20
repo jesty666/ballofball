@@ -222,6 +222,8 @@ namespace Ball.Runtime
         {
             if(settingsOverlay!=null) return;
             stickHandler?.ReleaseForUI();
+            splitRect?.GetComponent<HoldButton>()?.Stop();
+            feedRect?.GetComponent<HoldButton>()?.Stop();
             RectTransform dim=Box(page,"Settings",Vector2.zero,Vector2.zero,new Color(.06f,.12f,.09f,.45f));
             dim.anchorMin=Vector2.zero; dim.anchorMax=Vector2.one; dim.offsetMin=dim.offsetMax=Vector2.zero; settingsOverlay=dim.gameObject;
             dim.gameObject.AddComponent<SettingsPanel>().Initialize(font,Art,()=> { settingsOverlay=null; ApplyControlLayout(); },settingsExitGame==null?(Action)null:()=>settingsExitGame());
@@ -313,14 +315,16 @@ namespace Ball.Runtime
             input.Stopped=handler.Stop;
             Button split=Button(page,"分裂",new Vector2(505,-220),new Vector2(118,118),null,true); split.GetComponent<Image>().sprite=CircleSprite();
             var splitHold=split.gameObject.AddComponent<HoldButton>();
-            splitHold.Held=value=> { if(ControlSettings.SplitOnRelease ? !value : value) input.QueueSplit(); }; input.Stopped+=splitHold.Stop;
+            splitHold.Held=value=> { if(value&&!ControlSettings.SplitOnRelease) input.RequestSplit(); };
+            splitHold.Clicked=()=> { if(ControlSettings.SplitOnRelease) input.RequestSplit(); };
+            input.Stopped+=splitHold.Stop;
             Anchor((RectTransform)split.transform,new Vector2(1,0),new Vector2(-135,140));
             TextureButton(split,"split_button");
             Button feed=Button(page,"吐球",new Vector2(355,-255),new Vector2(100,100),null); feed.GetComponent<Image>().sprite=CircleSprite();
             Anchor((RectTransform)feed.transform,new Vector2(1,0),new Vector2(-285,105));
             TextureButton(feed,"feed_button");
             var feedHold=feed.gameObject.AddComponent<HoldButton>();
-            feedHold.Held=input.SetFeedPressed; input.Stopped+=feedHold.Stop;
+            feedHold.Held=input.SetFeedPressed;feedHold.Clicked=input.ClickFeed; input.Stopped+=feedHold.Stop;
             stickRect=stick; knobRect=knob; splitRect=(RectTransform)split.transform; feedRect=(RectTransform)feed.transform; stickHandler=handler;
             ApplyControlLayout();
         }

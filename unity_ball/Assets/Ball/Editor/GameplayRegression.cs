@@ -9,6 +9,8 @@ namespace Ball.Editor
     public static class GameplayRegression
     {
         private static void Check(bool condition,string message) { if(!condition) throw new Exception(message); }
+        public static void VerifyMovementOnly()
+        { VerifyMovement();Debug.Log("BALL_MOVEMENT_ONLY_REGRESSION PASSED"); }
         public static void Verify()
         {
             VerifyReadModelContract();
@@ -67,25 +69,48 @@ namespace Ball.Editor
             for(int i=0;i<600;i++) sim.Step(new PlayerCommand());
             int fragments=0; foreach(Body b in sim.Bodies) if(b.Active) fragments++;
             Check(fragments==1,"Released fragments did not rejoin after their native merge deadlines");
-            var stickObject=new GameObject("StickTest",typeof(RectTransform));
-            var knobObject=new GameObject("KnobTest",typeof(RectTransform)); knobObject.transform.SetParent(stickObject.transform);
-            var eventsObject=new GameObject("EventsTest",typeof(EventSystem));
+            VerifyInput();
+            UnityEngine.Debug.Log("BALL_GAMEPLAY_REGRESSION PASSED");
+        }
+        public static void VerifyInputOnly()
+        { VerifyInput();Debug.Log("BALL_INPUT_ONLY_REGRESSION PASSED"); }
+        private static void VerifyInput()
+        {
+            string[] keys={"controls.fixed","controls.joystickSensitivity","controls.joystickResponseSpeed","controls.percentageSettingsVersion"};
+            var saved=new System.Collections.Generic.Dictionary<string,int?>();
+            foreach(string key in keys)saved[key]=PlayerPrefs.HasKey(key)?PlayerPrefs.GetInt(key):(int?)null;
+            EventSystem oldEvents=EventSystem.current;
+            int oldThreshold=oldEvents==null?0:oldEvents.pixelDragThreshold;
+            ScreenUI ui=null;Camera camera=null;
             try
             {
-                var input=new GameInput(); var stick=stickObject.AddComponent<VirtualStick>(); stick.InputSource=input; stick.Knob=knobObject.GetComponent<RectTransform>();
-                input.Stopped=stick.Stop;
-                var hold=stickObject.AddComponent<HoldButton>(); hold.Held=value=>input.FeedHeld=value; input.Stopped+=hold.Stop;
-                var pointer=new PointerEventData(eventsObject.GetComponent<EventSystem>()) { pointerId=1 };
+                ControlSettings.FixedStick=false;
+                var input=new GameInput();ui=new ScreenUI();ui.Gameplay(input,()=>{});
+                camera=OfficialInputVerification.PrepareCanvas(ui);
+                var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                var stick=(VirtualStick)typeof(ScreenUI).GetField("stickHandler",flags).GetValue(ui);
+                var hold=((RectTransform)typeof(ScreenUI).GetField("feedRect",flags).GetValue(ui)).GetComponent<HoldButton>();
+                var activation=(RectTransform)stick.transform;
+                Vector2 start=new Vector2(Screen.width*.25f,Screen.height*.4f),localStart;
+                Check(RectTransformUtility.ScreenPointToLocalPointInRectangle(activation,start,camera,out localStart),
+                    "Actual wheel activation surface did not map the pointer to local coordinates");
+                float travel=stick.Ring.rect.width*(90f/138f);
+                Func<float,Vector2> at=x=>RectTransformUtility.WorldToScreenPoint(camera,activation.TransformPoint(localStart+new Vector2(x,0)));
+                var pointer=new PointerEventData(EventSystem.current) { pointerId=1,position=start };
+                var hits=new System.Collections.Generic.List<RaycastResult>();EventSystem.current.RaycastAll(pointer,hits);
+                Check(hits.Count>0&&stick.CanBeginAt(start,1),"Actual EventSystem did not expose the wheel activation surface");
+                pointer.pointerPressRaycast=hits[0];
                 hold.OnPointerDown(pointer); Check(input.FeedHeld,"Feed hold did not engage");
                 input.Clear(); Check(!input.FeedHeld,"Input clear retained feed hold");
-                hold.OnPointerDown(new PointerEventData(eventsObject.GetComponent<EventSystem>()) {pointerId=2});
+                hold.OnPointerDown(new PointerEventData(EventSystem.current) {pointerId=2});
                 Check(input.FeedHeld,"New touch remained blocked after input clear");
                 hold.OnPointerUp(pointer); Check(input.FeedHeld,"Stale release cleared newer feed touch");
                 input.Clear();
-                stick.OnPointerDown(pointer); input.TouchDirection=new V2(.5f,0); input.TouchCentered=false;
-                stick.OnPointerUp(new PointerEventData(eventsObject.GetComponent<EventSystem>()) { pointerId=2 });
-                Check(input.TouchDirection.X==.5f&&!input.TouchCentered,"Unrelated touch cleared stick");
-                stick.OnPointerUp(pointer); Check(Math.Abs(input.TouchDirection.X-.5f)<.001f&&!input.TouchCentered,"Stick release did not preserve the native steering vector");
+                stick.OnPointerDown(pointer);pointer.position=at(travel*.75f);stick.OnDrag(pointer);
+                Check(stick.IsDragging&&Math.Abs(input.TouchDirection.X-.75f)<.001f,"Actual wheel geometry did not produce the expected partial direction");
+                stick.OnPointerUp(new PointerEventData(EventSystem.current) { pointerId=2 });
+                Check(Math.Abs(input.TouchDirection.X-.75f)<.001f&&!input.TouchCentered,"Unrelated touch cleared stick");
+                stick.OnPointerUp(pointer); Check(Math.Abs(input.TouchDirection.X-.75f)<.001f&&!input.TouchCentered,"Stick release did not preserve the native steering vector");
                 var releaseCommand=input.Consume(null,new V2());
                 var releaseSim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:100));
                 Array.Clear(releaseSim.VirusActive,0,releaseSim.VirusActive.Length);
@@ -98,66 +123,69 @@ namespace Ball.Editor
                 float retainedX = retained.Bodies[0].Position.X;
                 retained.Step(new PlayerCommand { KeepLastDirection = true });
                 Check(retained.Bodies[0].Position.X > retainedX,"Release retention flag did not preserve movement after a zero sample");
-                pointer.position=new Vector2(100,100); stick.OnPointerDown(pointer);
-                Check(Math.Abs(input.TouchDirection.X-.5f)<.001f&&!input.TouchCentered,
+                pointer.position=start; stick.OnPointerDown(pointer);
+                Check(Math.Abs(input.TouchDirection.X-.75f)<.001f&&!input.TouchCentered,
                     "A pending wheel press cleared the previous steering target");
-                pointer.position=new Vector2(212.5f,100); stick.OnDrag(pointer);
+                pointer.position=at(travel*1.25f); stick.OnDrag(pointer);
                 Check(Math.Abs(input.TouchDirection.X-1)<.001f,"Stick travel did not reach full strength");
-                pointer.position=new Vector2(104,100); stick.OnDrag(pointer);
-                Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered,"Near-center stick did not enter the qcore omitted-direction band");
-                pointer.position=new Vector2(109,100); stick.OnDrag(pointer);
-                Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered,"Phone-scale center jitter escaped the centered feed band");
-                pointer.position=new Vector2(116.875f,100); stick.OnDrag(pointer);
+                pointer.position=at(4); stick.OnDrag(pointer);
+                Check(Math.Abs(input.TouchDirection.X-4/travel)<.001f&&!input.TouchCentered,
+                    "An active small drag acquired an extra normalized dead zone");
+                pointer.position=at(9); stick.OnDrag(pointer);
+                Check(Math.Abs(input.TouchDirection.X-9/travel)<.001f&&!input.TouchCentered,
+                    "An active near-center drag lost its proportional direction");
+                pointer.position=at(16.875f); stick.OnDrag(pointer);
                 Check(input.TouchDirection.LengthSquared>0&&!input.TouchCentered&&input.TargetRelativeFeed,
                     "A wheel drag left the native target-relative feed path");
-                pointer.position=new Vector2(109,100); stick.OnDrag(pointer);
-                Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered,
-                    "Returning the wheel to center did not restore the stop gesture");
-                hold.OnPointerDown(new PointerEventData(eventsObject.GetComponent<EventSystem>()) { pointerId=2 });
-                var centeredCommand = input.Consume(null,new V2());
-                Check(centeredCommand.CenteredFeed && centeredCommand.Feed,"Centering the wheel before a second-finger feed lost centered feed intent");
-                hold.OnPointerUp(new PointerEventData(eventsObject.GetComponent<EventSystem>()) { pointerId=2 });
+                pointer.position=at(9); stick.OnDrag(pointer);
+                Check(Math.Abs(input.TouchDirection.X-9/travel)<.001f&&!input.TouchCentered,
+                    "Returning an active drag near center generated a click-stop");
+                hold.OnPointerDown(new PointerEventData(EventSystem.current) { pointerId=2 });
+                var draggedCommand = input.Consume(null,new V2());
+                Check(!draggedCommand.CenteredFeed&&draggedCommand.TargetRelativeFeed&&draggedCommand.Feed,
+                    "A second-finger feed lost active wheel direction intent");
+                hold.OnPointerUp(new PointerEventData(EventSystem.current) { pointerId=2 });
                 stick.OnPointerUp(pointer);
                 input.FeedHeld=true;
-                var releasedCenteredCommand=input.Consume(null,new V2());
-                Check(releasedCenteredCommand.CenteredFeed && releasedCenteredCommand.Direction.LengthSquared==0 && !releasedCenteredCommand.KeepLastDirection,
-                    "Releasing a centered wheel restored a stale movement direction");
+                var releasedDragCommand=input.Consume(null,new V2());
+                Check(!releasedDragCommand.CenteredFeed&&Math.Abs(releasedDragCommand.Direction.X-9/travel)<.001f&&releasedDragCommand.KeepLastDirection,
+                    "Releasing a small accepted drag stopped its latched steering");
                 input.FeedHeld=false;
                 // A centered tap is an explicit stop. It must clear the
                 // previous latched heading when the pointer is released.
                 stick.OnPointerUp(pointer);
-                pointer.position=new Vector2(100,100); stick.OnPointerDown(pointer);
-                Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered,"Centered stop did not clear the active heading");
-                stick.OnPointerUp(pointer);
+                pointer.position=start; stick.OnPointerDown(pointer);
+                Check(Math.Abs(input.TouchDirection.X-9/travel)<.001f&&!input.TouchCentered,"A pending tap cleared latched steering before click");
+                stick.OnPointerUp(pointer);stick.OnPointerClick(pointer);
                 Check(input.TouchDirection.LengthSquared==0&&input.TouchCentered&&!input.KeepLastDirection,
                     "Centered release restored the previous steering vector");
                 var stoppedCommand=input.Consume(null,new V2());
                 Check(stoppedCommand.CenteredFeed&&stoppedCommand.Direction.LengthSquared==0&&!stoppedCommand.KeepLastDirection,
                     "Centered stop emitted a stale movement command");
-                pointer.position=new Vector2(100,100); stick.OnPointerDown(pointer);
-                pointer.position=new Vector2(140,100); stick.OnDrag(pointer);
-                Check(input.TouchDirection.LengthSquared>0&&!input.TouchCentered,"Intentional movement was incorrectly swallowed by the centered feed band");
+                pointer.position=start; stick.OnPointerDown(pointer);
+                pointer.position=at(Mathf.Max(40,ControlSettings.JoystickDragThresholdPixels+1)); stick.OnDrag(pointer);
+                Check(input.TouchDirection.LengthSquared>0&&!input.TouchCentered,"Intentional movement was swallowed after the screen drag threshold");
                 var slightDragCommand=input.Consume(null,new V2());
                 Check(slightDragCommand.Direction.LengthSquared>0 && slightDragCommand.TargetRelativeFeed,
                     "A slight wheel drag left the native target-relative feed path");
-                pointer.position=new Vector2(165,100); stick.OnDrag(pointer);
+                pointer.position=at(65); stick.OnDrag(pointer);
                 var mediumDragCommand=input.Consume(null,new V2());
                 Check(mediumDragCommand.Direction.LengthSquared>0 && mediumDragCommand.TargetRelativeFeed,
                     "A medium wheel drag left the native target-relative feed path");
-                pointer.position=new Vector2(185,100); stick.OnDrag(pointer);
+                pointer.position=at(85); stick.OnDrag(pointer);
                 var outerDragCommand=input.Consume(null,new V2());
                 Check(outerDragCommand.Direction.LengthSquared>0 && outerDragCommand.TargetRelativeFeed,
                     "An outer wheel drag left the native target-relative feed path");
                 input.Clear(); Check(input.TouchDirection.LengthSquared==0,"Pause failed to reset stick");
-                pointer.position=new Vector2(Screen.width*.75f,100); stick.OnPointerDown(pointer);
-                pointer.position+=new Vector2(112.5f,0); stick.OnDrag(pointer);
+                pointer.position=new Vector2(Screen.width*.75f,start.y); stick.OnPointerDown(pointer);
+                pointer.position+=new Vector2(travel*1.25f,0); stick.OnDrag(pointer);
                 Check(input.TouchDirection.LengthSquared==0&&!input.TouchCentered,"Right half activated joystick");
-                pointer.position=new Vector2(100,100); stick.OnPointerDown(pointer);
-                pointer.position=new Vector2(212.5f,100); stick.OnDrag(pointer);
-                var rightPointer=new PointerEventData(eventsObject.GetComponent<EventSystem>()) { pointerId=2,position=new Vector2(Screen.width*.75f,100) };
+                pointer.position=start; stick.OnPointerDown(pointer);
+                pointer.position=at(travel*1.25f); stick.OnDrag(pointer);
+                var rightPointer=new PointerEventData(EventSystem.current) { pointerId=2,position=new Vector2(Screen.width*.75f,start.y) };
                 stick.OnPointerDown(rightPointer); stick.OnPointerUp(rightPointer);
                 Check(Math.Abs(input.TouchDirection.X-1)<.001f&&!input.TouchCentered,"Right half stole active joystick");
-                var blockedPointer=new PointerEventData(eventsObject.GetComponent<EventSystem>()) { pointerId=3,position=new Vector2(100,100) };
+                var blockedPointer=new PointerEventData(EventSystem.current) { pointerId=3,position=start };
                 stick.OnPointerDown(blockedPointer); stick.OnDrag(blockedPointer); stick.OnPointerUp(blockedPointer);
                 Check(stick.touchID==pointer.pointerId&&Math.Abs(input.TouchDirection.X-1)<.001f,
                     "A second left-side touch stole the active joystick");
@@ -166,19 +194,42 @@ namespace Ball.Editor
                 input.QueueSplit(); Check(input.Consume(null,new V2()).Split,"Split command missing");
                 Check(!input.Consume(null,new V2()).Split,"Split command repeated on catch-up tick");
             }
-            finally { UnityEngine.Object.DestroyImmediate(stickObject); UnityEngine.Object.DestroyImmediate(eventsObject); }
-            UnityEngine.Debug.Log("BALL_GAMEPLAY_REGRESSION PASSED");
+            finally
+            {
+                OfficialInputVerification.DestroyUI(ui);
+                if(camera!=null)UnityEngine.Object.DestroyImmediate(camera.gameObject);
+                if(oldEvents==null&&EventSystem.current!=null)
+                {
+                    var events=EventSystem.current;
+                    typeof(EventSystem).GetMethod("OnDisable",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(events,null);
+                    UnityEngine.Object.DestroyImmediate(events.gameObject);
+                }
+                else if(oldEvents!=null)oldEvents.pixelDragThreshold=oldThreshold;
+                foreach(var pair in saved){if(pair.Value.HasValue)PlayerPrefs.SetInt(pair.Key,pair.Value.Value);else PlayerPrefs.DeleteKey(pair.Key);}
+                PlayerPrefs.Save();
+                typeof(ControlSettings).GetField("percentageSettingsMigrated",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).SetValue(null,false);
+            }
         }
 
         private static void VerifyDecaySporeFloor()
         {
-            var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:31));
-            Array.Clear(sim.VirusActive,0,sim.VirusActive.Length);
-            for(int i=0;i<4000;i++) sim.Step(new PlayerCommand());
-            Check(sim.PlayerMass[0]>=IngestionRules.MinimumMassToEatSpore-.001f,
-                "Mass decay crossed the minimum spore-eating floor");
-            Check(IngestionRules.CanEat(sim.PlayerMass[0],new V2(100,100),14,new V2(100,100)),
-                "Decay floor no longer permits eating a 14-point spore");
+            foreach(var schedule in new[]{InteractionSchedule.LegacyGlobal,InteractionSchedule.MainPerBallV1})
+            foreach(var decay in new[]{DecayPolicy.Legacy,DecayPolicy.SporeFloor30})
+            {
+                var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:31,
+                    minimumViruses:0,interactions:schedule,decay:decay));
+                for(int i=0;i<4000;i++)sim.Step(new PlayerCommand());
+                if(decay==DecayPolicy.Legacy)
+                    Check(sim.PlayerMass[0]<IngestionRules.MinimumMassToEatSpore,
+                        "Historical decay unexpectedly acquired the spore floor");
+                else
+                {
+                    Check(sim.PlayerMass[0]>=IngestionRules.MinimumMassToEatSpore-.001f,
+                        "Mass decay crossed the minimum spore-eating floor");
+                    Check(IngestionRules.CanEat(sim.PlayerMass[0],new V2(100,100),14,new V2(100,100)),
+                        "Decay floor no longer permits eating a 14-point spore");
+                }
+            }
         }
 
         public static void VerifyCameraOnly()
@@ -814,9 +865,13 @@ namespace Ball.Editor
 
             var perCell=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,playerStartMass:100));
             Array.Clear(perCell.VirusActive,0,perCell.VirusActive.Length);
-            perCell.Bodies[0].Position=perCell.Bodies[0].Previous=new V2(70,125);
-            perCell.Bodies[1]=new Body {Active=true,Owner=0,Mass=100,Position=new V2(180,125),Previous=new V2(180,125),Velocity=new V2(1,0),LastVelocity=new V2(1,0)};
-            perCell.Bodies[0].Velocity=perCell.Bodies[0].LastVelocity=new V2(1,0);
+            var perCellSetup=perCell.CaptureCheckpoint();
+            perCellSetup.Bodies[0].Position=perCellSetup.Bodies[0].Previous=new V2(70,125);
+            // Generation orders the project's BallList snapshot. The added mother must
+            // follow the first mother so child slots identify the asserted axes.
+            perCellSetup.Bodies[1]=new Body {Active=true,Owner=0,Generation=++perCellSetup.Generation,Mass=100,Position=new V2(180,125),Previous=new V2(180,125),Velocity=new V2(1,0),LastVelocity=new V2(1,0)};
+            perCellSetup.Bodies[0].Velocity=perCellSetup.Bodies[0].LastVelocity=new V2(1,0);
+            perCell.RestoreCheckpoint(perCellSetup);
             perCell.Step(new PlayerCommand {Direction=new V2(0,1),Split=true});
             Check(perCell.Bodies[2].Active&&perCell.Bodies[3].Active&&perCell.Bodies[2].Velocity.X>0&&perCell.Bodies[3].Velocity.X<0,
                 "Each fragment used its own target-derived split axis");

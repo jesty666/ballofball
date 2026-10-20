@@ -66,8 +66,8 @@ namespace Ball.Network
             if(frame.ActionSeq<=lastSubmittedSplitSequence || birthLedger.TryGetSplitAttempt(frame.ActionSeq,out var completed) && completed.IsTerminal) return;
             if (splits.Count != 0 && frame.ActionSeq <= splits[splits.Count - 1].Sequence) return;
             if (splits.Count >= 32) throw new InvalidOperationException("Owned split prediction window exceeded");
-            var direction = new V2(frame.DirectionX / 32767f, frame.DirectionY / 32767f);
-            if (direction.LengthSquared > 1) direction = direction.Normalized;
+            if(!NativeInputCodec.TryDecodeActionDirection(frame,out V2 direction)) return;
+            if(frame.CapturedDirection==null&&direction.LengthSquared>1)direction=direction.Normalized;
             lastSubmittedSplitSequence=frame.ActionSeq;
             splits.Add(new SplitSample { Sequence = frame.ActionSeq, Time = localSeconds, Direction = direction });
         }
@@ -124,7 +124,9 @@ namespace Ball.Network
         }
         private PlayerCommand InitialReplayCommand()
         {
-            var command = new PlayerCommand { Direction=authority.Direction };
+            var command = authority.NativePowerRaw>=0
+                ? new PlayerCommand {KeepLastDirection=true}
+                : new PlayerCommand {Direction=authority.Direction};
             if (actionsEnabled)
             { command.Feed=actionState.FeedHeld;command.FastHeldFeed=HeldFeed80; command.CenteredFeed=verifiedControl.CenteredFeed; command.TargetRelativeFeed=verifiedControl.TargetRelativeFeed; }
             return command;

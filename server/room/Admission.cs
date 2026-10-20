@@ -9,7 +9,10 @@ public sealed record RoomSpec(string RequestId, string RoomId, uint RoomGenerati
     int Players, int FoodCount, float PlayerStartMass, MemberSpec[] Members, bool AllowSpectators = true,
     int Seed = 1973, int DurationSeconds = 900,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int AiDifficulty = 0,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] uint ViewCoe = 0);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] uint ViewCoe = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int InteractionSchedule = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int DecayPolicy = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int VirusCapacityPolicy = 0);
 public sealed record AdmissionClaims(string RoomId, uint RoomGeneration, string AccountId,
     int PlayerSlot, string Role, long ExpiresAt, string TicketId, string? WatchAccountId = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] uint AdmissionEpoch = 0,

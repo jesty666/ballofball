@@ -21,7 +21,8 @@ namespace Ball.Domain
             return new OwnedSimulationState(Tick,ownedPredictionOwner<0?Tick:ownedAuthoritativeTick,owner,Config.Players,SpawnVersions[owner],Config.Mode,Phase,
                 Config.Duration,directions[owner],centers[owner],movementTargets[owner],respawnAt[owner],protectionUntil[owner],feedAt[owner],PlayerMass[owner],
                 AuthoritativeBallCounts[owner],fragmentCounts[owner],collisionFragmentCounts[owner],humanControlled[owner],authoritativeBallCountKnown[owner],authoritativeHydrating[owner],
-                generation,worldEntityGeneration,FoodVersion,copy,localFeeds.ToArray(),teams,Config.FeedStopsAtBoundary);
+                generation,worldEntityGeneration,FoodVersion,copy,localFeeds.ToArray(),teams,Config.FeedStopsAtBoundary,
+                Config.Interactions,Config.Decay,Config.Interactions==InteractionSchedule.MainPerBallV1?nextBallOrderKey:1,nativePowerRaw[owner]);
         }
         internal static MatchSimulation CreateOwnedKernel(OwnedSimulationState state)
         {
@@ -37,6 +38,7 @@ namespace Ball.Domain
             Array.Clear(Bodies,0,Bodies.Length); Array.Clear(Pellets,0,Pellets.Length);
             Array.Clear(VirusActive,0,VirusActive.Length); Array.Clear(humanControlled,0,humanControlled.Length);
             Array.Clear(directions,0,directions.Length); Array.Clear(respawnAt,0,respawnAt.Length);
+            for(int i=0;i<nativePowerRaw.Length;i++)nativePowerRaw[i]=NativeSteeringRules.RawPowerAbsent;
             Array.Clear(protectionUntil,0,protectionUntil.Length); Array.Clear(feedAt,0,feedAt.Length);
             for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
             Array.Clear(AuthoritativeBallCounts,0,AuthoritativeBallCounts.Length);
@@ -47,10 +49,12 @@ namespace Ball.Domain
             state.CopyBodiesTo(Bodies,owner*MatchConfig.MaxFragments); state.CopyFeedsTo(Pellets);
             Tick=state.Tick; Phase=state.Phase; Result=null;
             SpawnVersions[owner]=state.SpawnVersion; directions[owner]=state.Direction;
+            nativePowerRaw[owner]=state.NativePowerRaw;
             respawnAt[owner]=state.RespawnAt; protectionUntil[owner]=state.ProtectionUntil; feedAt[owner]=state.FeedAt;
             humanControlled[owner]=state.HumanControlled; AuthoritativeBallCounts[owner]=state.AuthoritativeBallCount;
             authoritativeBallCountKnown[owner]=state.AuthoritativeBallCountKnown; authoritativeHydrating[owner]=state.AuthoritativeHydrating;
             generation=state.Generation; worldEntityGeneration=state.WorldEntityGeneration; FoodVersion=state.FoodVersion;
+            nextBallOrderKey=state.NextBallOrderKey;
             UpdateMass(); centers[owner]=state.Center; movementTargets[owner]=state.MovementTarget;
             PlayerMass[owner]=state.PlayerMass; collisionFragmentCounts[owner]=state.CollisionFragmentCount;
             ownedPredictionOwner=owner; ownedAuthoritativeTick=state.AuthoritativeTick;
@@ -90,9 +94,7 @@ namespace Ball.Domain
             { CompleteBirthStep(); return false; }
             Tick=expectedTick;
             for(int i=owner*16;i<(owner+1)*16;i++) if(Bodies[i].Active) Bodies[i].Previous=Bodies[i].Position;
-            if(command.Direction.LengthSquared>.000001f)
-                directions[owner]=command.Direction.LengthSquared>1?command.Direction.Normalized:command.Direction;
-            else if(!command.KeepLastDirection) directions[owner]=new V2();
+            ApplySteering(owner,command);
             UpdateMovementTargets();
             long actionMilliseconds=(Tick-1L)*40L;
             if(command.Split)
@@ -103,9 +105,14 @@ namespace Ball.Domain
             }
             if(command.FeedClick) ExecuteFeedPulseKind(owner,command.FeedClickDirection,command.CenteredFeed||command.TargetRelativeFeed,actionMilliseconds,SimulationBirthKind.FeedClick);
             else if(command.Feed) FeedWithInterval(owner,directions[owner],command.CenteredFeed||command.TargetRelativeFeed,actionMilliseconds,command.FastHeldFeed?MatchConfig.HeldFeedMilliseconds:MatchConfig.LegacyHeldFeedMilliseconds);
-            // Exactly the original movement functions and ordering. No AI,
+            // Share the selected movement/self-merge schedule without AI,
             // food, enemy/virus ingestion, world replenishment or respawn.
-            UpdateMass(); UpdateMovementTargets(); MoveSpores(); MoveBodies();
+            UpdateMass(); UpdateMovementTargets(); MoveSpores();
+            if(Config.Interactions==InteractionSchedule.MainPerBallV1)
+            {
+                MoveMainPlayerBodies(owner,false);ApplyMainPlayerDecay(owner);
+            }
+            else MoveBodies();
             UpdateMass(); collisionFragmentCounts[owner]=authoritativeBallCountKnown[owner]?AuthoritativeBallCounts[owner]:fragmentCounts[owner];
             CompleteBirthStep();
             return true;

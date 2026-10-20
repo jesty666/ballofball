@@ -5,6 +5,9 @@ namespace Ball.Domain
 {
     public enum GameMode { Free, Teams, Practice }
     public enum MatchPhase { Playing, Paused, Finished }
+    public enum InteractionSchedule { LegacyGlobal = 0, MainPerBallV1 = 1 }
+    public enum DecayPolicy { Legacy = 0, SporeFloor30 = 1 }
+    public enum VirusCapacityPolicy { Legacy64 = 0, ExpandBlocks64V1 = 1 }
 
     public sealed class MatchConfig
     {
@@ -26,6 +29,9 @@ namespace Ball.Domain
         public readonly BotDifficulty AIDifficulty;
         public readonly int MinimumViruses;
         public readonly int RespawnProtectionTicks;
+        public readonly InteractionSchedule Interactions;
+        public readonly DecayPolicy Decay;
+        public readonly VirusCapacityPolicy VirusCapacity;
         public const float Step = .04f;
         public const int MaxFragments = 16;
         public const int HeldFeedMilliseconds=80, LegacyHeldFeedMilliseconds=120;
@@ -33,8 +39,11 @@ namespace Ball.Domain
         // Old room/checkpoint and diagnostic images used sixty slots. New
         // game admission is capped at MaxFreePlayers by the room registry.
         public const int MaxLegacyFreePlayers = 60;
-        public MatchConfig(GameMode mode, int seed = 1973, float duration = 900, int players = 40, int foodCount = -1, float playerStartMass = 100, int[] teamIds = null, SceneRoster sceneRoster = null, bool uniformStartMass = false, bool allowLegacyTeamCapacity = false, int respawnProtectionSeconds = 3, bool feedStopsAtBoundary = true, bool humanTeammateSupport = true, bool humanSupportGrowthCycle = true, bool independentBotTeams = true, int minimumViruses = -1, BotDifficulty aiDifficulty = BotDifficulty.Legacy, bool dynamicFeedExpansion = true, bool trainingTargets = false)
+        public MatchConfig(GameMode mode, int seed = 1973, float duration = 900, int players = 40, int foodCount = -1, float playerStartMass = 100, int[] teamIds = null, SceneRoster sceneRoster = null, bool uniformStartMass = false, bool allowLegacyTeamCapacity = false, int respawnProtectionSeconds = 3, bool feedStopsAtBoundary = true, bool humanTeammateSupport = true, bool humanSupportGrowthCycle = true, bool independentBotTeams = true, int minimumViruses = -1, BotDifficulty aiDifficulty = BotDifficulty.Legacy, bool dynamicFeedExpansion = true, bool trainingTargets = false, InteractionSchedule interactions = InteractionSchedule.LegacyGlobal, DecayPolicy decay = DecayPolicy.Legacy, VirusCapacityPolicy virusCapacity = VirusCapacityPolicy.Legacy64)
         {
+            if(interactions<InteractionSchedule.LegacyGlobal||interactions>InteractionSchedule.MainPerBallV1)throw new ArgumentOutOfRangeException("interactions");
+            if(decay<DecayPolicy.Legacy||decay>DecayPolicy.SporeFloor30)throw new ArgumentOutOfRangeException("decay");
+            VirusCapacityRules.GetCapacityLimit(virusCapacity);
             if(foodCount==-1)foodCount=mode==GameMode.Teams?3400:mode==GameMode.Free?3000:2850;
             if(minimumViruses==-1)minimumViruses=mode==GameMode.Teams?18:mode==GameMode.Free?14:8;
             if (sceneRoster != null) players = sceneRoster.Players.Length;
@@ -64,6 +73,8 @@ namespace Ball.Domain
             MinimumViruses = minimumViruses;
             DynamicFeedExpansion = dynamicFeedExpansion;
             RespawnProtectionTicks = respawnProtectionSeconds * 25;
+            Interactions = interactions; Decay = decay;
+            VirusCapacity = virusCapacity;
         }
 
         public int TeamId(int owner) { return Mode == GameMode.Teams ? teamIds[owner] : owner; }
@@ -136,6 +147,8 @@ namespace Ball.Domain
     public struct PlayerCommand
     {
         public V2 Direction;
+        public bool HasNativeSteering;
+        public int NativeWay,NativePower;
         public bool Split, Feed;
         // Negotiated human input policy; legacy commands and AI retain their cadence.
         public bool FastHeldFeed;
@@ -171,6 +184,7 @@ namespace Ball.Domain
         public bool Active;
         public int Owner;
         public int ExternalId;
+        public ulong OrderKey;
         public float Mass, MergeAt;
         // Steering is the native BallMove [0x40] vector copied by
         // SetPowerByPos when a fragment is constructed.

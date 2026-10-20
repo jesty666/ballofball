@@ -118,10 +118,11 @@ namespace Ball.Runtime
         {
             await Case("feed_click_short_tap_latch_hold_and_sound",async audio=>{
                 var input=new GameInput {FeedClicksEnabled=true,TouchDirection=new V2(1,0)};
-                await Task.Delay(70);input.SetFeedPressed(true);input.SetFeedPressed(false);
+                await Task.Delay(70);input.SetFeedPressed(true);input.SetFeedPressed(false);input.ClickFeed();
                 var click=input.Consume(null,new V2());Require(click.FeedClick&&!click.Feed&&!input.Consume(null,new V2()).FeedClick,"short_click_latch_lost_or_repeated");
-                input.SetFeedPressed(true);input.SetFeedPressed(false);Require(!input.Consume(null,new V2()).FeedClick,"strict_click_deadline_ignored");
-                await Task.Delay(70);input.SetFeedPressed(true);Require(input.Consume(null,new V2()).FeedClick,"next_legal_click_missing");
+                input.SetFeedPressed(true);input.SetFeedPressed(false);input.ClickFeed();Require(!input.Consume(null,new V2()).FeedClick,"strict_click_deadline_ignored");
+                await Task.Delay(70);input.SetFeedPressed(true);input.SetFeedPressed(false);input.ClickFeed();Require(input.Consume(null,new V2()).FeedClick,"next_legal_click_missing");
+                input.SetFeedPressed(true);
                 input.Poll();Require(!input.Consume(null,new V2()).Feed,"hold_started_before_80ms");
                 await Task.Delay(90);input.Poll();Require(input.Consume(null,new V2()).Feed,"held_policy_did_not_resume");
                 input.SetFeedPressed(false);input.Poll();Require(!input.Consume(null,new V2()).Feed,"release_did_not_stop_hold");

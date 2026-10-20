@@ -51,6 +51,12 @@ namespace Ball.Network
             public double Time;
             public Pose[] Poses;
         }
+        private struct LatestMotion
+        {
+            public V2 NetPosition, Current;
+            public uint Epoch;
+            public double Extrapolated;
+        }
         private readonly Snapshot[] snapshots = new Snapshot[SnapshotCapacity];
         private Snapshot feedPast, feedFuture;
         private double feedSelectionTime = double.NaN;
@@ -59,6 +65,7 @@ namespace Ball.Network
         private double ownedBodySelectionTime = double.NaN;
         private uint ownedBodySelectionState;
         private Slot[] slots;
+        private LatestMotion[] latestMotions;
         private V2[] recoveryOrigins;
         private uint[] recoveryEpochs;
         private readonly V2[] ownedCorrections = new V2[16];
@@ -76,6 +83,11 @@ namespace Ball.Network
         private int observedSlot, controlledSlot;
         private double lastArrival, lastAdvance, jitter, desiredBuffer = BaseBufferSeconds;
         private bool initialized, presented;
+
+        public bool UseLatestOrdinary2D { get; }
+        public NetworkPresentation() : this(false) { }
+        public NetworkPresentation(bool useLatestOrdinary2D)
+        { UseLatestOrdinary2D = useLatestOrdinary2D; }
 
         public double RenderServerTimeSeconds { get; private set; }
         public double EstimatedServerTimeSeconds { get; private set; }
@@ -99,6 +111,7 @@ namespace Ball.Network
             RenderServerTimeSeconds = EstimatedServerTimeSeconds = LatestServerTimeSeconds = 0;
             RenderClockRate = 1; RecoveryCorrections = TeleportResets = 0;
             if (slots != null) Array.Clear(slots, 0, slots.Length);
+            if (latestMotions != null) Array.Clear(latestMotions, 0, latestMotions.Length);
             Array.Clear(ownedCorrections, 0, ownedCorrections.Length);
             Array.Clear(ownedCorrectionEpochs, 0, ownedCorrectionEpochs.Length);
             if (bodyCorrections != null) Array.Clear(bodyCorrections, 0, bodyCorrections.Length);
@@ -114,6 +127,13 @@ namespace Ball.Network
         public void Capture(ReplicatedScene scene, double localArrivalSeconds)
         {
             if (scene == null || !scene.Ready || !Finite(localArrivalSeconds)) return;
+            int feeds = scene.Pellets.Length - scene.Config.FoodCount;
+            if (SameScope(scene) && feeds >= feedCount && scene.Viruses.Length >= virusCount &&
+                (UseLatestOrdinary2D || scene.Config.VirusCapacity == VirusCapacityPolicy.ExpandBlocks64V1))
+            {
+                if (feeds > feedCount) GrowFeedStorage(feeds);
+                if (scene.Viruses.Length > virusCount) GrowVirusStorage(scene.Viruses.Length);
+            }
             if (!SameIdentity(scene))
             {
                 Reset(); EnsureStorage(scene.Bodies.Length, scene.Pellets.Length - scene.Config.FoodCount, scene.Viruses.Length);
@@ -129,11 +149,12 @@ namespace Ball.Network
             if (recover)
                 for (int i = 0; i < slots.Length; i++)
                 {
+                    if (UsesLatestMotion(i)) continue;
                     if (i >= bodyCount && i < bodyCount + feedCount) continue;
                     recoveryEpochs[i] = slots[i].Active ? slots[i].Epoch : 0;
                     if (slots[i].Active) recoveryOrigins[i] = Sample(i) + slots[i].Correction;
                 }
-            if (recover)
+            if (recover && !UseLatestOrdinary2D)
                 for (int n = 0; n < feedCount; n++)
                 {
                     Pose pose; V2 point;
@@ -153,6 +174,7 @@ namespace Ball.Network
             if (recover)
                 for (int i = 0; i < bodyCount; i++)
                 {
+                    if (UsesLatestMotion(i)) continue;
                     Pose pose; V2 point;
                     bool visible = RawBodySample(i, false, out pose, out point);
                     bodyRecoveryEpochs[i] = visible ? pose.Epoch : 0;
@@ -208,8 +230,8 @@ namespace Ball.Network
             for (int i = 0; i < virusCount; i++)
                 CapturePose(snapshot, previousSnapshot, previousTime, bodyCount + feedCount + i, scene.Viruses[i], scene.VirusVelocity[i],
                     scene.VirusActive[i], scene.VirusLifeGeneration(i), 0, serverTime);
-            // Player-wide teammate centers share the remote-body playhead,
-            // jitter buffer and lifecycle resets; they are never physics bodies.
+            // Cosmetic centers follow the selected remote presentation mode.
+            // They have no velocity field and are never physics bodies.
             for (int owner = 0; owner < bodyCount / 16; owner++)
             {
                 V2 position;
@@ -220,6 +242,7 @@ namespace Ball.Network
             if (recover)
                 for (int i = 0; i < slots.Length; i++)
                 {
+                    if (UsesLatestMotion(i)) continue;
                     if (i >= bodyCount && i < bodyCount + feedCount) continue;
                     var slot = slots[i];
                     if (!slot.Active || slot.Epoch != recoveryEpochs[i]) continue;
@@ -239,7 +262,7 @@ namespace Ball.Network
                         if (error.LengthSquared > .00000001f) RecoveryCorrections++;
                     }
                 }
-            if (recover)
+            if (recover && !UseLatestOrdinary2D)
                 for (int n = 0; n < feedCount; n++)
                 {
                     Pose pose; V2 point;
@@ -265,6 +288,7 @@ namespace Ball.Network
             if (recover)
                 for (int i = 0; i < bodyCount; i++)
                 {
+                    if (UsesLatestMotion(i)) continue;
                     Pose pose; V2 point;
                     if (bodyRecoveryEpochs[i] == 0 || !RawBodySample(i, false, out pose, out point) || pose.Epoch != bodyRecoveryEpochs[i]) continue;
                     V2 error = bodyRecoveryOrigins[i] - point;
@@ -288,8 +312,10 @@ namespace Ball.Network
             double error = EstimatedServerTimeSeconds - BufferDelaySeconds - (RenderServerTimeSeconds + elapsed);
             RenderClockRate = 1 + Clamp(Math.Abs(error) < .001 ? 0 : error * 4, -.1, .1);
             RenderServerTimeSeconds += elapsed * RenderClockRate;
+            if (UseLatestOrdinary2D) AdvanceLatestMotions(elapsed);
             for (int i = 0; i < slots.Length; i++)
             {
+                if (UsesLatestMotion(i)) continue;
                 if (i >= bodyCount && i < bodyCount + feedCount) continue;
                 var slot = slots[i];
                 if (!slot.Active || slot.Correction.LengthSquared == 0) continue;
@@ -301,7 +327,7 @@ namespace Ball.Network
                 slot.Correction = step >= distance ? new V2() : slot.Correction * ((distance - step) / distance);
                 slots[i] = slot;
             }
-            for (int n = 0; n < feedCount; n++)
+            if (!UseLatestOrdinary2D) for (int n = 0; n < feedCount; n++)
             {
                 if (feedCorrections[n].LengthSquared == 0) continue;
                 Pose pose; V2 point;
@@ -324,6 +350,7 @@ namespace Ball.Network
                 }
             for (int i = 0; i < bodyCount; i++)
             {
+                if (UsesLatestMotion(i)) continue;
                 if (bodyCorrections[i].LengthSquared == 0) continue;
                 Pose pose; V2 point;
                 if (!RawBodySample(i, false, out pose, out point) || pose.Epoch != bodyCorrectionEpochs[i]) continue;
@@ -343,7 +370,7 @@ namespace Ball.Network
             if (!RawBodySample(index, useOwnedTime, out pose, out position)) return false;
             V2 correction = useOwnedTime
                 ? (ownedCorrectionEpochs[index % 16] == pose.Epoch ? ownedCorrections[index % 16] : new V2())
-                : (bodyCorrectionEpochs[index] == pose.Epoch ? bodyCorrections[index] : new V2());
+                : (!UsesLatestMotion(index) && bodyCorrectionEpochs[index] == pose.Epoch ? bodyCorrections[index] : new V2());
             sample = new BodyPresentationSample { Position = Bound(position + correction), Velocity = pose.Velocity,
                 Mass = pose.Mass, Owner = pose.Owner, SpawnVersion = pose.SpawnVersion,
                 LifeGeneration = (int)pose.LifeGeneration, Epoch = pose.Epoch, BornAt = pose.BornAt };
@@ -365,6 +392,7 @@ namespace Ball.Network
 
         private bool RawBodySample(int index, bool owned, out Pose pose, out V2 position)
         {
+            if (UsesLatestMotion(index)) return TryLatestSample(index, out pose, out position);
             double time = owned ? OwnedRenderServerTimeSeconds : RenderServerTimeSeconds;
             Snapshot past, future;
             if (owned)
@@ -424,7 +452,7 @@ namespace Ball.Network
             presented = true;
             Pose pose; V2 point;
             if (!RawFeedSample(dynamicFeedIndex, out pose, out point)) return false;
-            sample = new FeedPresentationSample { Position = Bound(point + (feedCorrectionEpochs[dynamicFeedIndex] == pose.Epoch ?
+            sample = new FeedPresentationSample { Position = Bound(point + (!UseLatestOrdinary2D && feedCorrectionEpochs[dynamicFeedIndex] == pose.Epoch ?
                 feedCorrections[dynamicFeedIndex] : new V2())), Mass = pose.Mass, Color = pose.Color,
                 LifeGeneration = (int)pose.LifeGeneration, Epoch = pose.Epoch, ProducerSlot = pose.Owner };
             return true;
@@ -437,6 +465,12 @@ namespace Ball.Network
             if(!RawFeedSample(dynamicFeedIndex,out pose,out point) || pose.LifeGeneration!=lifeGeneration) return false;
             V2 error=renderedPosition-point;
             if(error.LengthSquared>TeleportDistance*TeleportDistance) return false;
+            if(UseLatestOrdinary2D)
+            {
+                var motion=latestMotions[bodyCount+dynamicFeedIndex];
+                motion.Current=renderedPosition;latestMotions[bodyCount+dynamicFeedIndex]=motion;
+                return true;
+            }
             feedCorrections[dynamicFeedIndex]=error; feedCorrectionEpochs[dynamicFeedIndex]=pose.Epoch;
             return true;
         }
@@ -444,6 +478,7 @@ namespace Ball.Network
         {
             pose = new Pose(); position = new V2();
             int index = bodyCount + dynamicFeedIndex;
+            if (UseLatestOrdinary2D) return TryLatestSample(index, out pose, out position);
             SelectFeedSnapshots();
             var past = feedPast; var future = feedFuture;
             // First observation is the earliest confirmed birth time. A feed
@@ -493,6 +528,11 @@ namespace Ball.Network
             int index = bodyCount + feedCount + virusCount + owner;
             if (!slots[index].Active) return false;
             presented = true;
+            if (UseLatestOrdinary2D)
+            {
+                Pose pose;
+                return TryLatestSample(index, out pose, out position);
+            }
             position = Bound(Sample(index) + slots[index].Correction);
             return true;
         }
@@ -501,7 +541,49 @@ namespace Ball.Network
             if (!initialized || index < 0 || index >= slots.Length || !active || !slots[index].Active || slots[index].Generation != generation)
                 return authority;
             presented = true;
+            if (UsesLatestMotion(index))
+            {
+                Pose pose; V2 position;
+                return TryLatestSample(index, out pose, out position) ? position : authority;
+            }
             return Bound(Sample(index) + slots[index].Correction);
+        }
+        private bool UsesLatestMotion(int index)
+        { return UseLatestOrdinary2D && (index >= bodyCount || controlledSlot < 0 || index / 16 != controlledSlot); }
+        private bool TryLatestSample(int index, out Pose pose, out V2 position)
+        {
+            pose = snapshots[(start + count - 1) % SnapshotCapacity].Poses[index];
+            position = new V2();
+            if (!pose.Active || latestMotions[index].Epoch != pose.Epoch) return false;
+            position = Bound(latestMotions[index].Current);
+            return true;
+        }
+        private void AdvanceLatestMotions(double elapsed)
+        {
+            var latest = snapshots[(start + count - 1) % SnapshotCapacity];
+            float delta = (float)elapsed;
+            for (int i = 0; i < latestMotions.Length; i++)
+            {
+                if (!UsesLatestMotion(i)) continue;
+                Pose pose = latest.Poses[i];
+                var motion = latestMotions[i];
+                if (!pose.Active || motion.Epoch != pose.Epoch) continue;
+                // Ordinary ControlBase.NetMoveing advances NetPosition, then
+                // follows it once per rendered frame. Keep our existing bounded
+                // disconnected-flight policy; normal verified ticks reset it.
+                double flight = Math.Min(elapsed, Math.Max(0, MaxExtrapolationSeconds - motion.Extrapolated));
+                motion.Extrapolated += flight;
+                motion.NetPosition = Bound(motion.NetPosition + pose.Velocity * (float)flight);
+                V2 error = motion.NetPosition - motion.Current;
+                float distanceSquared = error.LengthSquared;
+                if (distanceSquared < .00003f) motion.Current = motion.NetPosition;
+                else
+                {
+                    float rate = distanceSquared < 16 ? 10 : distanceSquared < 64 ? 20 : distanceSquared < 144 ? 30 : 50;
+                    motion.Current += error * (float)Clamp(delta * rate, 0, 1);
+                }
+                latestMotions[i] = motion;
+            }
         }
         private V2 Sample(int index) { return Sample(index, RenderServerTimeSeconds); }
         private V2 Sample(int index, double renderTime)
@@ -547,14 +629,60 @@ namespace Ball.Network
             slot.Active = active; slot.Generation = generation; slot.SpawnVersion = spawnVersion; slots[index] = slot;
             snapshot.Poses[index] = new Pose { Position = position, Velocity = velocity, Active = active, Epoch = slot.Epoch,
                 LifeGeneration = generation, Mass = mass, Color = color, Owner = owner, SpawnVersion = spawnVersion, BornAt = slot.BornAt };
+            if (UsesLatestMotion(index))
+            {
+                var motion = latestMotions[index];
+                if (!active) motion = new LatestMotion();
+                else
+                {
+                    if (motion.Epoch != slot.Epoch) motion.Current = position;
+                    motion.NetPosition = position; motion.Epoch = slot.Epoch; motion.Extrapolated = 0;
+                }
+                latestMotions[index] = motion;
+            }
         }
         private bool SameIdentity(ReplicatedScene scene)
+        { return SameScope(scene) && feedCount == scene.Pellets.Length - scene.Config.FoodCount && virusCount == scene.Viruses.Length; }
+        private bool SameScope(ReplicatedScene scene)
         {
             return initialized && roomId == scene.RoomId && roomGeneration == scene.RoomGeneration &&
                 sessionGeneration == scene.SessionGeneration && subscriptionGeneration == scene.SubscriptionGeneration &&
                 baselineId == scene.BaselineId && observedSlot == scene.ObservedSlot && controlledSlot == scene.ControlledSlot &&
-                bodyCount == scene.Bodies.Length && feedCount == scene.Pellets.Length - scene.Config.FoodCount &&
-                virusCount == scene.Viruses.Length;
+                bodyCount == scene.Bodies.Length;
+        }
+        private void GrowFeedStorage(int feeds)
+        {
+            int added = feeds - feedCount, tailStart = bodyCount + feedCount;
+            // Viruses and cosmetic centers follow feed slots in every snapshot.
+            // Move that tail together so growing one feed cannot reset any life.
+            InsertStorageSlots(tailStart, added);
+            Array.Resize(ref feedCorrections, feeds);
+            Array.Resize(ref feedRecoveryOrigins, feeds);
+            Array.Resize(ref feedCorrectionEpochs, feeds);
+            Array.Resize(ref feedRecoveryEpochs, feeds);
+            feedCount = feeds;
+        }
+        private void GrowVirusStorage(int viruses)
+        {
+            // Cosmetic centers follow the virus range in every saved frame.
+            InsertStorageSlots(bodyCount + feedCount + virusCount, viruses - virusCount);
+            virusCount = viruses;
+        }
+        private void InsertStorageSlots(int tailStart, int added)
+        {
+            InsertStorageSlots(ref slots, tailStart, added);
+            if (latestMotions != null) InsertStorageSlots(ref latestMotions, tailStart, added);
+            InsertStorageSlots(ref recoveryOrigins, tailStart, added);
+            InsertStorageSlots(ref recoveryEpochs, tailStart, added);
+            for (int i = 0; i < snapshots.Length; i++)
+                InsertStorageSlots(ref snapshots[i].Poses, tailStart, added);
+        }
+        private static void InsertStorageSlots<T>(ref T[] values, int tailStart, int added)
+        {
+            int tailLength = values.Length - tailStart;
+            Array.Resize(ref values, values.Length + added);
+            Array.Copy(values, tailStart, values, tailStart + added, tailLength);
+            Array.Clear(values, tailStart, added);
         }
         private void EnsureStorage(int bodies, int feeds, int viruses)
         {
@@ -572,6 +700,7 @@ namespace Ball.Network
             int total = bodies + feedCount + viruses + bodies / 16;
             if (slots != null && slots.Length == total) return;
             slots = new Slot[total]; recoveryOrigins = new V2[total]; recoveryEpochs = new uint[total];
+            if (UseLatestOrdinary2D) latestMotions = new LatestMotion[total];
             for (int i = 0; i < snapshots.Length; i++) snapshots[i] = new Snapshot { Poses = new Pose[total] };
         }
         private static V2 Bound(V2 point) { return new V2(Math.Max(0, Math.Min(250, point.X)), Math.Max(0, Math.Min(250, point.Y))); }

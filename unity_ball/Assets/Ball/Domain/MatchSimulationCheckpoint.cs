@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 namespace Ball.Domain
 {
@@ -11,6 +12,9 @@ namespace Ball.Domain
         // Deadlines cannot be migrated from an old snapshot: it contains no
         // split/merge history from which to recover their original meaning.
         public int PhysicsRevision;
+        public int? InteractionSchedule, DecayPolicy;
+        public int? VirusCapacityPolicy;
+        public ulong NextBallOrderKey;
         public bool? FeedStopsAtBoundary;
         public bool? DynamicFeedExpansion;
         public bool? HumanTeammateSupport;
@@ -35,6 +39,7 @@ namespace Ball.Domain
         public V2[] TeamCenters;
         public int[] AuthoritativeBallCounts, SpawnVersions;
         public V2[] Directions, Centers, MovementTargets;
+        public int[] NativePowerRaw;
         public bool[] HumanControlled, AuthoritativeBallCountKnown, AuthoritativeHydrating;
         public float[] RespawnAt, ProtectionUntil, FeedAt;
         public int[] FragmentCounts, CollisionFragmentCounts;
@@ -110,6 +115,10 @@ namespace Ball.Domain
         {
             return new MatchSimulationCheckpoint {
                 PhysicsRevision = MatchSimulation.PhysicsRevision,
+                InteractionSchedule = Config.Interactions==InteractionSchedule.LegacyGlobal?(int?)null:(int)Config.Interactions,
+                DecayPolicy = Config.Decay==DecayPolicy.Legacy?(int?)null:(int)Config.Decay,
+                VirusCapacityPolicy = Config.VirusCapacity==Ball.Domain.VirusCapacityPolicy.Legacy64?(int?)null:(int)Config.VirusCapacity,
+                NextBallOrderKey = Config.Interactions==InteractionSchedule.MainPerBallV1?nextBallOrderKey:0,
                 FeedStopsAtBoundary = Config.FeedStopsAtBoundary,
                 DynamicFeedExpansion = Config.DynamicFeedExpansion,
                 HumanTeammateSupport = Config.HumanTeammateSupport,
@@ -126,6 +135,7 @@ namespace Ball.Domain
                 TeamCenters = (V2[])TeamCenters.Clone(),
                 AuthoritativeBallCounts = (int[])AuthoritativeBallCounts.Clone(),
                 SpawnVersions = (int[])SpawnVersions.Clone(), Directions = (V2[])directions.Clone(),
+                NativePowerRaw = SimulationStateCodec.HasNativePower(nativePowerRaw)?(int[])nativePowerRaw.Clone():null,
                 Centers = (V2[])centers.Clone(), MovementTargets = (V2[])movementTargets.Clone(),
                 HumanControlled = (bool[])humanControlled.Clone(),
                 AuthoritativeBallCountKnown = (bool[])authoritativeBallCountKnown.Clone(),
@@ -151,6 +161,10 @@ namespace Ball.Domain
 
         public void RestoreCheckpoint(MatchSimulationCheckpoint checkpoint)
         {
+            if(checkpoint!=null&&((checkpoint.InteractionSchedule??0)!=(int)Config.Interactions||
+                (checkpoint.DecayPolicy??0)!=(int)Config.Decay||
+                (checkpoint.VirusCapacityPolicy??0)!=(int)Config.VirusCapacity))
+                throw new ArgumentException("Checkpoint physics policies differ from configuration",nameof(checkpoint));
             if(checkpoint!=null&&((checkpoint.IndependentBotTeams==true)!=Config.IndependentBotTeams||
                 (checkpoint.MinimumViruses??8)!=Config.MinimumViruses))
                 throw new ArgumentException("Checkpoint bot/virus rules differ from configuration",nameof(checkpoint));
@@ -163,20 +177,28 @@ namespace Ball.Domain
             if(checkpoint!=null&&checkpoint.FeedStopsAtBoundary.HasValue&&checkpoint.FeedStopsAtBoundary.Value!=Config.FeedStopsAtBoundary)
                 throw new ArgumentException("Checkpoint feed boundary rule differs from configuration",nameof(checkpoint));
             if (checkpoint == null) throw new ArgumentNullException("checkpoint");
+            VirusCapacityRules.ValidateCheckpoint(checkpoint);
+            try
+            {
+                if(checkpoint.NativePowerRaw!=null&&!SimulationStateCodec.ValidateNativePower(checkpoint.NativePowerRaw,Config.Players,checkpoint.HumanControlled))
+                    throw new InvalidDataException("Noncanonical all-raw native steering state");
+            }
+            catch(InvalidDataException e) { throw new ArgumentException("Invalid checkpoint native steering",nameof(checkpoint),e); }
             bool legacyFinished = checkpoint.PhysicsRevision >= 0 && checkpoint.PhysicsRevision < PhysicsRevision &&
                 checkpoint.Phase == (int)MatchPhase.Finished;
             if (checkpoint.PhysicsRevision != PhysicsRevision && !legacyFinished)
                 throw new ArgumentException("Checkpoint physics revision is incompatible with the native scene clock rules", "checkpoint");
             CheckLength(checkpoint.Bodies, Bodies.Length, "Bodies");
+            if(Config.Interactions==InteractionSchedule.MainPerBallV1)
+            {
+                try { SimulationStateCodec.ValidateBallOrder(checkpoint.Bodies,checkpoint.NextBallOrderKey); }
+                catch(InvalidDataException e) { throw new ArgumentException("Invalid checkpoint ball order",nameof(checkpoint),e); }
+            }
             if (checkpoint.Pellets == null || checkpoint.Pellets.Length < Config.FoodCount)
                 throw new ArgumentException("Pellets length does not include static food", "checkpoint");
-            EnsureDynamicFeedCapacity(checkpoint.Pellets.Length - Config.FoodCount);
-            CheckLength(checkpoint.Viruses, Viruses.Length, "Viruses");
-            CheckLength(checkpoint.VirusPrevious, VirusPrevious.Length, "VirusPrevious");
-            CheckLength(checkpoint.VirusVelocity, VirusVelocity.Length, "VirusVelocity");
-            CheckLength(checkpoint.VirusMass, VirusMass.Length, "VirusMass");
-            CheckLength(checkpoint.VirusActive, VirusActive.Length, "VirusActive");
-            CheckLength(checkpoint.VirusGenerations, VirusGenerations.Length, "VirusGenerations");
+            int dynamicCapacity=checkpoint.Pellets.Length-Config.FoodCount;
+            if(dynamicCapacity>MaxNetworkDynamicFeedSlots||(!Config.DynamicFeedExpansion&&dynamicCapacity>LegacyDynamicFeedCapacity))
+                throw new ArgumentException("Checkpoint dynamic feed capacity exceeds its policy",nameof(checkpoint));
             CheckLength(checkpoint.PlayerMass, PlayerMass.Length, "PlayerMass");
             CheckLength(checkpoint.TeamMass, TeamMass.Length, "TeamMass");
             CheckLength(checkpoint.TeamCenters, TeamCenters.Length, "TeamCenters");
@@ -230,15 +252,31 @@ namespace Ball.Domain
                 foreach(int owner in checkpoint.FeedProducerSlots)if(owner< -1||owner>=Config.Players)
                     throw new ArgumentException("Invalid feed producer", "checkpoint");
             }
+            // All candidate validation precedes allocation/installation. Exact
+            // lengths, including inactive history, are part of the physics hash.
+            var restoredPellets=(Pellet[])checkpoint.Pellets.Clone();
+            var restoredProducers=new int[dynamicCapacity];
+            var restoredViruses=(V2[])checkpoint.Viruses.Clone();
+            var restoredPrevious=(V2[])checkpoint.VirusPrevious.Clone();
+            var restoredVelocity=(V2[])checkpoint.VirusVelocity.Clone();
+            var restoredMass=(float[])checkpoint.VirusMass.Clone();
+            var restoredActive=(bool[])checkpoint.VirusActive.Clone();
+            var restoredGenerations=(int[])checkpoint.VirusGenerations.Clone();
+            Pellets=restoredPellets;FeedProducerSlots=restoredProducers;
+            Viruses=restoredViruses;VirusPrevious=restoredPrevious;VirusVelocity=restoredVelocity;
+            VirusMass=restoredMass;VirusActive=restoredActive;VirusGenerations=restoredGenerations;
+            foodGrid.EnsureCapacity(Pellets.Length);EnsureVirusScratchCapacity();
             for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
             if(checkpoint.FeedProducerSlots!=null)Array.Copy(checkpoint.FeedProducerSlots, FeedProducerSlots, checkpoint.FeedProducerSlots.Length);
-            Array.Clear(Pellets, 0, Pellets.Length); Array.Copy(checkpoint.Bodies, Bodies, Bodies.Length); Array.Copy(checkpoint.Pellets, Pellets, checkpoint.Pellets.Length);
-            Array.Copy(checkpoint.Viruses, Viruses, Viruses.Length); Array.Copy(checkpoint.VirusPrevious, VirusPrevious, VirusPrevious.Length);
-            Array.Copy(checkpoint.VirusVelocity, VirusVelocity, VirusVelocity.Length); Array.Copy(checkpoint.VirusMass, VirusMass, VirusMass.Length);
-            Array.Copy(checkpoint.VirusActive, VirusActive, VirusActive.Length); Array.Copy(checkpoint.VirusGenerations, VirusGenerations, VirusGenerations.Length);
+            Array.Copy(checkpoint.Bodies, Bodies, Bodies.Length);
+            nextBallOrderKey=Config.Interactions==InteractionSchedule.MainPerBallV1?checkpoint.NextBallOrderKey:1;
+            if(Config.Interactions==InteractionSchedule.LegacyGlobal)
+                for(int i=0;i<Bodies.Length;i++)Bodies[i].OrderKey=0;
             Array.Copy(checkpoint.PlayerMass, PlayerMass, PlayerMass.Length); Array.Copy(checkpoint.TeamMass, TeamMass, TeamMass.Length);
             Array.Copy(checkpoint.TeamCenters, TeamCenters, TeamCenters.Length); Array.Copy(checkpoint.AuthoritativeBallCounts, AuthoritativeBallCounts, AuthoritativeBallCounts.Length);
             Array.Copy(checkpoint.SpawnVersions, SpawnVersions, SpawnVersions.Length); Array.Copy(checkpoint.Directions, directions, directions.Length);
+            for(int owner=0;owner<nativePowerRaw.Length;owner++)
+                nativePowerRaw[owner]=checkpoint.NativePowerRaw==null?NativeSteeringRules.RawPowerAbsent:checkpoint.NativePowerRaw[owner];
             Array.Copy(checkpoint.Centers, centers, centers.Length); Array.Copy(checkpoint.MovementTargets, movementTargets, movementTargets.Length);
             Array.Copy(checkpoint.HumanControlled, humanControlled, humanControlled.Length);
             Array.Copy(checkpoint.AuthoritativeBallCountKnown, authoritativeBallCountKnown, authoritativeBallCountKnown.Length);

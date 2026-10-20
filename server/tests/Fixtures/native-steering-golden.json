@@ -1,0 +1,1855 @@
+{
+  "source": "Original ARM64 Scene::Move memory reads, no Domain or LUT calculation",
+  "pairs": 36461,
+  "layout": "way 0..360 outer, power 0..100 inner, little-endian int32 powerRaw,xRaw,yRaw",
+  "sha256": "c48f1725a24c351bdb9991a7f75c935df595ccb5a0ebdc58837cc470ca3b9c8b",
+  "source_script_sha256": "faeec63779c82e5dda105669bfc2619fc263ad0eef64d11020f302514d6d6b19",
+  "source_wire_sha256": "231ae8e27af21a54013616513aae82e6f23a5d487cab70c0a8ef20aa6cba7992",
+  "wire_cases": [
+    {
+      "way": 0,
+      "power": 0,
+      "power_raw": 0,
+      "move_vec_raw": [
+        0,
+        0
+      ]
+    },
+    {
+      "way": 0,
+      "power": 1,
+      "power_raw": 10485,
+      "move_vec_raw": [
+        10485,
+        0
+      ]
+    },
+    {
+      "way": 0,
+      "power": 100,
+      "power_raw": 1048500,
+      "move_vec_raw": [
+        1048500,
+        0
+      ]
+    },
+    {
+      "way": 30,
+      "power": 0,
+      "power_raw": 0,
+      "move_vec_raw": [
+        0,
+        0
+      ]
+    },
+    {
+      "way": 30,
+      "power": 1,
+      "power_raw": 10485,
+      "move_vec_raw": [
+        9080,
+        -5243
+      ]
+    },
+    {
+      "way": 30,
+      "power": 100,
+      "power_raw": 1048500,
+      "move_vec_raw": [
+        908027,
+        -524250
+      ]
+    },
+    {
+      "way": 31,
+      "power": 100,
+      "power_raw": 1048500,
+      "move_vec_raw": [
+        898739,
+        -540017
+      ]
+    },
+    {
+      "way": 329,
+      "power": 1,
+      "power_raw": 10485,
+      "move_vec_raw": [
+        8987,
+        5400
+      ]
+    },
+    {
+      "way": 329,
+      "power": 100,
+      "power_raw": 1048500,
+      "move_vec_raw": [
+        898739,
+        540016
+      ]
+    },
+    {
+      "way": 360,
+      "power": 100,
+      "power_raw": 1048500,
+      "move_vec_raw": [
+        0,
+        0
+      ]
+    }
+  ],
+  "motion": {
+    "q": 1048576,
+    "source_hashes": [
+      {
+        "path": "E:\\ballofball\\work\\2026-10-20-feel-parity\\followup-input\\probe_two_fragment_power.py",
+        "sha256": "286b40a5043081b907fe761ef036ee58ec1f771e735b2c40d64cb95b4c1633a9"
+      },
+      {
+        "path": "E:\\ballosballs4.0\\analysis\\2026-10-20-feel-alignment\\scene-runtime.json",
+        "sha256": "6f6481c98b44a0fbcb5430e70effadae7988566b299825e64321c732efd30bb1"
+      },
+      {
+        "path": "E:\\ballosballs4.0\\analysis\\2026-10-20-feel-alignment\\native\\replay_main_order.py",
+        "sha256": "459fccf7e4f753634eebf1aa8f1b1241b3a83202563745be5fc5d30ec2117318"
+      },
+      {
+        "path": "E:\\ballosballs4.0\\analysis\\2026-10-20-feel-alignment\\native\\replay_main_cells.py",
+        "sha256": "2172c3fb50d0acda1a43ab554eda8e7fae57576946e9b7bf3ec489f457d25c53"
+      },
+      {
+        "path": "E:\\ballofball\\work\\network_scene_transport_replay.py",
+        "sha256": "f30d1f9853219b735182fee7791e010d9ecd694f2a6657d7fb7d62110b843b66"
+      }
+    ],
+    "function_hashes": [
+      {
+        "name": "Scene.Move",
+        "rva": "0xa40c8",
+        "size": 172,
+        "sha256": "1a81ef6824634b517f3e224aaf8a32575c682d6a06b417ec80110eece602dab3"
+      },
+      {
+        "name": "Scene.Update",
+        "rva": "0x9e2c0",
+        "size": 352,
+        "sha256": "d4bf9236b4719b87fabb5ea1be165ad1b565c39c2560a8473a73765e721b7e42"
+      },
+      {
+        "name": "Scene.UpdateFeedWheel",
+        "rva": "0x9e420",
+        "size": 3680,
+        "sha256": "07b10af898a443a1451e5b3ddf9aba5fb4fe9a539297d7640200af6b281bc953"
+      },
+      {
+        "name": "Scene.UpdatePlayer",
+        "rva": "0x9f280",
+        "size": 772,
+        "sha256": "f94c602140909c2bc26c4eaef14caec826cd1acb99eaf4e3e07e40d05d969b3a"
+      },
+      {
+        "name": "Scene.TimeAction",
+        "rva": "0x9f584",
+        "size": 1196,
+        "sha256": "c73ad6f38a4f08f9bba48781afe4fceaea5f748e3843cad97b8f74271e6ee0df"
+      },
+      {
+        "name": "Player.Update",
+        "rva": "0xaa66c",
+        "size": 2504,
+        "sha256": "3828672c4534b210e6687609f9cb6eb302a19da79b37c076356a5ba7d7fd9a5f"
+      },
+      {
+        "name": "Player.UpdateScore",
+        "rva": "0xab364",
+        "size": 64,
+        "sha256": "f9667cad82e2a9a46bd3cd2a6abf0a2c25c1d68f4fbefc9c6668b569229f781e"
+      },
+      {
+        "name": "Player.UpdateView",
+        "rva": "0xab0f4",
+        "size": 624,
+        "sha256": "e1437a2501297a22d90050fe4d4b640973955df1657903a22127e5182ea3a93d"
+      },
+      {
+        "name": "BallPlayer.Move",
+        "rva": "0xb17b0",
+        "size": 2988,
+        "sha256": "93f88a78e2378c6fcfceda56f109c570ccc8d0a7a8cac254fd9aca8b5f2acbdc"
+      },
+      {
+        "name": "Player.EatSelfBall",
+        "rva": "0xaa460",
+        "size": 524,
+        "sha256": "92e483b67fc760aec1182cfc466003bf52cf4ecd4cfb6121240f25bfafbbf060"
+      },
+      {
+        "name": "BallPlayer.SetScore",
+        "rva": "0xb4df8",
+        "size": 168,
+        "sha256": "d8766c74bafdfe19853e5b3fa13d482fedf97c1e45e40281bc6cf9dd57876a48"
+      }
+    ],
+    "cases": [
+      {
+        "name": "way360_power100",
+        "input": {
+          "way": 360,
+          "power": 100
+        },
+        "initial": {
+          "balls": [
+            {
+              "pointer": "0x203000",
+              "id": 1,
+              "mass_raw": 52428800,
+              "radius_raw": 1572860,
+              "position_raw": [
+                124780560,
+                131072000
+              ],
+              "velocity_raw": [
+                0,
+                0
+              ],
+              "steering_raw": [
+                0,
+                0
+              ],
+              "last_velocity_raw": [
+                0,
+                0
+              ],
+              "speed_coefficient_raw": 6501179,
+              "owner_pointer": "0x201000",
+              "merge_at_ms": 60000,
+              "flags_0x10c_0x117_hex": "000000000000000000000000",
+              "removed": false
+            },
+            {
+              "pointer": "0x3a6190",
+              "id": 10,
+              "mass_raw": 52428800,
+              "radius_raw": 1572860,
+              "position_raw": [
+                137363440,
+                131072000
+              ],
+              "velocity_raw": [
+                0,
+                0
+              ],
+              "steering_raw": [
+                0,
+                0
+              ],
+              "last_velocity_raw": [
+                0,
+                0
+              ],
+              "speed_coefficient_raw": 6501179,
+              "owner_pointer": "0x201000",
+              "merge_at_ms": 60000,
+              "flags_0x10c_0x117_hex": "000000000000000000000000",
+              "removed": false
+            },
+            {
+              "pointer": "0x204000",
+              "id": 2,
+              "mass_raw": 104857600,
+              "radius_raw": 2186973,
+              "position_raw": [
+                209715200,
+                209715200
+              ],
+              "velocity_raw": [
+                0,
+                0
+              ],
+              "steering_raw": [
+                0,
+                0
+              ],
+              "last_velocity_raw": [
+                0,
+                0
+              ],
+              "speed_coefficient_raw": 5466265,
+              "owner_pointer": "0x202000",
+              "merge_at_ms": 60000,
+              "flags_0x10c_0x117_hex": "000000000000000000000000",
+              "removed": false
+            }
+          ],
+          "player0": {
+            "id": 1,
+            "power_raw": 0,
+            "move_vector_raw": [
+              0,
+              0
+            ],
+            "score_raw": 104857600,
+            "view_fields_0x50_0x68_raw": [
+              123207700,
+              138936300,
+              132644860,
+              129499140
+            ],
+            "movement_target_raw": [
+              131072000,
+              131072000
+            ],
+            "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+            "together_coefficient_raw": 1048576,
+            "movement_coefficient_raw": 1048576,
+            "speed_numerator_raw": 13631488,
+            "radius_exponent_raw": 1048576
+          }
+        },
+        "ticks": [
+          {
+            "tick": 1,
+            "player0": {
+              "id": 1,
+              "power_raw": 1048500,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123245404,
+                138898594,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071999,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  124818264,
+                  131072000
+                ],
+                "velocity_raw": [
+                  1235216,
+                  0
+                ],
+                "steering_raw": [
+                  1048576,
+                  0
+                ],
+                "last_velocity_raw": [
+                  1235216,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137325734,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -1235218,
+                  0
+                ],
+                "steering_raw": [
+                  -1048576,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -1235218,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 2,
+            "player0": {
+              "id": 1,
+              "power_raw": 1048500,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123325352,
+                138818644,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071998,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  124898212,
+                  131072000
+                ],
+                "velocity_raw": [
+                  2235741,
+                  0
+                ],
+                "steering_raw": [
+                  1048576,
+                  0
+                ],
+                "last_velocity_raw": [
+                  2235741,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137245784,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -2235744,
+                  0
+                ],
+                "steering_raw": [
+                  -1048576,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -2235744,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 3,
+            "player0": {
+              "id": 1,
+              "power_raw": 1048500,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123439517,
+                138704477,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071997,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  125012377,
+                  131072000
+                ],
+                "velocity_raw": [
+                  3046164,
+                  0
+                ],
+                "steering_raw": [
+                  1048571,
+                  0
+                ],
+                "last_velocity_raw": [
+                  3046164,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137131617,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -3046169,
+                  0
+                ],
+                "steering_raw": [
+                  -1048571,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -3046169,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 4,
+            "player0": {
+              "id": 1,
+              "power_raw": 1048500,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123581398,
+                138562594,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071996,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  125154258,
+                  131072000
+                ],
+                "velocity_raw": [
+                  3702608,
+                  0
+                ],
+                "steering_raw": [
+                  1048575,
+                  0
+                ],
+                "last_velocity_raw": [
+                  3702608,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  136989734,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -3702616,
+                  0
+                ],
+                "steering_raw": [
+                  -1048576,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -3702616,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 5,
+            "player0": {
+              "id": 1,
+              "power_raw": 1048500,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123745729,
+                138398261,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071995,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  125318589,
+                  131072000
+                ],
+                "velocity_raw": [
+                  4234332,
+                  0
+                ],
+                "steering_raw": [
+                  1048575,
+                  0
+                ],
+                "last_velocity_raw": [
+                  4234332,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  136825401,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -4234341,
+                  0
+                ],
+                "steering_raw": [
+                  -1048576,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -4234341,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 6,
+            "player0": {
+              "id": 1,
+              "power_raw": 1048500,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123928245,
+                138215743,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071994,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  125501105,
+                  131072000
+                ],
+                "velocity_raw": [
+                  4665027,
+                  0
+                ],
+                "steering_raw": [
+                  1048573,
+                  0
+                ],
+                "last_velocity_raw": [
+                  4665027,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  136642883,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -4665038,
+                  0
+                ],
+                "steering_raw": [
+                  -1048574,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -4665038,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 7,
+            "player0": {
+              "id": 1,
+              "power_raw": 1048500,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                124125490,
+                138018496,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071993,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  125698350,
+                  131072000
+                ],
+                "velocity_raw": [
+                  5013890,
+                  0
+                ],
+                "steering_raw": [
+                  1048572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  5013890,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  136445636,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -5013902,
+                  0
+                ],
+                "steering_raw": [
+                  -1048573,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -5013902,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 8,
+            "player0": {
+              "id": 1,
+              "power_raw": 1048500,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                124334665,
+                137809319,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071992,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  125907525,
+                  131072000
+                ],
+                "velocity_raw": [
+                  5296469,
+                  0
+                ],
+                "steering_raw": [
+                  1048574,
+                  0
+                ],
+                "last_velocity_raw": [
+                  5296469,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  136236459,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -5296481,
+                  0
+                ],
+                "steering_raw": [
+                  -1048574,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -5296481,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "way0_power0",
+        "input": {
+          "way": 0,
+          "power": 0
+        },
+        "initial": {
+          "balls": [
+            {
+              "pointer": "0x203000",
+              "id": 1,
+              "mass_raw": 52428800,
+              "radius_raw": 1572860,
+              "position_raw": [
+                124780560,
+                131072000
+              ],
+              "velocity_raw": [
+                0,
+                0
+              ],
+              "steering_raw": [
+                0,
+                0
+              ],
+              "last_velocity_raw": [
+                0,
+                0
+              ],
+              "speed_coefficient_raw": 6501179,
+              "owner_pointer": "0x201000",
+              "merge_at_ms": 60000,
+              "flags_0x10c_0x117_hex": "000000000000000000000000",
+              "removed": false
+            },
+            {
+              "pointer": "0x3a6190",
+              "id": 10,
+              "mass_raw": 52428800,
+              "radius_raw": 1572860,
+              "position_raw": [
+                137363440,
+                131072000
+              ],
+              "velocity_raw": [
+                0,
+                0
+              ],
+              "steering_raw": [
+                0,
+                0
+              ],
+              "last_velocity_raw": [
+                0,
+                0
+              ],
+              "speed_coefficient_raw": 6501179,
+              "owner_pointer": "0x201000",
+              "merge_at_ms": 60000,
+              "flags_0x10c_0x117_hex": "000000000000000000000000",
+              "removed": false
+            },
+            {
+              "pointer": "0x204000",
+              "id": 2,
+              "mass_raw": 104857600,
+              "radius_raw": 2186973,
+              "position_raw": [
+                209715200,
+                209715200
+              ],
+              "velocity_raw": [
+                0,
+                0
+              ],
+              "steering_raw": [
+                0,
+                0
+              ],
+              "last_velocity_raw": [
+                0,
+                0
+              ],
+              "speed_coefficient_raw": 5466265,
+              "owner_pointer": "0x202000",
+              "merge_at_ms": 60000,
+              "flags_0x10c_0x117_hex": "000000000000000000000000",
+              "removed": false
+            }
+          ],
+          "player0": {
+            "id": 1,
+            "power_raw": 0,
+            "move_vector_raw": [
+              0,
+              0
+            ],
+            "score_raw": 104857600,
+            "view_fields_0x50_0x68_raw": [
+              123207700,
+              138936300,
+              132644860,
+              129499140
+            ],
+            "movement_target_raw": [
+              131072000,
+              131072000
+            ],
+            "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+            "together_coefficient_raw": 1048576,
+            "movement_coefficient_raw": 1048576,
+            "speed_numerator_raw": 13631488,
+            "radius_exponent_raw": 1048576
+          }
+        },
+        "ticks": [
+          {
+            "tick": 1,
+            "player0": {
+              "id": 1,
+              "power_raw": 0,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123219011,
+                138924987,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071999,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  124791871,
+                  131072000
+                ],
+                "velocity_raw": [
+                  370562,
+                  0
+                ],
+                "steering_raw": [
+                  314570,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137352127,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -370565,
+                  0
+                ],
+                "steering_raw": [
+                  -314572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 2,
+            "player0": {
+              "id": 1,
+              "power_raw": 0,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123242995,
+                138901001,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071998,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  124815855,
+                  131072000
+                ],
+                "velocity_raw": [
+                  670718,
+                  0
+                ],
+                "steering_raw": [
+                  314571,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137328141,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -670724,
+                  0
+                ],
+                "steering_raw": [
+                  -314572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 3,
+            "player0": {
+              "id": 1,
+              "power_raw": 0,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123277244,
+                138866750,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071997,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  124850104,
+                  131072000
+                ],
+                "velocity_raw": [
+                  913845,
+                  0
+                ],
+                "steering_raw": [
+                  314572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137293890,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -913852,
+                  0
+                ],
+                "steering_raw": [
+                  -314572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 4,
+            "player0": {
+              "id": 1,
+              "power_raw": 0,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123319807,
+                138824184,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071995,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  124892667,
+                  131072000
+                ],
+                "velocity_raw": [
+                  1110777,
+                  0
+                ],
+                "steering_raw": [
+                  314571,
+                  0
+                ],
+                "last_velocity_raw": [
+                  1110777,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137251324,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -1110787,
+                  0
+                ],
+                "steering_raw": [
+                  -314572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -1110787,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 5,
+            "player0": {
+              "id": 1,
+              "power_raw": 0,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123369106,
+                138774883,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071994,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  124941966,
+                  131072000
+                ],
+                "velocity_raw": [
+                  1270292,
+                  0
+                ],
+                "steering_raw": [
+                  314570,
+                  0
+                ],
+                "last_velocity_raw": [
+                  1270292,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137202023,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -1270304,
+                  0
+                ],
+                "steering_raw": [
+                  -314572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -1270304,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 6,
+            "player0": {
+              "id": 1,
+              "power_raw": 0,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123423860,
+                138720127,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071993,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  124996720,
+                  131072000
+                ],
+                "velocity_raw": [
+                  1399500,
+                  0
+                ],
+                "steering_raw": [
+                  314571,
+                  0
+                ],
+                "last_velocity_raw": [
+                  1399500,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137147267,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -1399513,
+                  0
+                ],
+                "steering_raw": [
+                  -314572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -1399513,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 7,
+            "player0": {
+              "id": 1,
+              "power_raw": 0,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123483032,
+                138660952,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071992,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  125055892,
+                  131072000
+                ],
+                "velocity_raw": [
+                  1504159,
+                  0
+                ],
+                "steering_raw": [
+                  314571,
+                  0
+                ],
+                "last_velocity_raw": [
+                  1504159,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137088092,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -1504172,
+                  0
+                ],
+                "steering_raw": [
+                  -314572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -1504172,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "tick": 8,
+            "player0": {
+              "id": 1,
+              "power_raw": 0,
+              "move_vector_raw": [
+                0,
+                0
+              ],
+              "score_raw": 104857600,
+              "view_fields_0x50_0x68_raw": [
+                123545783,
+                138598197,
+                132644860,
+                129499140
+              ],
+              "movement_target_raw": [
+                131071990,
+                131072000
+              ],
+              "flags_and_coefficients_0xb8_0xe7_hex": "0000000000000000000010000000000000001000000000000000d0000000000000001000000000000000000000000000",
+              "together_coefficient_raw": 1048576,
+              "movement_coefficient_raw": 1048576,
+              "speed_numerator_raw": 13631488,
+              "radius_exponent_raw": 1048576
+            },
+            "balls": [
+              {
+                "id": 1,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  125118643,
+                  131072000
+                ],
+                "velocity_raw": [
+                  1588933,
+                  0
+                ],
+                "steering_raw": [
+                  314571,
+                  0
+                ],
+                "last_velocity_raw": [
+                  1588933,
+                  0
+                ]
+              },
+              {
+                "id": 10,
+                "mass_raw": 52428800,
+                "position_raw": [
+                  137025337,
+                  131072000
+                ],
+                "velocity_raw": [
+                  -1588946,
+                  0
+                ],
+                "steering_raw": [
+                  -314572,
+                  0
+                ],
+                "last_velocity_raw": [
+                  -1588946,
+                  0
+                ]
+              },
+              {
+                "id": 2,
+                "mass_raw": 104857600,
+                "position_raw": [
+                  209715200,
+                  209715200
+                ],
+                "velocity_raw": [
+                  0,
+                  0
+                ],
+                "steering_raw": [
+                  0,
+                  0
+                ],
+                "last_velocity_raw": [
+                  0,
+                  0
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

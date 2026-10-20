@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Ball.Network;
 using Ball.Network.V1;
 
 namespace Ball.RoomServer;
@@ -45,12 +46,11 @@ internal sealed class SeparatedInputInbox
                 message.SessionGeneration != slot.SessionGeneration) error = "wrong_session";
             else if (message.SubscriptionGeneration != slot.Subscription || message.BaselineId == 0 || message.BaselineId > slot.Baseline) return;
             else if (frame is null || frame.ControlSeq == 0 || frame.ControlSeq == uint.MaxValue ||
-                frame.Steering is not (SteeringIntent.Stop or SteeringIntent.SetDirection) ||
-                frame.DirectionX < -32767 || frame.DirectionX > 32767 || frame.DirectionY < -32767 || frame.DirectionY > 32767 ||
-                (frame.Steering == SteeringIntent.Stop && (frame.DirectionX != 0 || frame.DirectionY != 0)) ||
+                !NativeInputCodec.TryDecodeControl(frame, out _) ||
+                (frame.NativeSteering is not null && !slot.Peer.SupportsNativeSteering) ||
                 !SceneReplication.IsValidCameraView(frame.CameraView, slot.WorldSize)) error = "invalid_control";
             else if (!slot.Player && (frame.Steering != SteeringIntent.Stop || frame.FeedHeld || frame.CenteredFeed ||
-                frame.TargetRelativeFeed || frame.FeedStreamSeq != 0 || frame.CameraView is null)) error = "spectator_input";
+                frame.TargetRelativeFeed || frame.FeedStreamSeq != 0 || frame.NativeSteering is not null || frame.CameraView is null)) error = "spectator_input";
             else if (frame.ControlSeq > slot.HighestSequence)
             {
                 slot.HighestSequence = frame.ControlSeq;

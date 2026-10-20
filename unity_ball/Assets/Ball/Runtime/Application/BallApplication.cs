@@ -18,7 +18,7 @@ namespace Ball.Runtime
         private GameplayAudio gameplayAudio;
         private readonly GameInput input = new GameInput();
         private readonly NetworkPrediction networkPrediction = new NetworkPrediction();
-        private readonly NetworkPresentation networkPresentation = new NetworkPresentation();
+        private NetworkPresentation networkPresentation = new NetworkPresentation(true);
         private RoomConnection presentationConnection;
         private bool networkSmoothPresentation = true;
         private bool networkOwnedMovementPrediction = true;
@@ -145,6 +145,7 @@ namespace Ball.Runtime
         { if(FindObjectOfType<BallApplication>()==null) new GameObject("BallApplication").AddComponent<BallApplication>(); }
         private void Awake()
         {
+            input.SplitAvailable=HasControlledBall;
             businessEndpoint=DevelopmentServer.Endpoint;
 #if UNITY_ANDROID && !UNITY_EDITOR
             // Android can keep a visible multi-window player updating while it
@@ -212,8 +213,28 @@ namespace Ball.Runtime
         { return new RoomConnectionTicket { Endpoint=ticket.endpoint, UdpEndpoint=ticket.udpEndpoint,
             Ticket=ticket.ticket, RoomId=ticket.roomId, RoomGeneration=ticket.roomGeneration }; }
         private static double NetworkNowSeconds { get { return System.Diagnostics.Stopwatch.GetTimestamp()/(double)System.Diagnostics.Stopwatch.Frequency; } }
+        private bool HasControlledBall()
+        {
+            Body[] bodies;
+            int owner;
+            if(roomConnection!=null)
+            {
+                if(!roomConnection.Scene.Ready)return false;
+                bodies=roomConnection.Scene.Bodies;owner=roomConnection.Scene.ControlledSlot;
+            }
+            else
+            {
+                bodies=Match==null?null:Match.Bodies;owner=0;
+            }
+            if(bodies==null||owner<0)return false;
+            for(int i=0;i<bodies.Length;i++)
+                if(bodies[i].Active&&bodies[i].Owner==owner)return true;
+            return false;
+        }
         private void BindNetworkPresentation(RoomConnection connection)
         {
+            input.SplitAvailable=HasControlledBall;
+            bool changed=!ReferenceEquals(presentationConnection,connection);
             if(presentationConnection!=null)
             {
                 presentationConnection.SceneCommitted-=CaptureNetworkScene;
@@ -221,8 +242,11 @@ namespace Ball.Runtime
                 presentationConnection.SplitSubmitted-=CapturePredictionSplit;
                 presentationConnection.InputProcessed-=CaptureFeedClickResult;
             }
-            input.FeedClicksEnabled=false;
-            if(connection!=null)input.FeedClicksEnabled=connection.FeedClicksEnabled;
+            input.FeedClicksEnabled=connection==null||connection.FeedClicksEnabled;
+            if(changed)input.BeginFeedClickSession();
+            input.UseSubmittedSteeringForSplits=connection!=null&&connection.IndependentControlsEnabled;
+            input.NativeSteeringEnabled=connection==null||connection.NativeSteeringEnabled;
+            if(changed)input.SetSubmittedSteering(new PlayerCommand());
             presentationConnection=connection; networkPresentation.Reset(); networkPrediction.Owned.Reset();
             input.FastHeldFeed=connection==null||connection.HeldFeed80Enabled;
             networkPrediction.Owned.HeldFeed80=connection!=null&&connection.HeldFeed80Enabled;
@@ -237,7 +261,11 @@ namespace Ball.Runtime
         private void CaptureFeedClickResult(Ball.Network.V1.InputResult result)
         {if(result.FeedClickBorn&&Route==AppRoute.Gameplay&&!applicationPaused&&applicationFocused)gameplayAudio.ConfirmFeedClick();}
         private void CapturePredictionControl(Ball.Network.V1.ControlFrame control)
-        { networkPrediction.Owned.Submit(control, NetworkNowSeconds); }
+        {
+            if(!NativeInputCodec.TryDecodeControl(control,out PlayerCommand command))return;
+            input.SetSubmittedSteering(command);
+            networkPrediction.Owned.Submit(control, NetworkNowSeconds);
+        }
         private void CapturePredictionSplit(Ball.Network.V1.SplitFrame split)
         { networkPrediction.Owned.Submit(split, NetworkNowSeconds); }
         private void CaptureNetworkScene(ReplicatedScene scene, double arrivedAt)
@@ -245,6 +273,9 @@ namespace Ball.Runtime
             if(roomConnection!=null&&ReferenceEquals(scene,roomConnection.Scene)) gameplayAudio?.ObserveNetwork(scene);
             if(networkSmoothPresentation && roomConnection!=null && ReferenceEquals(scene,roomConnection.Scene))
             {
+                bool ordinary2D=!AppearanceSettings.ThreeDimensional;
+                if(networkPresentation.UseLatestOrdinary2D!=ordinary2D)
+                    networkPresentation=new NetworkPresentation(ordinary2D);
                 networkPresentation.Capture(scene,arrivedAt);
                 networkPrediction.Owned.Capture(scene,arrivedAt,roomConnection.HasRoundTripSample ? roomConnection.RoundTripMillis/1000.0 : 0);
             }
@@ -257,7 +288,7 @@ namespace Ball.Runtime
             pendingHomeNetworkMode=null;
             NewNetworkPage(); ReleaseMatch(); Route=AppRoute.Home;
             ui.Home(ShowModes,()=> { if(business!=null&&business.LoggedIn) RestoreNetworkSession(); else ShowNetworkAuth(false); },
-                mode=>StartMatch(new MatchConfig(mode,duration:mode==GameMode.Practice?900:720,players:mode==GameMode.Teams?TeamRules.TeamCount*TeamRules.MaxMembersPerTeam:MatchConfig.MaxFreePlayers,playerStartMass:Debug.isDebugBuild?1000:100)),ShowNetworkFriends,
+                mode=>StartMatch(new MatchConfig(mode,duration:mode==GameMode.Practice?900:720,players:mode==GameMode.Teams?TeamRules.TeamCount*TeamRules.MaxMembersPerTeam:MatchConfig.MaxFreePlayers,playerStartMass:Debug.isDebugBuild?1000:100,interactions:InteractionSchedule.MainPerBallV1,decay:DecayPolicy.SporeFloor30,virusCapacity:VirusCapacityPolicy.ExpandBlocks64V1)),ShowNetworkFriends,
                 business!=null&&business.LoggedIn ? business.Session.account.username : null,
                 ()=> { if(business!=null&&business.LoggedIn) ShowOwnNetworkProfile(); else ShowNetworkAuth(false); },
                 ()=>StartHomeNetworkMatch(GameMode.Free),StartHomeNetworkMatch,ShowNetworkFans,StartTrainingCamp);
@@ -806,11 +837,18 @@ namespace Ball.Runtime
         { return Mathf.Clamp(Mathf.RoundToInt(value*32767f),-32767,32767); }
         private static bool SameDirection(V2 a,V2 b)
         { return QuantizeDirection(a.X)==QuantizeDirection(b.X)&&QuantizeDirection(a.Y)==QuantizeDirection(b.Y); }
+        private bool NetworkDirectionChanged(PlayerCommand command)
+        {
+            if(!hasLastNetworkCommand||command.HasNativeSteering!=lastNetworkCommand.HasNativeSteering)return true;
+            return (command.HasNativeSteering
+                ? command.NativeWay!=lastNetworkCommand.NativeWay||command.NativePower!=lastNetworkCommand.NativePower
+                : !SameDirection(command.Direction,lastNetworkCommand.Direction))||
+                command.KeepLastDirection!=lastNetworkCommand.KeepLastDirection;
+        }
         private void SubmitNetworkCommandIfChanged(PlayerCommand command,bool force=false)
         {
             double now=Time.realtimeSinceStartupAsDouble;
-            bool directionChanged=!hasLastNetworkCommand||!SameDirection(command.Direction,lastNetworkCommand.Direction)||
-                command.KeepLastDirection!=lastNetworkCommand.KeepLastDirection;
+            bool directionChanged=NetworkDirectionChanged(command);
             bool stateChanged=!hasLastNetworkCommand||command.Feed!=lastNetworkCommand.Feed||
                 command.CenteredFeed!=lastNetworkCommand.CenteredFeed||
                 command.TargetRelativeFeed!=lastNetworkCommand.TargetRelativeFeed||
@@ -823,6 +861,22 @@ namespace Ball.Runtime
             roomConnection.Submit(command);
             command.Split=false;command.FeedClick=false;
             lastNetworkCommand=command;hasLastNetworkCommand=true;lastNetworkCommandSentAt=now;
+        }
+
+        private PlayerCommand WithSubmittedMovement(PlayerCommand command)
+        {
+            // Action and held-state edges must not send a newer joystick sample
+            // before the movement clock admits it.
+            command.Direction=lastNetworkCommand.Direction;
+            command.KeepLastDirection=lastNetworkCommand.KeepLastDirection;
+            command.HasNativeSteering=lastNetworkCommand.HasNativeSteering;
+            command.NativeWay=lastNetworkCommand.NativeWay;command.NativePower=lastNetworkCommand.NativePower;
+            if(!command.FeedClick)
+            {
+                command.CenteredFeed=lastNetworkCommand.CenteredFeed;
+                command.TargetRelativeFeed=lastNetworkCommand.TargetRelativeFeed;
+            }
+            return command;
         }
 
         private async void PollNetworkRoom()
@@ -913,23 +967,23 @@ namespace Ball.Runtime
             finally { reconnecting=false; }
         }
         public void ShowModes()
-        { NewNetworkPage(); ReleaseMatch(); Route=AppRoute.ModeSelect; ui.Modes(mode=>StartMatch(new MatchConfig(mode,duration:mode==GameMode.Practice?900:720,players:mode==GameMode.Teams?TeamRules.TeamCount*TeamRules.MaxMembersPerTeam:MatchConfig.MaxFreePlayers,playerStartMass:Debug.isDebugBuild?1000:100)),ShowHome); }
+        { NewNetworkPage(); ReleaseMatch(); Route=AppRoute.ModeSelect; ui.Modes(mode=>StartMatch(new MatchConfig(mode,duration:mode==GameMode.Practice?900:720,players:mode==GameMode.Teams?TeamRules.TeamCount*TeamRules.MaxMembersPerTeam:MatchConfig.MaxFreePlayers,playerStartMass:Debug.isDebugBuild?1000:100,interactions:InteractionSchedule.MainPerBallV1,decay:DecayPolicy.SporeFloor30,virusCapacity:VirusCapacityPolicy.ExpandBlocks64V1)),ShowHome); }
         public void StartMatch(MatchConfig config) {StartLocalMatch(config,false);}
         private void StartLocalMatch(MatchConfig config,bool training)
         {
-            NewNetworkPage(); ReleaseMatch();trainingCamp=training;Match=new MatchSimulation(config); if(Debug.isDebugBuild) Match.DebugTrace=message=>Debug.Log(message); worldRenderer=new WorldRenderer();
+            NewNetworkPage(); ReleaseMatch();input.BeginFeedClickSession();trainingCamp=training;Match=new MatchSimulation(config); if(Debug.isDebugBuild) Match.DebugTrace=message=>Debug.Log(message); worldRenderer=new WorldRenderer();
             gameplayAudio?.ObserveLocal(Match);
             worldRenderer.CullFood=!fullFood;
             if(Debug.isDebugBuild) Debug.Log("BALL_CONFIG mode="+config.Mode+" players="+config.Players+" teams="+config.TeamCount+" food_culling="+worldRenderer.CullFood+" benchmark="+benchmark);
             Route=AppRoute.Gameplay; clock.Reset(); hudTime=0; nextAILog=10;
             if(trainingCamp)ui.TrainingGameplay(input,TogglePause,ResetTrainingScore,ClearTrainingFragments,AddTrainingBall,ShowHome);
             else ui.Gameplay(input,TogglePause);
-            worldRenderer.Render(Match,1,1); ui.UpdateHud(Match,60,0);
+            worldRenderer.RenderAtGameTime(Match,1,1,Time.time); ui.UpdateHud(Match,60,0);
         }
         public void StartSceneMatch(GameMode mode, SceneRoster roster)
         {
             if (roster == null) throw new ArgumentNullException("roster");
-            StartMatch(new MatchConfig(mode, sceneRoster: roster));
+            StartMatch(new MatchConfig(mode, sceneRoster: roster, interactions:InteractionSchedule.MainPerBallV1,decay:DecayPolicy.SporeFloor30,virusCapacity:VirusCapacityPolicy.ExpandBlocks64V1));
         }
         public void TogglePause()
         {
@@ -943,6 +997,39 @@ namespace Ball.Runtime
         {
             if(Match==null||Match.Result==null) return;
             LastResult=Match.Result; ReleaseMatch(); Route=AppRoute.Result; ui.Result(LastResult,ShowHome);
+        }
+        private void FixedUpdate()
+        {
+            if(Route!=AppRoute.Gameplay||applicationPaused||networkSpectator||ui==null||
+                roomConnection==null||!roomConnection.IsConnected||!roomConnection.Scene.Ready||roomConnection.Failure!=null)return;
+            PlayerCommand command=ui.HasSettings?input.SteeringOnlyCommand():input.CurrentCommand();
+            if(networkHeartbeat>ControlSettings.JoystickResponseInterval)
+            {
+                bool submittedAction=false;
+                if(!roomConnection.IndependentControlsEnabled&&!ui.HasSettings)
+                {
+                    PlayerCommand action;
+                    while(input.TryConsumeAction(out action))
+                    {
+                        // Legacy input has one direction for steering and split.
+                        // Admit both from this fixed-step sample together.
+                        action.Direction=command.Direction;action.KeepLastDirection=command.KeepLastDirection;
+                        action.CenteredFeed=command.CenteredFeed;action.TargetRelativeFeed=command.TargetRelativeFeed;
+                        action.Feed=command.Feed;action.FastHeldFeed=command.FastHeldFeed;action.SplitRatio=command.SplitRatio;
+                        action.HasSplitDirection=false;action.SplitDirection=new V2();
+                        SubmitNetworkCommandIfChanged(action);submittedAction=true;
+                    }
+                }
+                if(submittedAction)networkHeartbeat=0;
+                else if(NetworkDirectionChanged(command))
+                {
+                    SubmitNetworkCommandIfChanged(command);
+                    networkHeartbeat=0;
+                }
+            }
+            // GameCoreCenter.SendMove checks before advancing; unchanged
+            // steering retains credit for the next changed sample.
+            networkHeartbeat+=Time.fixedDeltaTime;
         }
         private void Update()
         {
@@ -970,7 +1057,7 @@ namespace Ball.Runtime
                 if((networkFriendsVisible||networkInvitesVisible)&&!networkOperation&&now>=nextSocialPoll)
                 { nextSocialPoll=now+5; if(networkFriendsVisible) RefreshNetworkFriends(true); else RefreshNetworkInvites(true); }
             }
-            if(Route==AppRoute.Splash) { splashTime+=Time.unscaledDeltaTime;ui.UpdateLaunch(splashTime); if(splashTime>=1.2f&&!startupSessionChecked&&startupAssetsComplete) { startupSessionChecked=true; if(benchmark) StartMatch(new MatchConfig(GameMode.Free,playerStartMass:16000)); else RestoreSavedLogin(); } return; }
+            if(Route==AppRoute.Splash) { splashTime+=Time.unscaledDeltaTime;ui.UpdateLaunch(splashTime); if(splashTime>=1.2f&&!startupSessionChecked&&startupAssetsComplete) { startupSessionChecked=true; if(benchmark) StartMatch(new MatchConfig(GameMode.Free,playerStartMass:16000,interactions:InteractionSchedule.MainPerBallV1,decay:DecayPolicy.SporeFloor30,virusCapacity:VirusCapacityPolicy.ExpandBlocks64V1)); else RestoreSavedLogin(); } return; }
             if(Route!=AppRoute.Gameplay)
             {
                 if(networkPersistenceEnabled&&!applicationPaused&&applicationFocused&&ui.HomeVisible&&!homeProbeRunning&&now>=nextHomeProbe)
@@ -1026,25 +1113,18 @@ namespace Ball.Runtime
                 }
                 if(ui.HasSettings)
                 {
-                    networkHeartbeat+=Time.unscaledDeltaTime;
-                    float interval=ControlSettings.JoystickResponseCadence;
-                    if(networkHeartbeat>=interval)
-                    {
-                        networkHeartbeat%=interval;
-                        PlayerCommand steering=input.SteeringOnlyCommand();
-                        SubmitNetworkCommandIfChanged(steering);
-                    }
+                    SubmitNetworkCommandIfChanged(WithSubmittedMovement(input.SteeringOnlyCommand()));
                 }
                 else
                 {
                     input.FastHeldFeed=roomConnection.HeldFeed80Enabled;input.FeedClicksEnabled=roomConnection.FeedClicksEnabled;input.Poll();
-                    networkHeartbeat+=Time.unscaledDeltaTime;
-                    float interval=ControlSettings.JoystickResponseCadence;
-                    if(networkHeartbeat>=interval)
+                    SubmitNetworkCommandIfChanged(WithSubmittedMovement(input.CurrentCommand()));
+                    PlayerCommand action;
+                    while(roomConnection.IndependentControlsEnabled&&input.TryConsumeAction(out action))
                     {
-                        networkHeartbeat%=interval;
-                        PlayerCommand command=input.Consume(worldRenderer.Camera,worldRenderer.PlayerCenter);
-                        SubmitNetworkCommandIfChanged(command);
+                        action=WithSubmittedMovement(action);
+                        action.Feed=lastNetworkCommand.Feed;action.FastHeldFeed=lastNetworkCommand.FastHeldFeed;
+                        roomConnection.SubmitAction(action);
                     }
                 }
                 stopwatch.Restart();
@@ -1056,8 +1136,8 @@ namespace Ball.Runtime
                     networkPrediction.Owned.Advance(networkNow);
                 }
                 worldRenderer.SetMovementIndicator(networkSpectator||ui.HasSettings?-1:scene.ControlledSlot,input.PresentationDirection);
-                worldRenderer.Render(scene,Mathf.Clamp01((now-sceneArrivedAt)/interpolationSpan),Time.unscaledDeltaTime,scene.ObservedSlot,
-                    networkSpectator ? null : networkPrediction,networkSmoothPresentation ? networkPresentation : null);
+                worldRenderer.RenderAtGameTime(scene,Mathf.Clamp01((now-sceneArrivedAt)/interpolationSpan),Time.unscaledDeltaTime,scene.ObservedSlot,
+                    networkSpectator ? null : networkPrediction,networkSmoothPresentation ? networkPresentation : null,Time.time);
                 ui.UpdateTeammateDirections(scene,worldRenderer,scene.ObservedSlot);
                 // Rendering may smooth/lead both the camera center and zoom.
                 // Send that actual final view on the next independent control,
@@ -1115,7 +1195,7 @@ namespace Ball.Runtime
             }
             stopwatch.Stop(); float simulationMs=(float)stopwatch.Elapsed.TotalMilliseconds; if(steps>0) measuredMs=simulationMs/steps;
             if(Match.Phase==MatchPhase.Finished) { ShowResult(); return; }
-            stopwatch.Restart();worldRenderer.SetMovementIndicator(0,input.PresentationDirection); worldRenderer.Render(Match,clock.Alpha,Time.unscaledDeltaTime); stopwatch.Stop();
+            stopwatch.Restart();worldRenderer.SetMovementIndicator(0,input.PresentationDirection); worldRenderer.RenderAtGameTime(Match,clock.Alpha,Time.unscaledDeltaTime,Time.time); stopwatch.Stop();
             ui.UpdateTeammateDirections(Match,worldRenderer,0);
             if(Debug.isDebugBuild) metrics.Add(Time.unscaledDeltaTime,simulationMs,(float)stopwatch.Elapsed.TotalMilliseconds,Match.Tick,worldRenderer.ActiveBodies,worldRenderer.FoodMeshRebuilds);
             if(benchmark&&Application.platform!=RuntimePlatform.Android)

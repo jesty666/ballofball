@@ -394,6 +394,8 @@ namespace Ball.Runtime
         {
             Render(simulation, alpha, delta, 0, null);
         }
+        public void RenderAtGameTime(IMatchReadModel simulation, float alpha, float delta, float gameTime)
+        { RenderAtGameTime(simulation,alpha,delta,0,null,null,gameTime); }
         private int observedOwner;
         private int[] renderedGenerations;
         private uint[] renderedPresentationEpochs;
@@ -462,13 +464,23 @@ namespace Ball.Runtime
         { Render(simulation, alpha, delta, owner, prediction, null); }
         public void Render(IMatchReadModel simulation, float alpha, float delta, int owner, NetworkPrediction prediction,
             NetworkPresentation presentation)
+        { RenderCore(simulation,alpha,delta,owner,prediction,presentation,false,0); }
+        public void RenderAtGameTime(IMatchReadModel simulation, float alpha, float delta, int owner, NetworkPrediction prediction,
+            NetworkPresentation presentation, float gameTime)
+        { RenderCore(simulation,alpha,delta,owner,prediction,presentation,true,gameTime); }
+        private void RenderCore(IMatchReadModel simulation, float alpha, float delta, int owner, NetworkPrediction prediction,
+            NetworkPresentation presentation, bool useGameTime, float gameTime)
         {
             if(owner<0||owner>=simulation.Config.Players) throw new System.ArgumentOutOfRangeException("owner");
             compassPresentation=presentation;
             TeamPresentation.Bind(simulation);
             if(observedOwner!=owner) { observedOwner=owner; playerWasAlive=false; }
             if(threeDimensional!=AppearanceSettings.ThreeDimensional) ApplyAppearance();
+            float animationDelta=Mathf.Max(0,delta);
             alpha=Mathf.Clamp01(alpha); delta=Mathf.Clamp(delta,0,.1f);
+            // DrawCircle's deadline follows the game clock independently of
+            // the bounded motion/prediction step used by this renderer.
+            float radiusDelta=threeDimensional?delta:animationDelta;
             if(prediction!=null) prediction.Advance(delta);
             if(positions==null||positions.Length!=simulation.Bodies.Length)
             {
@@ -486,6 +498,7 @@ namespace Ball.Runtime
             System.Array.Copy(visualStates,owner*16,previousOwnedVisualStates,0,16);
             System.Array.Copy(renderedStableIdentities,owner*16,previousOwnedStableIdentities,0,16);
             bool offlineSpawned=spawnVersion!=simulation.SpawnVersions[owner]||!playerWasAlive;
+            float minimumAnimatedRadiusChange=Camera.orthographicSize*.00125f;
             for(int i=0;i<simulation.Bodies.Length;i++)
             {
                 drawnBodies[i]=false;
@@ -548,15 +561,20 @@ namespace Ball.Runtime
                 positions[i]=point; presentedBodies[i]=body;
                 presentedSpawnVersions[i]=presentedSpawn; presentedBirthTimes[i]=bornAt;
                 renderedGenerations[i]=body.Generation;
+                if(presentation!=null&&presentation.UseLatestOrdinary2D&&renderedStableIdentities[i]==0&&
+                    renderedPresentationEpochs[i]!=presentationEpoch)
+                    visualStates[i]=new BodyVisualState();
                 renderedPresentationEpochs[i]=presentationEpoch;
                 if(renderedStableIdentities[i]!=0)
                 {
                     visualStates[i]=new BodyVisualState();
                     for(int old=0;old<16;old++) if(previousOwnedStableIdentities[old]==renderedStableIdentities[i])
                     { visualStates[i]=previousOwnedVisualStates[old]; break; }
-                    radii[i]=visualStates[i].Advance(renderedStableIdentities[i],body.Mass,delta);
                 }
-                else radii[i]=visualStates[i].Advance(body.Generation,body.Mass,delta);
+                ulong visualIdentity=renderedStableIdentities[i]!=0?renderedStableIdentities[i]:(ulong)(uint)body.Generation;
+                radii[i]=useGameTime&&!threeDimensional
+                    ?visualStates[i].AdvanceAt(visualIdentity,body.Mass,gameTime,minimumAnimatedRadiusChange)
+                    :visualStates[i].Advance(visualIdentity,body.Mass,radiusDelta,minimumAnimatedRadiusChange);
                 order[bodyCount++]=i;
             }
             // Stable layer order prevents slot reuse from shuffling transparent overlap.
@@ -632,11 +650,11 @@ namespace Ball.Runtime
                 }
                 else
                 {
-                    // CameraFollow.Update2D + BOBGameData.UpdateTime: one
-                    // per-render-frame Lerp, Clamp01(delta * 5), no zoom snap
-                    // threshold or retained maximum from previous snapshots.
+                    // DeltaTime5 uses the full render frame, independently of
+                    // the bounded motion step above. Retain 3D's prior timing.
+                    float cameraDelta=threeDimensional?delta:animationDelta;
                     if(Mathf.Abs(size-Camera.orthographicSize)>.01f)
-                        Camera.orthographicSize=Mathf.Lerp(Camera.orthographicSize,size,Mathf.Clamp01(delta*5f));
+                        Camera.orthographicSize=Mathf.Lerp(Camera.orthographicSize,size,Mathf.Clamp01(cameraDelta*5f));
                     // Ordinary CameraFollow.Update2D assigns the enclosing
                     // center directly; positions are already presentation samples.
                     Camera.transform.position=target;

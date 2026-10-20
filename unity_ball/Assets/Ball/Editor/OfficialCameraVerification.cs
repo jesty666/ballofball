@@ -21,6 +21,7 @@ namespace Ball.Editor
             try
             {
                 GameplayRegression.VerifyCameraOnly();
+                VerifyOrdinaryZoomFrames();
                 VerifyNetworkView(FixtureDirectory());
                 VerifyFeedJitter(FixtureDirectory());
                 Debug.Log("OFFICIAL_CAMERA_VERIFICATION PASS direct_sample_center mass_pulse_radius_filter coefficient_wire pre_nonlinear_scale capped_smooth_zoom");
@@ -30,6 +31,78 @@ namespace Ball.Editor
                 Debug.LogException(error);
                 if(Application.isBatchMode)EditorApplication.Exit(1);
                 throw;
+            }
+        }
+
+        [Serializable] private sealed class ZoomFrameReport
+        {
+            public bool passed;
+            public int checks;
+            public float maxOrdinaryError,maxLegacy3DError;
+            public ZoomFrameRow[] frames;
+            public string source="CameraFollow.Update2D method 0x0250: strict .01 gate and Mathf.Lerp; BOBGameData.UpdateTime method 0x0213: Clamp01(Time.deltaTime*5). Ordinary 2D uses the full render delta; 3D retains this project's historical bounded delta.";
+        }
+        [Serializable] private sealed class ZoomFrameRow
+        { public bool threeDimensional,expanding;public float delta,before,target,actual,expected,error; }
+
+        public static void VerifyOrdinaryZoomFrames()
+        {
+            var report=new ZoomFrameReport();
+            var rows=new System.Collections.Generic.List<ZoomFrameRow>();
+            string[] keys={"appearance.3d","camera.smoothRespawn"};
+            var saved=new int?[keys.Length];
+            for(int i=0;i<keys.Length;i++)saved[i]=PlayerPrefs.HasKey(keys[i])?PlayerPrefs.GetInt(keys[i]):(int?)null;
+            try
+            {
+                AppearanceSettings.SmoothRespawn=false;
+                foreach(bool threeDimensional in new[]{false,true})
+                foreach(bool expanding in new[]{false,true})
+                foreach(float delta in new[]{-.02f,0f,1f/144f,1f/60f,.1f,.12f,.2f,.32f})
+                {
+                    AppearanceSettings.ThreeDimensional=threeDimensional;
+                    var sim=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,minimumViruses:0));
+                    Array.Clear(sim.Bodies,0,sim.Bodies.Length);
+                    sim.Bodies[0]=new Body{Active=true,Owner=0,Generation=1,Mass=900,Position=new V2(125,125),Previous=new V2(125,125)};
+                    sim.Bodies[1]=new Body{Active=true,Owner=0,Generation=2,Mass=25,
+                        Position=new V2(125,expanding?142:158),Previous=new V2(125,expanding?142:158)};
+                    using(var renderer=new WorldRenderer())
+                    {
+                        renderer.Camera.aspect=16f/9f;renderer.Render(sim,1,1f/60f);
+                        float before=renderer.Camera.orthographicSize;
+                        sim.Bodies[1].Position=sim.Bodies[1].Previous=new V2(125,expanding?158:142);
+                        float bottom=125-BodyVisualState.DisplayRadius(900);
+                        float top=sim.Bodies[1].Position.Y+BodyVisualState.DisplayRadius(25);
+                        float extent=(top-bottom)*.5f;
+                        float target=Mathf.Min(extent*Mathf.Max(8/Mathf.Sqrt(extent),1.5f),100);
+                        float coefficient=Mathf.Clamp01((threeDimensional?Mathf.Clamp(delta,0,.1f):Mathf.Max(0,delta))*5);
+                        float expected=Mathf.Lerp(before,target,coefficient);
+                        renderer.Render(sim,1,delta);
+                        var row=new ZoomFrameRow{threeDimensional=threeDimensional,expanding=expanding,
+                            delta=delta,before=before,target=target,expected=expected,actual=renderer.Camera.orthographicSize};
+                        row.error=Mathf.Abs(row.actual-row.expected);rows.Add(row);report.checks++;
+                        if(threeDimensional)report.maxLegacy3DError=Mathf.Max(report.maxLegacy3DError,row.error);
+                        else report.maxOrdinaryError=Mathf.Max(report.maxOrdinaryError,row.error);
+                        Check(Mathf.Abs(renderer.Camera.transform.position.y-(top+bottom)*.5f)<.0001f,
+                            "Zoom frame test delayed the enclosing view center");report.checks++;
+                        renderer.Camera.orthographicSize=target+.005f;
+                        renderer.Render(sim,1,.2f);
+                        Check(Mathf.Abs(renderer.Camera.orthographicSize-(target+.005f))<.00001f,
+                            "Ordinary camera lost the official .01 zoom gate");report.checks++;
+                    }
+                }
+                report.frames=rows.ToArray();
+                report.passed=report.maxOrdinaryError<.0001f&&report.maxLegacy3DError<.0001f;
+                Check(report.passed,"Ordinary zoom differs from full render delta: max_error="+report.maxOrdinaryError);
+                Debug.Log("OFFICIAL_CAMERA_FRAME_DELTA PASS checks="+report.checks+" ordinary_full_delta legacy_3d_bounded strict_zoom_gate");
+            }
+            finally
+            {
+                report.frames=rows.ToArray();
+                for(int i=0;i<keys.Length;i++)
+                {if(saved[i].HasValue)PlayerPrefs.SetInt(keys[i],saved[i].Value);else PlayerPrefs.DeleteKey(keys[i]);}
+                PlayerPrefs.Save();
+                string directory=FixtureDirectory();Directory.CreateDirectory(directory);
+                File.WriteAllText(Path.Combine(directory,"camera-frame-delta.json"),JsonUtility.ToJson(report,true));
             }
         }
 

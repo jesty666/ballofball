@@ -27,6 +27,7 @@ namespace Ball.Runtime
             public bool manualPlay,connected,usesUdp,ownedMovementPrediction,ownedActionPrediction;
             public string route,roomId;
             public int controlledSlot;
+            public int interactionSchedule,decayPolicy;
             public uint serverTick;
         }
         [Serializable] private sealed class Distribution {
@@ -48,6 +49,7 @@ namespace Ball.Runtime
             public bool ownedActionPrediction;
             public long claimedActionVisuals;
             public bool packedOwnedPhysics;
+            public int interactionSchedule,decayPolicy;
             public int ownedMovementPredictionFrames;
             public long submittedControls,processedControls,rejectedControls;
             public int controlSamples;
@@ -319,7 +321,8 @@ namespace Ball.Runtime
                         manualPlay=true,route=app.Route.ToString(),roomId=connection.Scene.RoomId,
                         connected=connection.IsConnected,usesUdp=connection.UsesUdp,
                         ownedMovementPrediction=connection.OwnedPredictionEnabled,ownedActionPrediction=connection.ActionBirthsEnabled,
-                        controlledSlot=connection.Scene.ControlledSlot,serverTick=connection.Scene.ServerTick
+                        controlledSlot=connection.Scene.ControlledSlot,serverTick=connection.Scene.ServerTick,
+                        interactionSchedule=(int)connection.Scene.Config.Interactions,decayPolicy=(int)connection.Scene.Config.Decay
                     },true));
                     Debug.Log("BALL_NETWORK_PROFILE MANUAL_READY");
                     return;
@@ -570,6 +573,8 @@ namespace Ball.Runtime
                 ownedMovementPrediction=connection?.OwnedPredictionEnabled??false,ownedMovementPredictionFrames=ownedMovementPredictionFrames,
                 ownedActionPrediction=connection?.ActionBirthsEnabled??false,claimedActionVisuals=app.ProfileClaimedActionVisuals,
                 packedOwnedPhysics=connection?.PackedOwnedPhysicsEnabled??false,
+                interactionSchedule=(int)(connection?.Scene.Config?.Interactions??Ball.Domain.InteractionSchedule.LegacyGlobal),
+                decayPolicy=(int)(connection?.Scene.Config?.Decay??Ball.Domain.DecayPolicy.Legacy),
                 wifiLockHeld=app.NetworkWifiLockHeld,wifiLockMode=app.NetworkWifiLockMode,
                 udpTrafficClass=connection?.UdpTrafficClass??0,
                 udpFastRetransmissions=connection?.UdpFastRetransmissions??0,udpRtoMillis=connection?.UdpRetryTimeoutMillis??0,

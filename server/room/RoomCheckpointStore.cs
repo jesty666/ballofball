@@ -19,7 +19,7 @@ public sealed class RoomCheckpointEnvelope
 
 public sealed class RoomCheckpointStore : IAsyncDisposable
 {
-    public const int CurrentFormatVersion = 2;
+    public const int CurrentFormatVersion = 4;
     private sealed record PendingWrite(RoomCheckpointEnvelope Envelope, long Revision, long EnqueuedAt);
     private sealed record Waiter(long Revision, TaskCompletionSource<bool> Completion);
     private readonly string directory;
@@ -74,13 +74,15 @@ public sealed class RoomCheckpointStore : IAsyncDisposable
                 try
                 {
                     var envelope = JsonSerializer.Deserialize<RoomCheckpointEnvelope>(File.ReadAllText(path), json);
-                    if (envelope is null || envelope.FormatVersion is not (1 or CurrentFormatVersion) ||
+                    if (envelope is null || envelope.FormatVersion is not (1 or 2 or 3 or CurrentFormatVersion) ||
                         envelope.Spec is null || envelope.Checkpoint is null || string.IsNullOrWhiteSpace(envelope.Spec.RoomId) ||
-                        (envelope.FormatVersion >= 2 && envelope.Admission is null)) continue;
+                        !ValidCapacityState(envelope.Spec, envelope.Checkpoint) || !ValidFormat(envelope) ||
+                        !ValidNativeState(envelope.Checkpoint)) continue;
                     result.Add(envelope);
                 }
                 catch (JsonException) { }
                 catch (IOException) { }
+                catch (ArgumentException) { }
             }
         }
         return result;
@@ -100,11 +102,14 @@ public sealed class RoomCheckpointStore : IAsyncDisposable
         TaskCompletionSource<bool>? completion)
     {
         ArgumentNullException.ThrowIfNull(spec); ArgumentNullException.ThrowIfNull(checkpoint);
+        if(!ValidCapacityState(spec,checkpoint))throw new ArgumentException("Checkpoint virus capacity differs from room specification",nameof(checkpoint));
+        if(!ValidNativeState(checkpoint))throw new ArgumentException("Invalid checkpoint native steering",nameof(checkpoint));
         var envelope = new RoomCheckpointEnvelope
         {
-            // Simulation-only import keeps the legacy format; actors always
-            // supply admission metadata and therefore write the new format.
-            FormatVersion = admission is null ? 1 : CurrentFormatVersion,
+            // The explicit capacity version prevents restoring a V1 world as
+            // a legacy 64-slot room, including simulation-only checkpoints.
+            FormatVersion = spec.VirusCapacityPolicy == (int)VirusCapacityPolicy.ExpandBlocks64V1 ? CurrentFormatVersion :
+                checkpoint.NativePowerRaw is not null ? 3 : admission is null ? 1 : 2,
             CapturedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Spec = spec, Checkpoint = checkpoint, Admission = admission
         };
@@ -124,6 +129,42 @@ public sealed class RoomCheckpointStore : IAsyncDisposable
             }
         }
         signal.Release();
+    }
+    private static bool ValidCapacityState(RoomSpec spec, MatchSimulationCheckpoint checkpoint)
+    {
+        if(spec.VirusCapacityPolicy is < 0 or > 1 || (checkpoint.VirusCapacityPolicy??0)!=spec.VirusCapacityPolicy)return false;
+        VirusCapacityRules.ValidateCheckpoint(checkpoint);
+        return true;
+    }
+
+    private static bool ValidFormat(RoomCheckpointEnvelope envelope)
+    {
+        bool native=envelope.Checkpoint.NativePowerRaw is not null;
+        bool expanded=envelope.Spec.VirusCapacityPolicy==(int)VirusCapacityPolicy.ExpandBlocks64V1;
+        return envelope.FormatVersion switch
+        {
+            1 => !expanded&&!native,
+            2 => !expanded&&!native&&envelope.Admission is not null,
+            3 => !expanded&&native,
+            CurrentFormatVersion => expanded&&envelope.Checkpoint.VirusCapacityPolicy==(int)VirusCapacityPolicy.ExpandBlocks64V1,
+            _ => false
+        };
+    }
+
+    private static bool ValidNativeState(MatchSimulationCheckpoint checkpoint)
+    {
+        if(checkpoint.NativePowerRaw is null)return true;
+        if(checkpoint.Directions is null||checkpoint.HumanControlled is null||
+            checkpoint.NativePowerRaw.Length!=checkpoint.Directions.Length||
+            checkpoint.NativePowerRaw.Length!=checkpoint.HumanControlled.Length)return false;
+        bool present=false;
+        for(int owner=0;owner<checkpoint.NativePowerRaw.Length;owner++)
+        {
+            int power=checkpoint.NativePowerRaw[owner];
+            if(!NativeSteeringRules.IsValidPowerRaw(power)||(!checkpoint.HumanControlled[owner]&&power>=0))return false;
+            present|=power>=0;
+        }
+        return present;
     }
 
     public void Delete(string roomId)

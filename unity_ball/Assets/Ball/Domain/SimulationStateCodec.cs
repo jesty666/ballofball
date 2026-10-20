@@ -24,6 +24,9 @@ namespace Ball.Domain
         private const string IndependentBotsSuffix = "-independentbots1", VirusCountPrefix = "-viruses";
         private const string TeamBotsPrefix="-teambots1-";
         private const string DynamicFeedSuffix = "-dynamicfeeds1";
+        private const string VirusPoolSuffix = "-viruspool1";
+        private const string InteractionsSuffix = "-interactions1", DecayFloorSuffix = "-decayfloor1";
+        private const string TrainingTargetsSuffix = "-trainingtargets1";
         public static byte[] Digest(byte[] bytes) { using (var sha = SHA256.Create()) return sha.ComputeHash(bytes); }
         internal static void RequireDigest(byte[] digest)
         { if (digest == null || digest.Length != 32) throw new ArgumentException("A SHA256 digest is required"); }
@@ -52,7 +55,11 @@ namespace Ball.Domain
             if(c.IndependentBotTeams)version=Utf8.GetBytes(Utf8.GetString(version)+IndependentBotsSuffix);
             if(c.AIDifficulty!=BotDifficulty.Legacy)version=Utf8.GetBytes(Utf8.GetString(version)+TeamBotsPrefix+((int)c.AIDifficulty).ToString(System.Globalization.CultureInfo.InvariantCulture));
             if(c.DynamicFeedExpansion)version=Utf8.GetBytes(Utf8.GetString(version)+DynamicFeedSuffix);
+            if(c.VirusCapacity==VirusCapacityPolicy.ExpandBlocks64V1)version=Utf8.GetBytes(Utf8.GetString(version)+VirusPoolSuffix);
             if(c.MinimumViruses!=8)version=Utf8.GetBytes(Utf8.GetString(version)+VirusCountPrefix+c.MinimumViruses.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if(c.TrainingTargets)version=Utf8.GetBytes(Utf8.GetString(version)+TrainingTargetsSuffix);
+            if(c.Interactions==InteractionSchedule.MainPerBallV1)version=Utf8.GetBytes(Utf8.GetString(version)+InteractionsSuffix);
+            if(c.Decay==DecayPolicy.SporeFloor30)version=Utf8.GetBytes(Utf8.GetString(version)+DecayFloorSuffix);
             w.Write(version.Length); w.Write(version); w.Write(MatchConfig.Step);
             w.Write((int)c.Mode); w.Write(c.Players); w.Write(c.FoodCount); w.Write(c.Seed);
             w.Write(c.Duration); w.Write(c.WorldSize); w.Write(c.PlayerStartMass); w.Write(c.UniformStartMass); w.Write(c.TeamCount);
@@ -72,6 +79,12 @@ namespace Ball.Domain
             if (r.ReadInt32() != FormatRevision || r.ReadInt32() != MatchSimulation.PhysicsRevision ||
                 r.ReadInt32() != MatchSimulation.AIStateRevision) throw new InvalidDataException("Unsupported replay rules");
             string rules = ReadString(r);
+            bool decayFloor=rules.EndsWith(DecayFloorSuffix,StringComparison.Ordinal);
+            if(decayFloor)rules=rules.Substring(0,rules.Length-DecayFloorSuffix.Length);
+            bool mainInteractions=rules.EndsWith(InteractionsSuffix,StringComparison.Ordinal);
+            if(mainInteractions)rules=rules.Substring(0,rules.Length-InteractionsSuffix.Length);
+            bool trainingTargets=rules.EndsWith(TrainingTargetsSuffix,StringComparison.Ordinal);
+            if(trainingTargets)rules=rules.Substring(0,rules.Length-TrainingTargetsSuffix.Length);
             int minimumViruses=8,virusAt=rules.LastIndexOf(VirusCountPrefix,StringComparison.Ordinal);
             if(virusAt>=0)
             {
@@ -80,6 +93,8 @@ namespace Ball.Domain
                     throw new InvalidDataException("Unsupported virus population rule");
                 rules=rules.Substring(0,virusAt);
             }
+            bool virusPool=rules.EndsWith(VirusPoolSuffix,StringComparison.Ordinal);
+            if(virusPool)rules=rules.Substring(0,rules.Length-VirusPoolSuffix.Length);
             bool dynamicFeeds=rules.EndsWith(DynamicFeedSuffix,StringComparison.Ordinal);
             if(dynamicFeeds)rules=rules.Substring(0,rules.Length-DynamicFeedSuffix.Length);
             int difficulty=0,botAt=rules.LastIndexOf(TeamBotsPrefix,StringComparison.Ordinal);
@@ -122,7 +137,11 @@ namespace Ball.Domain
                 teamMode && (!defaults || roster != null) ? external : null, roster, uniform,
                 teamMode && (players > TeamRules.TeamCount * TeamRules.MaxMembersPerTeam || teams > TeamRules.TeamCount),
                 rules == MatchSimulation.SimulationVersion || rules == MatchSimulation.FeedStopSimulationVersion ? 2 : 3,
-                rules == MatchSimulation.ReplayRulesVersion || rules == MatchSimulation.FeedStopSimulationVersion,humanSupport,growthCycle,independentBots,minimumViruses,(BotDifficulty)difficulty,dynamicFeeds);
+                rules == MatchSimulation.ReplayRulesVersion || rules == MatchSimulation.FeedStopSimulationVersion,humanSupport,growthCycle,independentBots,minimumViruses,(BotDifficulty)difficulty,dynamicFeeds,
+                trainingTargets:trainingTargets,
+                interactions:mainInteractions?InteractionSchedule.MainPerBallV1:InteractionSchedule.LegacyGlobal,
+                decay:decayFloor?DecayPolicy.SporeFloor30:DecayPolicy.Legacy,
+                virusCapacity:virusPool?VirusCapacityPolicy.ExpandBlocks64V1:VirusCapacityPolicy.Legacy64);
             if (result.Players != players || result.WorldSize != world || result.TeamCount != teams)
                 throw new InvalidDataException("Replay configuration does not reconstruct exactly");
             for (int i = 0; i < players; i++) if (result.PlayerIds[i] != ids[i] || result.TeamId(i) != compact[i] || result.ExternalTeamId(i) != external[i])
@@ -192,6 +211,8 @@ namespace Ball.Domain
         {
             int n = config.Players, t = config.TeamCount, b = n * MatchConfig.MaxFragments;
             var c = new MatchSimulationCheckpoint();
+            c.InteractionSchedule=(int)config.Interactions;c.DecayPolicy=(int)config.Decay;
+            c.VirusCapacityPolicy=config.VirusCapacity==VirusCapacityPolicy.Legacy64?(int?)null:(int)config.VirusCapacity;
             c.HumanTeammateSupport = config.HumanTeammateSupport;
             c.HumanSupportGrowthCycle = config.HumanSupportGrowthCycle;
             c.IndependentBotTeams = config.IndependentBotTeams;c.MinimumViruses = config.MinimumViruses;
@@ -206,12 +227,16 @@ namespace Ball.Domain
             c.WorldEntityGeneration = r.ReadInt32();
             c.Bodies = ReadBodies(r, b);
             c.Pellets = ReadPellets(r, config.FoodCount, MatchSimulation.MaxNetworkDynamicFeedSlots);
-            c.Viruses = ReadVectors(r, 64);
-            c.VirusPrevious = ReadVectors(r, 64);
-            c.VirusVelocity = ReadVectors(r, 64);
-            c.VirusMass = ReadFloats(r, 64);
-            c.VirusActive = ReadBools(r, 64);
-            c.VirusGenerations = ReadInts(r, 64);
+            int virusCapacity=ReadLength(r,VirusCapacityRules.GetCapacityLimit(config.VirusCapacity));
+            if(!VirusCapacityRules.IsValidCapacity(config.VirusCapacity,virusCapacity))
+                throw new InvalidDataException("Replay virus capacity differs from its policy");
+            c.Viruses=new V2[virusCapacity];
+            for(int slot=0;slot<virusCapacity;slot++)c.Viruses[slot]=ReadVector(r);
+            c.VirusPrevious = ReadVectors(r, virusCapacity);
+            c.VirusVelocity = ReadVectors(r, virusCapacity);
+            c.VirusMass = ReadFloats(r, virusCapacity);
+            c.VirusActive = ReadBools(r, virusCapacity);
+            c.VirusGenerations = ReadInts(r, virusCapacity);
             c.PlayerMass = ReadFloats(r, n);
             c.TeamMass = ReadFloats(r, t);
             c.TeamCenters = ReadVectors(r, t);
@@ -243,6 +268,8 @@ namespace Ball.Domain
             c.PlayerBodyIngestions = ReadInts(r, n); c.PlayerEliminations = ReadInts(r, n); c.PlayerAliveTicks = ReadInts(r, n);
             byte complete = r.ReadByte(); if (complete > 2) throw new InvalidDataException("Invalid statistics marker");
             c.PlayerStatisticsComplete = complete == 0 ? (bool?)null : complete == 2;
+            if(config.Interactions==InteractionSchedule.MainPerBallV1)c.NextBallOrderKey=ReadBallOrder(r,c.Bodies);
+            if(r.BaseStream.Position<r.BaseStream.Length)c.NativePowerRaw=ReadNativePower(r,n,c.HumanControlled);
             return c;
         }
         internal static void WriteCheckpointState(BinaryWriter w, MatchSimulationCheckpoint c, ReplayRandomDigest randomDigest)
@@ -298,9 +325,54 @@ namespace Ball.Domain
             }
             WriteInts(w, c.PlayerBodyIngestions); WriteInts(w, c.PlayerEliminations); WriteInts(w, c.PlayerAliveTicks);
             w.Write((byte)(c.PlayerStatisticsComplete == null ? 0 : c.PlayerStatisticsComplete.Value ? 2 : 1));
+            if((c.InteractionSchedule??0)==(int)InteractionSchedule.MainPerBallV1)WriteBallOrder(w,c.Bodies,c.NextBallOrderKey);
+            WriteNativePower(w,c.NativePowerRaw,c.Directions.Length,c.HumanControlled);
+        }
+        private const uint NativePowerTag=0x3154534e;
+        internal static bool HasNativePower(int[] powers)
+        {
+            if(powers!=null)foreach(int power in powers)if(power>=0)return true;
+            return false;
+        }
+        internal static bool ValidateNativePower(int[] powers,int players,bool[] humans)
+        {
+            if(powers==null)return false;
+            if(powers.Length!=players||humans==null||humans.Length!=players)
+                throw new InvalidDataException("Invalid native steering state layout");
+            bool present=false;
+            for(int owner=0;owner<players;owner++)
+            {
+                int power=powers[owner];
+                if(!NativeSteeringRules.IsValidPowerRaw(power)||(!humans[owner]&&power>=0))
+                    throw new InvalidDataException("Invalid native steering state power");
+                present|=power>=0;
+            }
+            return present;
+        }
+        internal static void WriteNativePower(BinaryWriter w,int[] powers,int players,bool[] humans)
+        {
+            if(!ValidateNativePower(powers,players,humans))return;
+            w.Write(NativePowerTag);w.Write(1);WriteInts(w,powers);
+        }
+        private static int[] ReadNativePower(BinaryReader r,int players,bool[] humans)
+        {
+            if(r.ReadUInt32()!=NativePowerTag||r.ReadInt32()!=1)
+                throw new InvalidDataException("Unsupported native steering state trailer");
+            int[] powers=ReadInts(r,players);
+            if(!ValidateNativePower(powers,players,humans))throw new InvalidDataException("Noncanonical all-raw native steering trailer");
+            return powers;
         }
         private static void ValidateState(MatchSimulationCheckpoint c, MatchConfig config)
         {
+            if(c.NativePowerRaw!=null&&!ValidateNativePower(c.NativePowerRaw,config.Players,c.HumanControlled))
+                throw new InvalidDataException("Noncanonical native steering state");
+            if((c.InteractionSchedule??0)!=(int)config.Interactions||(c.DecayPolicy??0)!=(int)config.Decay)
+                throw new InvalidDataException("Replay physics policies differ from configuration");
+            if((c.VirusCapacityPolicy??0)!=(int)config.VirusCapacity)
+                throw new InvalidDataException("Replay virus capacity policy differs from configuration");
+            try { VirusCapacityRules.ValidateCheckpoint(c); }
+            catch(ArgumentException e) { throw new InvalidDataException("Invalid replay virus pool",e); }
+            if(config.Interactions==InteractionSchedule.MainPerBallV1)ValidateBallOrder(c.Bodies,c.NextBallOrderKey);
             if (c.PhysicsRevision != MatchSimulation.PhysicsRevision || c.AIStateRevision != MatchSimulation.AIStateRevision ||
                 c.Tick < 0 || c.FoodVersion < 0 || c.StaticFoodVersion < 0 || c.Phase < 0 || c.Phase > (int)MatchPhase.Finished ||
                 c.Peak < 0 || c.Generation < 0 || c.WorldEntityGeneration < 0 || c.PlayerStatisticsComplete == null)
@@ -335,20 +407,23 @@ namespace Ball.Domain
             using (var stream = new MemoryStream(checked(124 + 40 * frame.PlayerCount)))
             using (var w = new BinaryWriter(stream, Utf8, true))
             {
-                bool clicks=false,fast=false;foreach(var command in frame.CommandsValue){clicks|=command.FeedClick;fast|=command.FastHeldFeed;}
-                w.Write(FrameMagic); w.Write(fast?3:clicks?2:FormatRevision); w.Write(frame.Epoch); w.Write(frame.BaselineId);
+                bool clicks=false,fast=false,native=false;
+                foreach(var command in frame.CommandsValue){clicks|=command.FeedClick;fast|=command.FastHeldFeed;native|=command.HasNativeSteering;}
+                w.Write(FrameMagic); w.Write(native?4:fast?3:clicks?2:FormatRevision); w.Write(frame.Epoch); w.Write(frame.BaselineId);
                 w.Write(frame.BeforeTick); w.Write(frame.AfterTick); w.Write(frame.ConfigurationValue); w.Write(frame.BeforeValue); w.Write(frame.AfterValue);
                 w.Write(frame.PlayerCount);
                 for (int i = 0; i < frame.PlayerCount; i++)
                 {
                     var c = frame.CommandsValue[i]; WriteVector(w, c.Direction); w.Write(c.Split); w.Write(c.Feed); w.Write(c.HasSplitDirection);
                     WriteVector(w, c.SplitDirection); w.Write(c.KeepLastDirection); w.Write(c.CenteredFeed); w.Write(c.TargetRelativeFeed); w.Write(c.SplitRatio);
-                    if(clicks||fast){w.Write(c.FeedClick);WriteVector(w,c.FeedClickDirection);w.Write(c.FeedClickMilliseconds);}
-                    if(fast)w.Write(c.FastHeldFeed);
+                    if(clicks||fast||native){w.Write(c.FeedClick);WriteVector(w,c.FeedClickDirection);w.Write(c.FeedClickMilliseconds);}
+                    if(fast||native)w.Write(c.FastHeldFeed);
                     w.Write(frame.HumanValue[i]); w.Write(frame.ControlResetValue[i]); var id = frame.IdentitiesValue[i];
                     w.Write(id.SessionGeneration); w.Write(id.ControlSequence); w.Write(id.ActionSequence);
                 }
-                w.Flush(); return clicks||fast?stream.ToArray():stream.GetBuffer();
+                if(native)foreach(var c in frame.CommandsValue)
+                { w.Write(c.HasNativeSteering);if(c.HasNativeSteering){w.Write(c.NativeWay);w.Write(c.NativePower);} }
+                w.Flush(); return clicks||fast||native?stream.ToArray():stream.GetBuffer();
             }
         }
         internal static SimulationFrame DecodeFrame(byte[] bytes)
@@ -360,7 +435,7 @@ namespace Ball.Domain
                 using (var r = new BinaryReader(stream, Utf8, true))
                 {
                     if (r.ReadUInt32() != FrameMagic) throw new InvalidDataException("Invalid replay frame format");
-                    int format=r.ReadInt32();if(format!=FormatRevision&&format!=2&&format!=3)throw new InvalidDataException("Invalid replay frame format");
+                    int format=r.ReadInt32();if(format!=FormatRevision&&format!=2&&format!=3&&format!=4)throw new InvalidDataException("Invalid replay frame format");
                     uint epoch = r.ReadUInt32(), baseline = r.ReadUInt32(); int beforeTick = r.ReadInt32(), afterTick = r.ReadInt32();
                     if (beforeTick < 0 || beforeTick == int.MaxValue || afterTick != beforeTick + 1) throw new InvalidDataException("Non-contiguous replay frame");
                     byte[] config = ReadBytes(r, 32), before = ReadBytes(r, 32), after = ReadBytes(r, 32);
@@ -370,8 +445,23 @@ namespace Ball.Domain
                         commands[i] = new PlayerCommand { Direction = ReadVector(r), Split = ReadBool(r), Feed = ReadBool(r), HasSplitDirection = ReadBool(r),
                             SplitDirection = ReadVector(r), KeepLastDirection = ReadBool(r), CenteredFeed = ReadBool(r), TargetRelativeFeed = ReadBool(r), SplitRatio = ReadFloat(r) };
                         if(format>=2){commands[i].FeedClick=ReadBool(r);commands[i].FeedClickDirection=ReadVector(r);commands[i].FeedClickMilliseconds=r.ReadInt64();}
-                        if(format==3)commands[i].FastHeldFeed=ReadBool(r);
+                        if(format>=3)commands[i].FastHeldFeed=ReadBool(r);
                         humans[i] = ReadBool(r); resets[i] = ReadBool(r); identities[i] = new SimulationInputIdentity(r.ReadUInt32(), r.ReadUInt32(), r.ReadUInt32());
+                    }
+                    if(format>=4)
+                    {
+                        bool native=false;
+                        for(int i=0;i<n;i++)
+                        {
+                            commands[i].HasNativeSteering=ReadBool(r);
+                            if(commands[i].HasNativeSteering)
+                            {
+                                native=true;commands[i].NativeWay=r.ReadInt32();commands[i].NativePower=r.ReadInt32();
+                                try { NativeSteeringRules.ValidateCommand(commands[i]); }
+                                catch(ArgumentException e) { throw new InvalidDataException("Invalid replay native steering",e); }
+                            }
+                        }
+                        if(!native)throw new InvalidDataException("Noncanonical native steering frame");
                     }
                     if (stream.Position != stream.Length) throw new InvalidDataException("Trailing replay frame bytes");
                     return new SimulationFrame(epoch, baseline, beforeTick, commands, humans, identities, config, before, after, resets);
@@ -381,6 +471,7 @@ namespace Ball.Domain
         }
         internal static void ValidateCommand(PlayerCommand c)
         {
+            NativeSteeringRules.ValidateCommand(c);
             if(c.FeedClick&&(c.Feed||c.FeedClickMilliseconds<0)||!Finite(c.FeedClickDirection.X)||!Finite(c.FeedClickDirection.Y)||Math.Abs(c.FeedClickDirection.X)>1||Math.Abs(c.FeedClickDirection.Y)>1)throw new ArgumentException("Invalid feed click");
             if (!Finite(c.Direction.X) || !Finite(c.Direction.Y) || Math.Abs(c.Direction.X) > 1 || Math.Abs(c.Direction.Y) > 1 ||
                 !Finite(c.SplitDirection.X) || !Finite(c.SplitDirection.Y) || Math.Abs(c.SplitDirection.X) > 1 || Math.Abs(c.SplitDirection.Y) > 1 ||
@@ -394,7 +485,7 @@ namespace Ball.Domain
         private static void ReadCount(BinaryReader r, int expected) { if (r.ReadInt32() != expected) throw new InvalidDataException("Replay array length mismatch"); }
         private static byte[] ReadBytes(BinaryReader r, int length) { byte[] bytes = r.ReadBytes(length); if (bytes.Length != length) throw new EndOfStreamException(); return bytes; }
         private static void WriteString(BinaryWriter w, string s) { byte[] b = Utf8.GetBytes(s); w.Write(b.Length); w.Write(b); }
-        private static string ReadString(BinaryReader r) { return Utf8.GetString(ReadBytes(r, ReadLength(r, 128))); }
+        private static string ReadString(BinaryReader r) { return Utf8.GetString(ReadBytes(r, ReadLength(r, 256))); }
         internal static void WriteVector(BinaryWriter w, V2 v) { w.Write(v.X); w.Write(v.Y); }
         private static V2 ReadVector(BinaryReader r) { return new V2(ReadFloat(r), ReadFloat(r)); }
         internal static void WriteInts(BinaryWriter w, int[] a) { w.Write(a.Length); foreach (int n in a) w.Write(n); }
@@ -441,6 +532,24 @@ namespace Ball.Domain
             { w.Write(b.Active); w.Write(b.Owner); w.Write(b.ExternalId); w.Write(b.Mass); w.Write(b.MergeAt);
                 WriteVector(w, b.Position); WriteVector(w, b.Previous); WriteVector(w, b.Impulse);
                 WriteVector(w, b.Velocity); WriteVector(w, b.LastVelocity); WriteVector(w, b.Steering); w.Write(b.Generation); }
+        }
+        internal static void WriteBallOrder(BinaryWriter w,Body[] bodies,ulong next)
+        {
+            foreach(var body in bodies)w.Write(body.OrderKey);
+            w.Write(next);
+        }
+        internal static ulong ReadBallOrder(BinaryReader r,Body[] bodies)
+        {
+            for(int i=0;i<bodies.Length;i++)bodies[i].OrderKey=r.ReadUInt64();
+            return r.ReadUInt64();
+        }
+        internal static void ValidateBallOrder(Body[] bodies,ulong next)
+        {
+            if(next<MatchSimulation.FirstLocalBallOrderKey)throw new InvalidDataException("Invalid next ball order key");
+            var live=new HashSet<ulong>();
+            foreach(var body in bodies)
+                if(body.OrderKey>=next||(body.Active&&(body.OrderKey==0||!live.Add(body.OrderKey))))
+                    throw new InvalidDataException("Invalid ball order identity");
         }
         private static Body[] ReadBodies(BinaryReader r, int n)
         {

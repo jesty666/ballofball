@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Threading.Channels;
 using Ball.Domain;
+using Ball.Network;
 using Ball.Network.V1;
 using Google.Protobuf;
 
@@ -64,6 +65,7 @@ public sealed partial class RoomActor : IAsyncDisposable
         public readonly Dictionary<uint, InputResult> Results = new();
         public PlayerCommand HeldCommand;
         public bool Ready, HasCommittedBaseline;
+        public bool OwnedCodecCompatible = true;
         // A client that sent before its first commit keeps one FIFO result
         // lane for the entire session, including its initial rejections.
         public bool PriorityResultsAllowed = true;
@@ -142,6 +144,10 @@ public sealed partial class RoomActor : IAsyncDisposable
         Spec = spec; this.logger = logger; this.checkpointStore = checkpointStore; this.timeProvider = timeProvider ?? TimeProvider.System;
         if(checkpoint is not null&&(checkpoint.AIDifficulty??0)!=spec.AiDifficulty)
             throw new ArgumentException("Checkpoint AI difficulty differs from room specification");
+        if (checkpoint is not null && ((checkpoint.InteractionSchedule ?? 0) != spec.InteractionSchedule ||
+            (checkpoint.DecayPolicy ?? 0) != spec.DecayPolicy ||
+            (checkpoint.VirusCapacityPolicy ?? 0) != spec.VirusCapacityPolicy))
+            throw new ArgumentException("Checkpoint physics policies differ from room specification");
         if (string.IsNullOrWhiteSpace(spec.RequestId) || spec.RequestId.Length > 128 ||
             string.IsNullOrWhiteSpace(spec.RoomId) || spec.RoomId.Length > 64 || spec.RoomGeneration == 0 ||
             spec.Mode is not ("free" or "teams") || spec.FoodCount is < 0 or > 10000 || spec.Members is null || spec.Members.Length > spec.Players ||
@@ -162,7 +168,10 @@ public sealed partial class RoomActor : IAsyncDisposable
             // Checkpoints written before the dynamic-feed flag existed are
             // fixed-capacity snapshots. Only an explicit true opts into the
             // new pool-growth policy; a new room still uses it by default.
-            dynamicFeedExpansion: checkpoint is null || checkpoint.DynamicFeedExpansion == true));
+            dynamicFeedExpansion: checkpoint is null || checkpoint.DynamicFeedExpansion == true,
+            interactions: (InteractionSchedule)spec.InteractionSchedule,
+            decay: (DecayPolicy)spec.DecayPolicy,
+            virusCapacity: (VirusCapacityPolicy)spec.VirusCapacityPolicy));
         this.replayAudit = replayAudit;
         replayIdentities = replayAudit is null ? null : new SimulationInputIdentity[simulation.Config.Players];
         for (int slot = 0; slot < spec.Players; slot++) simulation.SetHumanControlled(slot, false);
@@ -518,8 +527,7 @@ public sealed partial class RoomActor : IAsyncDisposable
     {
         var world = CurrentWorldSnapshot();
         OwnedPredictionState? owned = null;
-        if (session.Peer.SupportsOwnedPrediction && session.Peer.SupportsIndependentControls &&
-            session.Claims.Role == "player" && session.Observed == session.Claims.PlayerSlot)
+        if (OwnedPredictionEnabled(session))
         {
             OwnedSimulationState state;
             using (new RuntimeMetricScope(runtimeMetrics.OwnedCapture))
@@ -549,9 +557,17 @@ public sealed partial class RoomActor : IAsyncDisposable
         return view;
     }
 
-    private static bool ActionBirthsEnabled(Session session) => session.Peer.SupportsActionBirths &&
-        session.Peer.SupportsOwnedPrediction && session.Peer.SupportsIndependentControls &&
-        session.Claims.Role == "player" && session.Observed == session.Claims.PlayerSlot;
+    private bool OwnedPredictionEnabled(IRoomPeer peer, AdmissionClaims claims, int observed) =>
+        peer.SupportsOwnedPrediction && peer.SupportsIndependentControls &&
+        claims.Role == "player" && observed == claims.PlayerSlot &&
+        (peer.SupportsPhysicsPolicies || simulation.Config.Interactions == InteractionSchedule.LegacyGlobal &&
+            simulation.Config.Decay == DecayPolicy.Legacy);
+
+    private bool ActionBirthsEnabled(Session session) => session.Peer.SupportsActionBirths &&
+        OwnedPredictionEnabled(session);
+
+    private bool OwnedPredictionEnabled(Session session) => session.OwnedCodecCompatible &&
+        OwnedPredictionEnabled(session.Peer, session.Claims, session.Observed);
 
     private void PrepareOwnedPhysics(Session session, OwnedPredictionState? owned)
     {
@@ -683,6 +699,7 @@ public sealed partial class RoomActor : IAsyncDisposable
         // issues fresh authenticated tickets for this unfinished match; only
         // explicit retirement or match completion revokes that membership.
         if (request.Cancellation.IsCancellationRequested || request.Peer.Lifetime.IsCancellationRequested || ended ||
+            (simulation.Config.VirusCapacity == VirusCapacityPolicy.ExpandBlocks64V1 && !request.Peer.SupportsVirusCapacityV1) ||
             claims.RoomId != Spec.RoomId || claims.RoomGeneration != Spec.RoomGeneration ||
             nowMs < legacyAdmissionReadyAtUnixMs || claims.ExpiresAt <= nowMs / 1000 || usedTickets.ContainsKey(claims.TicketId) ||
             (claims.Role == "player" && (!member || retired.Contains(claims.AccountId))) ||
@@ -698,7 +715,7 @@ public sealed partial class RoomActor : IAsyncDisposable
         { request.Result.TrySetResult(false); return; }
         uint previousGeneration = generations.GetValueOrDefault(claims.AccountId, legacyGenerationFloor);
         if (previousGeneration == uint.MaxValue ||
-            (request.Peer.SupportsActionBirths && request.Peer.SupportsOwnedPrediction && request.Peer.SupportsIndependentControls &&
+            (request.Peer.SupportsActionBirths && OwnedPredictionEnabled(request.Peer, claims, claims.PlayerSlot) &&
                 previousGeneration == uint.MaxValue - 1))
         { request.Result.TrySetResult(false); return; }
         usedTickets.Add(claims.TicketId, claims.ExpiresAt);
@@ -718,6 +735,7 @@ public sealed partial class RoomActor : IAsyncDisposable
         // A slower earlier reservation must never replace a later generation.
         // Cancellation or IO failure also cannot close the still-live old peer.
         if (request.Cancellation.IsCancellationRequested || request.Peer.Lifetime.IsCancellationRequested || ended ||
+            (simulation.Config.VirusCapacity == VirusCapacityPolicy.ExpandBlocks64V1 && !request.Peer.SupportsVirusCapacityV1) ||
             generations.GetValueOrDefault(claims.AccountId) != reservation.Generation ||
             claims.ExpiresAt <= timeProvider.GetUtcNow().ToUnixTimeSeconds() ||
             (claims.Role == "player" && (ActiveMember(claims.AccountId)?.PlayerSlot != claims.PlayerSlot || AdmissionEpoch(claims.AccountId) != claims.AdmissionEpoch)))
@@ -780,6 +798,10 @@ public sealed partial class RoomActor : IAsyncDisposable
         { request.Peer.Stop("watch_target_unavailable"); request.Result.TrySetResult(false); return; }
         var attached = new Session(request.Peer, claims, reservation.Generation,
             claims.Role == "player" ? claims.PlayerSlot : ActiveMember(claims.WatchAccountId!)!.PlayerSlot);
+        // Freeze before the first baseline: a later raw control may clear the
+        // native scalar, but cannot change this session's owner-image contract.
+        attached.OwnedCodecCompatible = claims.Role != "player" || request.Peer.SupportsNativeSteering ||
+            simulation.GetNativePowerRaw(claims.PlayerSlot) < 0;
         sessions.Add(request.Peer.Id, attached);
         request.Peer.RuntimeMetrics?.SetIdentity(Spec.RoomId, Spec.RoomGeneration, attached.Generation, claims.Role, claims.PlayerSlot);
         controls.Register(request.Peer, Spec.RoomId, Spec.RoomGeneration, attached.Generation, claims.Role == "player", simulation.Config.WorldSize);
@@ -968,8 +990,10 @@ public sealed partial class RoomActor : IAsyncDisposable
         if (session.Claims.Role != "player") { Error(session, "spectator_input"); return; }
         if(split.FeedClick&&!session.Peer.SupportsFeedClicks||!split.FeedClick&&(split.ClickMilliseconds!=0||split.CenteredFeed||split.TargetRelativeFeed)||split.ClickMilliseconds>(ulong)long.MaxValue)
         {session.Peer.Stop("invalid_feed_click");return;}
-        if (split.ActionSeq == 0 || split.ActionSeq == uint.MaxValue || split.DirectionX < -32767 || split.DirectionX > 32767 ||
-            split.DirectionY < -32767 || split.DirectionY > 32767) { session.Peer.Stop("invalid_input"); return; }
+        if (split.ActionSeq == 0 || split.ActionSeq == uint.MaxValue ||
+            !NativeInputCodec.TryDecodeActionDirection(split, out _) ||
+            (split.CapturedDirection is not null && !session.Peer.SupportsNativeSteering))
+        { session.Peer.Stop("invalid_input"); return; }
         if (split.ActionSeq <= session.LastInputSeq)
         {
             if (session.Results.TryGetValue(split.ActionSeq, out var previous)) SendInputResult(session, previous);
@@ -1041,9 +1065,11 @@ public sealed partial class RoomActor : IAsyncDisposable
                     var frame = control.Frame;
                     if (!SelectFeedStream(session, frame))
                     { session.PendingControl = null; session.HeldCommand = new PlayerCommand(); session.HasControl = false; continue; }
-                    session.HeldCommand = new PlayerCommand { Direction = frame.Steering == SteeringIntent.SetDirection ?
-                        new V2(frame.DirectionX / 32767f, frame.DirectionY / 32767f) : new V2(), Feed = frame.FeedHeld,FastHeldFeed=frame.FeedHeld&&session.Peer.SupportsHeldFeed80,
-                        CenteredFeed = frame.CenteredFeed, TargetRelativeFeed = frame.TargetRelativeFeed, SplitRatio = .5f };
+                    if (!NativeInputCodec.TryDecodeControl(frame, out var selectedCommand))
+                        throw new InvalidDataException("Admitted control lost its validated steering sample");
+                    selectedCommand.FastHeldFeed = frame.FeedHeld && session.Peer.SupportsHeldFeed80;
+                    selectedCommand.SplitRatio = .5f;
+                    session.HeldCommand = selectedCommand;
                     controlResults.Add((session, control)); session.PendingControl = null;
                     selectedControlSeq = frame.ControlSeq;
                     selectedCameraView = frame.CameraView;
@@ -1056,6 +1082,8 @@ public sealed partial class RoomActor : IAsyncDisposable
                 }
                 if (session.Splits.TryDequeue(out var split))
                 {
+                    if (!NativeInputCodec.TryDecodeActionDirection(split.Frame, out var capturedDirection))
+                        throw new InvalidDataException("Admitted action lost its validated direction snapshot");
                     string disposition="processed";
                     if(split.Frame.FeedClick) {
                         long clientMs=(long)split.Frame.ClickMilliseconds,hostMs=(long)(Stopwatch.GetTimestamp()*(1000.0/Stopwatch.Frequency));
@@ -1065,11 +1093,11 @@ public sealed partial class RoomActor : IAsyncDisposable
                         bool clockValid=clientMs>=session.FirstClickClient&&clientMs-session.FirstClickClient<=hostMs-session.FirstClickHost+250;
                         if(clockValid&&session.ClickGate.TrySelect(clientMs)){
                             command.Feed=false;command.FeedClick=true;command.FeedClickMilliseconds=clientMs;
-                            command.FeedClickDirection=new V2(split.Frame.DirectionX/32767f,split.Frame.DirectionY/32767f);
+                            command.FeedClickDirection=capturedDirection;
                             command.CenteredFeed=split.Frame.CenteredFeed;command.TargetRelativeFeed=split.Frame.TargetRelativeFeed;
                         }else disposition="click_rate";
                     }else {
-                        command.Split=command.HasSplitDirection=true;command.SplitDirection=new V2(split.Frame.DirectionX/32767f,split.Frame.DirectionY/32767f);performedSplits++;
+                        command.Split=command.HasSplitDirection=true;command.SplitDirection=capturedDirection;performedSplits++;
                     }
                     session.LastSplitSeq=selectedSplitSeq=split.Frame.ActionSeq;
                     inputResults.Add((session,new ReceivedInput(new InputFrame {InputSeq=split.Frame.ActionSeq,
@@ -1205,6 +1233,7 @@ public sealed partial class RoomActor : IAsyncDisposable
         baseline.Friends.Add(CaptureFriendLocations(session));
         baseline.FeedClicks=session.Peer.SupportsFeedClicks&&session.Peer.SupportsIndependentControls;
         baseline.HeldFeed80=session.Peer.SupportsHeldFeed80&&session.Peer.SupportsIndependentControls;
+        baseline.NativeSteering=session.Peer.SupportsNativeSteering&&session.Peer.SupportsIndependentControls;
         baseline.PackedOwnedPhysics = baseline.OwnedPrediction is not null && session.Peer.SupportsPackedOwnedPhysics;
         PrepareOwnedPhysics(session, baseline.OwnedPrediction);
         TrackPending(session, snapshot, stateId, baseline.CalculateSize());

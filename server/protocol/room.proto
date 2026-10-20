@@ -34,7 +34,7 @@ message Envelope {
     FriendLocationGrant friend_location_grant = 30;
   }
 }
-message RoomHello { string ticket = 1; bool latest_state = 2; bool compact_deltas = 3; bool timed_datagrams = 4; bool gap_reports = 5; bool independent_controls = 6; bool owned_prediction = 7; bool action_births = 8; bool packed_owned_physics = 9; bool enemy_body_ingestions = 10; bool match_feedback = 11; bool team_locations = 12; bool social_notices = 13; bool room_voice = 14; bool voice_floor_control = 15; bool spectator_counts = 16; bool feed_clicks = 17; bool held_feed_80 = 18; bool friend_locations = 19; bool spectator_camera = 20; }
+message RoomHello { string ticket = 1; bool latest_state = 2; bool compact_deltas = 3; bool timed_datagrams = 4; bool gap_reports = 5; bool independent_controls = 6; bool owned_prediction = 7; bool action_births = 8; bool packed_owned_physics = 9; bool enemy_body_ingestions = 10; bool match_feedback = 11; bool team_locations = 12; bool social_notices = 13; bool room_voice = 14; bool voice_floor_control = 15; bool spectator_counts = 16; bool feed_clicks = 17; bool held_feed_80 = 18; bool friend_locations = 19; bool spectator_camera = 20; bool physics_policies = 21; bool native_steering = 22; bool virus_capacity_v1 = 23; }
 // Business-signed, short-lived mutual-follow authorization, bound to this room/account.
 message FriendLocationGrant { string authorization = 1; }
 // Absolute cosmetic metadata on every state; never creates a physics body.
@@ -75,6 +75,9 @@ message SpawnProtection {
   uint32 until_tick = 3;
 }
 enum SteeringIntent { STOP = 0; SET_DIRECTION = 1; KEEP_DIRECTION = 2; }
+// Presence distinguishes an explicit zero native sample from the raw lane.
+message NativeSteering { uint32 way = 1; uint32 power = 2; }
+message CapturedDirection { optional float x = 1; optional float y = 2; }
 message InputFrame {
   uint32 input_seq = 1;
   SteeringIntent steering = 2;
@@ -114,6 +117,8 @@ message ControlFrame {
   // World coordinates at coordinate_scale (1024), clipped to the world.
   // It expands replication coverage only; it never changes physics.
   ViewRect camera_view = 9;
+  // Separately negotiated; SET_DIRECTION only, with zero legacy components.
+  NativeSteering native_steering = 10;
 }
 // Independent cumulative control confirmation; never advances InputResult's
 // reliable FIFO split acknowledgement or blocks sending a newer control.
@@ -136,6 +141,9 @@ message SplitFrame {
   uint64 click_milliseconds = 5;
   bool centered_feed = 6;
   bool target_relative_feed = 7;
+  // Lossless action-time vector. Both components must be explicitly present,
+  // including zero; legacy direction_x/y must be zero when this is present.
+  CapturedDirection captured_direction = 8;
 }
 enum EntityKind { BODY = 0; FOOD = 1; FEED = 2; VIRUS = 3; }
 message Entity {
@@ -278,6 +286,10 @@ message SceneBaseline {
   bool spectator_camera = 24;
   bool friend_locations = 25;
   repeated PlayerLocation friends = 26;
+  uint32 interaction_schedule = 27;
+  uint32 decay_policy = 28;
+  bool native_steering = 29;
+  uint32 virus_capacity_policy = 30;
 }
 message SceneDelta {
   uint32 base_state_id = 1;

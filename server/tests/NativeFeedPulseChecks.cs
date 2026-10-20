@@ -24,9 +24,11 @@ public static class NativeFeedPulseChecks
 
     private static MatchSimulation Scene(float mass, int fragments = 1, int respawnProtectionSeconds = 3)
     {
+        // These frozen pulse/held fixtures predate expandable feed storage;
+        // the capacity case intentionally fills the legacy fixed pool.
         var sim = new MatchSimulation(new MatchConfig(GameMode.Free, seed: 15101973, duration: 120,
             players: 1, foodCount: 0, playerStartMass: mass, uniformStartMass: true, respawnProtectionSeconds: respawnProtectionSeconds,
-            feedStopsAtBoundary:respawnProtectionSeconds!=2,minimumViruses:8));
+            feedStopsAtBoundary:respawnProtectionSeconds!=2,minimumViruses:8,dynamicFeedExpansion:false));
         sim.SetHumanControlled(0, true);
         var cp = sim.CaptureCheckpoint(); cp.Tick = 26; Array.Clear(cp.Bodies); Array.Clear(cp.Pellets); Array.Clear(cp.VirusActive);
         for (int i = 0; i < fragments; i++) cp.Bodies[i] = new Body { Active = true, Owner = 0, Mass = mass,

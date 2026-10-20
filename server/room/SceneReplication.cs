@@ -490,7 +490,9 @@ public static class SceneReplication
             DurationTicks = (uint)Math.Ceiling(sim.Config.Duration / MatchConfig.Step), WorldSize = (uint)Q(sim.Config.WorldSize),
             FoodCapacity = (uint)sim.Config.FoodCount, StepMillis = 40, CoordinateScale = Scale, MassScale = Scale,
             SimulationVersion = MatchSimulation.WireSimulationVersion(sim.Config), View = view.View, StateSha256 = view.Hash,
-            TeamLocations = view.TeamLocations, ViewCoe = viewCoe };
+            TeamLocations = view.TeamLocations, ViewCoe = viewCoe,
+            InteractionSchedule = (uint)sim.Config.Interactions, DecayPolicy = (uint)sim.Config.Decay,
+            VirusCapacityPolicy = (uint)sim.Config.VirusCapacity };
         result.OwnedPrediction = view.OwnedPrediction?.Clone();
         result.Entities.Add(view.OrderedEntities); result.Players.Add(view.Players);
         return result;

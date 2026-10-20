@@ -72,7 +72,9 @@ public sealed class RoomRegistry : IAsyncDisposable
             spec.Members.Select(member => member.PlayerSlot).Distinct().Count() != spec.Members.Length || !float.IsFinite(spec.PlayerStartMass))
             throw new ArgumentException("Invalid room specification");
         _ = new MatchConfig(spec.Mode == "teams" ? GameMode.Teams : GameMode.Free, seed: spec.Seed,
-            duration: spec.DurationSeconds, players: spec.Players, foodCount: spec.FoodCount, playerStartMass: spec.PlayerStartMass, uniformStartMass: true);
+            duration: spec.DurationSeconds, players: spec.Players, foodCount: spec.FoodCount, playerStartMass: spec.PlayerStartMass, uniformStartMass: true,
+            interactions: (InteractionSchedule)spec.InteractionSchedule, decay: (DecayPolicy)spec.DecayPolicy,
+            virusCapacity: (VirusCapacityPolicy)spec.VirusCapacityPolicy);
         return spec with { Members = spec.Members.ToArray() };
     }
 

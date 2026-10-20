@@ -223,7 +223,7 @@ namespace Ball.Runtime
                         foreach(var body in connection.Scene.Bodies)if(body.Active&&body.Owner==owner) {count++;if(body.Mass>36)eligible=true;}
                         if(!eligible&&count>0) {summary.requestedSplitsBelowMassThreshold++;summary.phaseBelowMassRequests[phase]++;}
                         if(count>=16)summary.requestedSplitsAtFragmentLimit++;
-                        split.OnPointerDown(splitPointer);split.OnPointerUp(splitPointer);
+                        split.OnPointerDown(splitPointer);split.OnPointerUp(splitPointer);split.OnPointerClick(splitPointer);
                     }
                 }
                 catch { Complete("normal_capture_input_failed"); }
@@ -284,7 +284,7 @@ namespace Ball.Runtime
             private void HoldFeed(bool held)
             {
                 if(held==feeding)return;feeding=held;
-                if(held)feed.OnPointerDown(feedPointer);else feed.OnPointerUp(feedPointer);
+                if(held)feed.OnPointerDown(feedPointer);else {feed.OnPointerUp(feedPointer);feed.OnPointerClick(feedPointer);}
             }
             public void Sample()
             {

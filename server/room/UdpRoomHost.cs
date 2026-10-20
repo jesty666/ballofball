@@ -187,7 +187,7 @@ public sealed class UdpRoomHost : IAsyncDisposable
         catch (Exception error) when (error is InvalidDataException or FormatException or System.Text.Json.JsonException) { return; }
         if (claims.RoomId != hello.RoomId || claims.RoomGeneration != hello.RoomGeneration) return;
         var peer = new UdpPeer(this, room, packet.ConnectionId, remote, hello.Hello.LatestState, hello.Hello.CompactDeltas, hello.Hello.TimedDatagrams, hello.Hello.GapReports,
-            hello.Hello.IndependentControls, hello.Hello.OwnedPrediction, hello.Hello.ActionBirths, hello.Hello.PackedOwnedPhysics, hello.Hello.EnemyBodyIngestions, hello.Hello.MatchFeedback, hello.Hello.TeamLocations, hello.Hello.SocialNotices, hello.Hello.RoomVoice,hello.Hello.VoiceFloorControl,hello.Hello.SpectatorCounts,hello.Hello.FeedClicks,hello.Hello.HeldFeed80, hello.Hello.FriendLocations, hello.Hello.SpectatorCamera);
+            hello.Hello.IndependentControls, hello.Hello.OwnedPrediction, hello.Hello.ActionBirths, hello.Hello.PackedOwnedPhysics, hello.Hello.EnemyBodyIngestions, hello.Hello.MatchFeedback, hello.Hello.TeamLocations, hello.Hello.SocialNotices, hello.Hello.RoomVoice,hello.Hello.VoiceFloorControl,hello.Hello.SpectatorCounts,hello.Hello.FeedClicks,hello.Hello.HeldFeed80, hello.Hello.FriendLocations, hello.Hello.SpectatorCamera, hello.Hello.PhysicsPolicies, hello.Hello.NativeSteering, hello.Hello.VirusCapacityV1);
         peer.RuntimeMetrics.ReceivedDatagram(WireLength(packet));
         peer.RuntimeMetrics.AppReceived(packet.Payload.Length);
         peer.ObserveHandshake(packet);
@@ -318,7 +318,7 @@ public sealed class UdpRoomHost : IAsyncDisposable
         private int admitted;
         private int peakPendingDatagrams, peakBufferedDatagrams, peakPendingPayloadBytes, peakBufferedPayloadBytes;
         public UdpPeer(UdpRoomHost host, RoomActor room, uint connectionId, IPEndPoint remote, bool latestState = false, bool compactDeltas = false, bool timedDatagrams = false, bool gapReports = false,
-            bool independentControls = false, bool ownedPrediction = false, bool actionBirths = false, bool packedOwnedPhysics = false, bool enemyBodyIngestions = false, bool matchFeedback = false, bool teamLocations = false, bool socialNotices = false, bool roomVoice = false,bool voiceFloor=false,bool spectatorCounts=false,bool feedClicks=false,bool heldFeed80=false, bool friendLocations=false, bool spectatorCamera=false)
+            bool independentControls = false, bool ownedPrediction = false, bool actionBirths = false, bool packedOwnedPhysics = false, bool enemyBodyIngestions = false, bool matchFeedback = false, bool teamLocations = false, bool socialNotices = false, bool roomVoice = false,bool voiceFloor=false,bool spectatorCounts=false,bool feedClicks=false,bool heldFeed80=false, bool friendLocations=false, bool spectatorCamera=false, bool physicsPolicies=false, bool nativeSteering=false, bool virusCapacityV1=false)
         { this.host = host; Room = room; ConnectionId = connectionId; Remote = remote;
             SupportsLatestState = latestState;
             SupportsCompactDeltas = compactDeltas;
@@ -326,6 +326,9 @@ public sealed class UdpRoomHost : IAsyncDisposable
             SupportsFeedClicks=feedClicks&&independentControls;
             SupportsHeldFeed80=heldFeed80&&independentControls;
             SupportsOwnedPrediction = ownedPrediction;
+            SupportsPhysicsPolicies = physicsPolicies;
+            SupportsNativeSteering = nativeSteering && independentControls;
+            SupportsVirusCapacityV1 = virusCapacityV1;
             SupportsActionBirths = actionBirths;
             SupportsPackedOwnedPhysics = packedOwnedPhysics && ownedPrediction && independentControls;
             SupportsEnemyBodyIngestions = enemyBodyIngestions && ownedPrediction && independentControls;
@@ -358,6 +361,9 @@ public sealed class UdpRoomHost : IAsyncDisposable
         public bool SupportsCompactDeltas { get; }
         public bool SupportsIndependentControls { get; }
         public bool SupportsOwnedPrediction { get; }
+        public bool SupportsPhysicsPolicies { get; }
+        public bool SupportsNativeSteering { get; }
+        public bool SupportsVirusCapacityV1 { get; }
         public bool SupportsActionBirths { get; }
         public bool SupportsPackedOwnedPhysics { get; }
         public bool SupportsEnemyBodyIngestions { get; }

@@ -15,7 +15,7 @@ namespace Ball.Domain
             }
             CheckLength(c.BotPlans,Config.Players,"BotPlans");CheckLength(c.BotTeamPlans,Config.TeamCount*2,"BotTeamPlans");
             double latest=c.Tick*(double)MatchConfig.Step+30.2;
-            int targetLimit=Math.Max(Bodies.Length,Math.Max(Pellets.Length,Viruses.Length));
+            int targetLimit=Math.Max(Bodies.Length,Math.Max(c.Pellets.Length,c.Viruses.Length));
             foreach(var plan in c.BotPlans)
             {
                 if(plan.Goal<BotGoal.None||plan.Goal>BotGoal.Escape||plan.Target< -1||plan.Target>=targetLimit||
@@ -24,7 +24,7 @@ namespace Ball.Domain
                     !BotVector(plan.Destination,true)||!BotVector(plan.ProgressPosition,true)||!BotVector(plan.EscapeDirection,false)||
                     !BotTime(plan.Until,latest)||!BotTime(plan.ProgressAt,latest)||!BotTime(plan.EscapeUntil,latest)||!BotTime(plan.NextCooperateAt,latest)||
                     (plan.Goal==BotGoal.Pursue&&(plan.Target<0||plan.Target>=Bodies.Length||plan.TargetGeneration==0))||
-                    (plan.Goal==BotGoal.Harvest&&(plan.Target<0||plan.Target>=Viruses.Length||plan.TargetGeneration==0)))
+                    (plan.Goal==BotGoal.Harvest&&(plan.Target<0||plan.Target>=c.Viruses.Length||plan.TargetGeneration==0)))
                     throw new ArgumentException("Invalid persistent AI plan");
             }
             for(int pair=0;pair<c.BotTeamPlans.Length;pair++)
@@ -33,7 +33,7 @@ namespace Ball.Domain
                 if(plan.Leader< -1||plan.Leader>=Config.Players||plan.Harvester< -1||plan.Harvester>=Config.Players||
                     (plan.Leader>=0&&DifficultyPair(plan.Leader)!=pair)||(plan.Harvester>=0&&DifficultyPair(plan.Harvester)!=pair)||
                     plan.Focus< -1||plan.Focus>=Bodies.Length||plan.FocusGeneration<0||plan.FocusGeneration>c.Generation||
-                    plan.Virus< -1||plan.Virus>=Viruses.Length||plan.VirusGeneration<0||plan.VirusGeneration>c.WorldEntityGeneration||
+                    plan.Virus< -1||plan.Virus>=c.Viruses.Length||plan.VirusGeneration<0||plan.VirusGeneration>c.WorldEntityGeneration||
                     !BotTime(plan.LeaderUntil,latest)||!BotTime(plan.HarvestUntil,latest)||!BotTime(plan.NextHarvestAt,latest))
                     throw new ArgumentException("Invalid persistent AI pair tactic");
             }

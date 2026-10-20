@@ -76,6 +76,10 @@ namespace Ball.Network
         public bool GapReports { get; set; }
         public bool IndependentControls { get; set; } = true;
         public bool IndependentControlsEnabled { get; private set; }
+        public bool NativeSteering { get; set; } = true;
+        public bool NativeSteeringEnabled { get; private set; }
+        public bool VirusCapacityV1 { get; set; } = true;
+        public bool VirusCapacityV1Enabled { get; private set; }
         public bool HeldFeed80 {get;set;}=true;
         public bool HeldFeed80Enabled {get;private set;}
         public bool FeedClicks {get;set;}=true;
@@ -83,6 +87,7 @@ namespace Ball.Network
         // Enable explicitly while owned action identity and camera recovery
         // are being validated. The current shipping path stays authoritative.
         public bool OwnedPrediction { get; set; }
+        public bool PhysicsPolicies { get; set; } = true;
         public bool OwnedPredictionEnabled { get; private set; }
         public bool ActionBirths { get; set; }
         public bool ActionBirthsEnabled { get; private set; }
@@ -242,6 +247,9 @@ namespace Ball.Network
         public async Task ConnectAsync(string endpoint, string ticket, string roomId, uint roomGeneration, CancellationToken cancellation)
         {
             Scene.AllowPackedOwnedPhysics = PackedOwnedPhysics && OwnedPrediction && IndependentControls;
+            Scene.AllowPhysicsPolicies = PhysicsPolicies;
+            Scene.AllowNativeSteering = NativeSteering && IndependentControls;
+            Scene.AllowVirusCapacityV1 = VirusCapacityV1;
             Scene.AllowEnemyBodyIngestions = EnemyBodyIngestions && OwnedPrediction && IndependentControls;
             Scene.AllowTeamLocations = TeamLocations;
             Scene.AllowFriendLocations = FriendLocations;
@@ -263,6 +271,7 @@ namespace Ball.Network
                 await SendAsync(new Envelope { ProtocolVersion = 1, RoomId = roomId, RoomGeneration = roomGeneration,
                     Hello = new RoomHello { Ticket = ticket, CompactDeltas = CompactDeltas, IndependentControls = IndependentControls, FeedClicks=FeedClicks&&IndependentControls,HeldFeed80=HeldFeed80&&IndependentControls, MatchFeedback = MatchFeedback, TeamLocations = TeamLocations, FriendLocations = FriendLocations, SpectatorCamera = SpectatorCamera && IndependentControls, SocialNotices = MatchFeedback && SocialNotices, SpectatorCounts = MatchFeedback && SpectatorCounts, RoomVoice = RoomVoice, VoiceFloorControl=RoomVoice&&VoiceFloorControl,
                         OwnedPrediction = OwnedPrediction && IndependentControls,
+                        PhysicsPolicies = PhysicsPolicies, NativeSteering = NativeSteering && IndependentControls, VirusCapacityV1 = VirusCapacityV1,
                         ActionBirths = ActionBirths && OwnedPrediction && IndependentControls,
                         EnemyBodyIngestions = EnemyBodyIngestions && OwnedPrediction && IndependentControls,
                         PackedOwnedPhysics = PackedOwnedPhysics && OwnedPrediction && IndependentControls } }, linked.Token).ConfigureAwait(false);
@@ -315,6 +324,7 @@ namespace Ball.Network
                 var hello = new Envelope { ProtocolVersion = 1, RoomId = roomId, RoomGeneration = roomGeneration,
                     Hello = new RoomHello { Ticket = ticket, LatestState = true, CompactDeltas = CompactDeltas, TimedDatagrams = TimedDatagrams, GapReports = GapReports, IndependentControls = IndependentControls, FeedClicks=FeedClicks&&IndependentControls,HeldFeed80=HeldFeed80&&IndependentControls, MatchFeedback = MatchFeedback, TeamLocations = TeamLocations, FriendLocations = FriendLocations, SpectatorCamera = SpectatorCamera && IndependentControls, SocialNotices = MatchFeedback && SocialNotices, SpectatorCounts = MatchFeedback && SpectatorCounts, RoomVoice = RoomVoice, VoiceFloorControl=RoomVoice&&VoiceFloorControl,
                         OwnedPrediction = OwnedPrediction && IndependentControls,
+                        PhysicsPolicies = PhysicsPolicies, NativeSteering = NativeSteering && IndependentControls, VirusCapacityV1 = VirusCapacityV1,
                         ActionBirths = ActionBirths && OwnedPrediction && IndependentControls,
                         EnemyBodyIngestions = EnemyBodyIngestions && OwnedPrediction && IndependentControls,
                         PackedOwnedPhysics = PackedOwnedPhysics && OwnedPrediction && IndependentControls } };
@@ -517,9 +527,18 @@ namespace Ball.Network
                         if (message.PayloadCase == Envelope.PayloadOneofCase.Baseline)
                         {
                             bool controls = message.Baseline.IndependentControls;
+                            uint virusPolicy = message.Baseline.VirusCapacityPolicy;
+                            if (virusPolicy > 1 || virusPolicy == 1 && !VirusCapacityV1 ||
+                                inputCapabilityKnown && (virusPolicy == 1) != VirusCapacityV1Enabled)
+                                throw new InvalidDataException("Virus capacity policy changed or was not negotiated");
+                            if(message.Baseline.NativeSteering&&(!NativeSteering||!controls)||inputCapabilityKnown&&message.Baseline.NativeSteering!=NativeSteeringEnabled)
+                                throw new InvalidDataException("Native steering capability changed");
                             if(message.Baseline.HeldFeed80&&(!HeldFeed80||!controls)||inputCapabilityKnown&&message.Baseline.HeldFeed80!=HeldFeed80Enabled)throw new InvalidDataException("Held feed capability changed");
                             if(message.Baseline.FeedClicks&&(!FeedClicks||!controls)||inputCapabilityKnown&&message.Baseline.FeedClicks!=FeedClicksEnabled)throw new InvalidDataException("Feed click capability changed");
                             bool owned = message.Baseline.OwnedPrediction != null;
+                            if (owned && !PhysicsPolicies &&
+                                (message.Baseline.InteractionSchedule != 0 || message.Baseline.DecayPolicy != 0))
+                                throw new InvalidDataException("Unnegotiated physics policies");
                             bool births = owned && message.Baseline.OwnedPrediction.ActionBirths != null;
                             bool packing = message.Baseline.PackedOwnedPhysics;
                             bool enemyIngestions = owned && message.Baseline.OwnedPrediction.HasEnemyBodyIngestions;
@@ -554,7 +573,8 @@ namespace Ball.Network
                             bool enabled = message.Baseline.IndependentControls;
                             if ((enabled && !IndependentControls) || (inputCapabilityKnown && enabled != IndependentControlsEnabled))
                                 throw new InvalidDataException("Input capability changed inside a session");
-                            IndependentControlsEnabled = enabled; FeedClicksEnabled=message.Baseline.FeedClicks;HeldFeed80Enabled=message.Baseline.HeldFeed80; inputCapabilityKnown = true;
+                            IndependentControlsEnabled = enabled; NativeSteeringEnabled=message.Baseline.NativeSteering; FeedClicksEnabled=message.Baseline.FeedClicks;HeldFeed80Enabled=message.Baseline.HeldFeed80; inputCapabilityKnown = true;
+                            VirusCapacityV1Enabled = message.Baseline.VirusCapacityPolicy == 1;
                             OwnedPredictionEnabled = message.Baseline.OwnedPrediction != null;
                             ActionBirthsEnabled = message.Baseline.OwnedPrediction != null && message.Baseline.OwnedPrediction.ActionBirths != null;
                             PackedOwnedPhysicsEnabled = message.Baseline.PackedOwnedPhysics;
@@ -1103,23 +1123,61 @@ namespace Ball.Network
                 SubmitCore(command);
             }
         }
+        public void SubmitAction(PlayerCommand command)
+        {
+            lock(stateGate)
+            {
+                if(backgroundWorker!=null||disposed!=0)return;
+                if(!IndependentControlsEnabled) { SubmitCore(command);return; }
+                if(!Scene.Ready||Scene.ControlledSlot<0||!IsConnected)return;
+                if(!FeedClicksEnabled)command.FeedClick=false;
+                ValidateOutgoingCommand(command);
+                EnqueueActions(command);
+                FlushInputs();
+            }
+        }
         private void SubmitCore(PlayerCommand command)
         {
             if (!Scene.Ready || Scene.ControlledSlot < 0 || !IsConnected) return;
             if(!FeedClicksEnabled)command.FeedClick=false;
+            ValidateOutgoingCommand(command);
             // A KeepDirection sample must also preserve a preceding unsent steering change.
-            if (command.KeepLastDirection && command.Direction.LengthSquared <= .000001f && hasLatestCommand)
-            { command.Direction = latestCommand.Direction; command.KeepLastDirection = latestCommand.KeepLastDirection; }
+            if (!command.HasNativeSteering && command.KeepLastDirection && command.Direction.LengthSquared <= .000001f && hasLatestCommand)
+            {
+                command.Direction = latestCommand.Direction; command.KeepLastDirection = latestCommand.KeepLastDirection;
+                command.HasNativeSteering=latestCommand.HasNativeSteering;
+                command.NativeWay=latestCommand.NativeWay;command.NativePower=latestCommand.NativePower;
+            }
             if (IndependentControlsEnabled) command.KeepLastDirection=false;
             latestCommand = command; latestCommand.Split = false;latestCommand.FeedClick=false;latestCommand.FeedClickMilliseconds=0;latestCommand.FeedClickDirection=new V2();
             hasLatestCommand = latestNeedsSend = true; commandRevision++;
+            EnqueueActions(command);
+            FlushInputs();
+        }
+        private void ValidateOutgoingCommand(PlayerCommand command)
+        {
+            if(command.HasNativeSteering)
+            {
+                if(!NativeSteeringEnabled)throw new ArgumentException("Unnegotiated native steering",nameof(command));
+                NativeSteeringRules.ValidateCommand(command);
+            }
+            if(!NativeSteeringEnabled)return;
+            if(command.Split)ValidateCapturedActionDirection(command.HasSplitDirection?command.SplitDirection:command.Direction);
+            if(command.FeedClick)ValidateCapturedActionDirection(command.FeedClickDirection);
+        }
+        private static void ValidateCapturedActionDirection(V2 direction)
+        {
+            if(!IsFinite(direction.X)||!IsFinite(direction.Y)||direction.X < -1f||direction.X > 1f||direction.Y < -1f||direction.Y > 1f)
+                throw new ArgumentException("Invalid captured action direction",nameof(direction));
+        }
+        private void EnqueueActions(PlayerCommand command)
+        {
             if (command.Split||command.FeedClick&&FeedClicksEnabled)
             {
                 if (pendingSplits.Count+(command.Split&&command.FeedClick&&FeedClicksEnabled?2:1)>MaxPendingSplitActions) { failure = "split_queue_limit"; Dispose(); return; }
                 if(command.Split&&command.FeedClick&&FeedClicksEnabled){var divide=command;divide.FeedClick=false;pendingSplits.Enqueue(new PendingSplit {Command=divide,Revision=commandRevision});command.Split=false;}
                 pendingSplits.Enqueue(new PendingSplit { Command = command, Revision = commandRevision });
             }
-            FlushInputs();
         }
 
         // Report the final rendered orthographic camera, never the server's
@@ -1207,7 +1265,8 @@ namespace Ball.Network
                 {
                     if(controlSequence>=uint.MaxValue-1) { failure="control_sequence_limit"; Dispose(); return; }
                     var direction=latestCommand.Direction;
-                    if(direction.LengthSquared>1) direction=direction.Normalized;
+                    bool native=latestCommand.HasNativeSteering;
+                    if(!native&&direction.LengthSquared>1) direction=direction.Normalized;
                     if (ActionBirthsEnabled && latestCommand.Feed && !queuedFeedHeld)
                     {
                         if (feedStreamSequence >= uint.MaxValue-1) { failure="feed_stream_sequence_limit"; Dispose(); return; }
@@ -1216,8 +1275,9 @@ namespace Ball.Network
                     }
                     queuedFeedHeld=latestCommand.Feed;
                     latestControl=new ControlFrame { ControlSeq=++controlSequence,
-                        Steering=direction.LengthSquared>.000001f?SteeringIntent.SetDirection:SteeringIntent.Stop,
-                        DirectionX=(int)(direction.X*32767f),DirectionY=(int)(direction.Y*32767f),
+                        Steering=native||direction.LengthSquared>.000001f?SteeringIntent.SetDirection:SteeringIntent.Stop,
+                        NativeSteering=native?new NativeSteering {Way=(uint)latestCommand.NativeWay,Power=(uint)latestCommand.NativePower}:null,
+                        DirectionX=native?0:(int)(direction.X*32767f),DirectionY=native?0:(int)(direction.Y*32767f),
                         FeedHeld=latestCommand.Feed,CenteredFeed=latestCommand.CenteredFeed,TargetRelativeFeed=latestCommand.TargetRelativeFeed,
                         FeedStreamSeq=ActionBirthsEnabled?feedStreamSequence:0,CameraView=CopyCameraView() };
                     var timing=new SentInput { Sequence=controlSequence,SentAt=Stopwatch.GetTimestamp() };
@@ -1267,10 +1327,14 @@ namespace Ball.Network
         private void SendSplit(PlayerCommand command)
         {
             if(inputSequence>=uint.MaxValue-1) { failure="input_sequence_limit"; Dispose(); return; }
-            var direction=command.FeedClick?command.FeedClickDirection:command.Direction;
-            if(direction.LengthSquared>1) direction=direction.Normalized;
+            var direction=command.FeedClick?command.FeedClickDirection:
+                command.HasSplitDirection?command.SplitDirection:command.Direction;
+            if(NativeSteeringEnabled)ValidateCapturedActionDirection(direction);
+            if(!NativeSteeringEnabled&&direction.LengthSquared>1) direction=direction.Normalized;
             uint sequence=++inputSequence; splitSequence=sequence;
-            var split=new SplitFrame { ActionSeq=sequence,DirectionX=(int)(direction.X*32767f),DirectionY=(int)(direction.Y*32767f),FeedClick=command.FeedClick,ClickMilliseconds=command.FeedClick?(ulong)command.FeedClickMilliseconds:0,CenteredFeed=command.FeedClick&&command.CenteredFeed,TargetRelativeFeed=command.FeedClick&&command.TargetRelativeFeed };
+            var split=new SplitFrame { ActionSeq=sequence,DirectionX=NativeSteeringEnabled?0:(int)(direction.X*32767f),DirectionY=NativeSteeringEnabled?0:(int)(direction.Y*32767f),
+                CapturedDirection=NativeSteeringEnabled?new CapturedDirection {X=direction.X,Y=direction.Y}:null,
+                FeedClick=command.FeedClick,ClickMilliseconds=command.FeedClick?(ulong)command.FeedClickMilliseconds:0,CenteredFeed=command.FeedClick&&command.CenteredFeed,TargetRelativeFeed=command.FeedClick&&command.TargetRelativeFeed };
             var timing=new SentInput { Sequence=sequence,SentAt=Stopwatch.GetTimestamp() }; inFlightInputs.Enqueue(timing);
             QueueSend(Wrap(envelope=>envelope.Split=split),timing);
             if (!backgroundPumping&&!split.FeedClick) SplitSubmitted?.Invoke(split.Clone());
@@ -1278,7 +1342,7 @@ namespace Ball.Network
             // continuous controls have their own events and sequence space.
             if (!backgroundPumping) InputSubmitted?.Invoke(new InputFrame { InputSeq=sequence,SplitActionSeq=split.FeedClick?0:sequence,
                 Steering=direction.LengthSquared>.000001f?SteeringIntent.SetDirection:SteeringIntent.Stop,
-                DirectionX=split.DirectionX,DirectionY=split.DirectionY });
+                DirectionX=(int)(direction.X*32767f),DirectionY=(int)(direction.Y*32767f) });
         }
         public void Watch(int slot, uint requestId)
         {
@@ -1348,7 +1412,7 @@ namespace Ball.Network
                 await sendLock.WaitAsync(timeout.Token).ConfigureAwait(false);
                 try
                 {
-                    Interlocked.CompareExchange(ref next.Timing.SendStartedAt,Stopwatch.GetTimestamp(),0);
+                    if (next.Timing != null) Interlocked.CompareExchange(ref next.Timing.SendStartedAt,Stopwatch.GetTimestamp(),0);
                     if(udpTransport)
                     {
                         byte[] packet;

@@ -20,6 +20,105 @@ using Microsoft.Extensions.Logging;
 // live part connects the actual client to actual actors over loopback UDP/WS.
 public static class OwnedPackingIntegrationChecks
 {
+    public static async Task RunPhysicsPolicies()
+    {
+        await CheckRoomPolicyPersistence();
+        foreach (var interactions in new[] { InteractionSchedule.LegacyGlobal, InteractionSchedule.MainPerBallV1 })
+        foreach (var decay in new[] { DecayPolicy.Legacy, DecayPolicy.SporeFloor30 })
+        {
+            var model = new Model(interactions, decay);
+            var message = model.Baseline(model.Capture());
+            var valid = new ReplicatedScene { AllowPhysicsPolicies = true };
+            valid.Apply(message);
+            Check(valid.Config.Interactions == interactions && valid.Config.Decay == decay,
+                "Actual baseline lost independent physics policies");
+            foreach (var mutate in new Action<Envelope>[] {
+                e => e.Baseline.InteractionSchedule = 2,
+                e => e.Baseline.DecayPolicy = 2,
+                e => e.Baseline.InteractionSchedule ^= 1,
+                e => e.Baseline.DecayPolicy ^= 1 })
+            {
+                var candidate = message.Clone(); mutate(candidate);
+                Reject(valid, message, candidate, "duplicate baseline policy mutation");
+                Reject(new ReplicatedScene { AllowPhysicsPolicies = true }, message, candidate,
+                    "initial baseline policy/owned mismatch");
+            }
+            bool legacy = interactions == InteractionSchedule.LegacyGlobal && decay == DecayPolicy.Legacy;
+            if (!legacy) Reject(new ReplicatedScene(), message, message, "unnegotiated codec3");
+            foreach (bool udp in new[] { false, true })
+            {
+                await using var fixture = await ConnectionFixture.Create(udp, true, interactions, decay);
+                foreach (bool capable in new[] { false, true })
+                {
+                    using var client = await fixture.Connect(true, capable);
+                    bool owned = legacy || capable;
+                    Check(client.OwnedPredictionEnabled == owned && client.ActionBirthsEnabled == owned &&
+                        client.PackedOwnedPhysicsEnabled == owned && client.EnemyBodyIngestionsEnabled == owned,
+                        "Policy gate failed to disable every owned extension");
+                    Check(client.Scene.Config.Interactions == interactions && client.Scene.Config.Decay == decay,
+                        "Transport baseline lost room physics policies");
+                    if (owned)
+                    {
+                        Check(client.Scene.OwnedState.Interactions == interactions && client.Scene.OwnedState.Decay == decay,
+                            "Owned codec disagrees with room policies");
+                        await fixture.Exercise(client, true);
+                    }
+                    else
+                    {
+                        uint tick = client.Scene.ServerTick;
+                        client.Submit(new PlayerCommand { Direction = new V2(1, 0) });
+                        await fixture.Until(client, () => client.Scene.ServerTick > tick &&
+                            client.Scene.Bodies.Any(b => b.Active && b.Owner == 0 && b.Velocity.LengthSquared >= 1),
+                            "legacy peer authority fallback movement");
+                    }
+                }
+            }
+        }
+        Console.WriteLine("PHYSICS_POLICY_NETWORK_CHECKS PASS policy_matrix=4 real_udp_ws old_new_peers owned_births_packing_enemy_gate malformed_atomic");
+    }
+
+    private static async Task CheckRoomPolicyPersistence()
+    {
+        var legacy = new RoomSpec("legacy-policies", "legacy-policies", 1, "free", 1, 0, 1000, []);
+        string json = JsonSerializer.Serialize(legacy);
+        Check(!json.Contains("InteractionSchedule") && !json.Contains("DecayPolicy"), "Default policies changed legacy specification identity");
+        using var logs = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Error));
+        foreach (int interactions in new[] { 0, 1 }) foreach (int decay in new[] { 0, 1 })
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "ball-policy-restore-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var spec = legacy with { RoomId = Guid.NewGuid().ToString("N"), InteractionSchedule = interactions, DecayPolicy = decay };
+                await using (var store = new RoomCheckpointStore(directory))
+                {
+                    await using (var registry = new RoomRegistry(logs, store))
+                    {
+                        registry.Provision(spec);
+                        foreach (var conflict in new[] { spec with { InteractionSchedule = 1 - interactions }, spec with { DecayPolicy = 1 - decay } })
+                        {
+                            bool rejected = false;
+                            try { registry.Prepare(conflict); } catch (InvalidOperationException) { rejected = true; }
+                            Check(rejected, "Provisioned room accepted a policy change under the same identity");
+                        }
+                    }
+                    var saved = store.LoadAll().Single();
+                    Check(JsonSerializer.Serialize(saved.Spec) == JsonSerializer.Serialize(spec) && (saved.Checkpoint.InteractionSchedule ?? 0) == interactions &&
+                        (saved.Checkpoint.DecayPolicy ?? 0) == decay, "Room checkpoint lost its frozen policies");
+                    bool mismatchRejected = false;
+                    try { await using var invalid = new RoomActor(spec with { DecayPolicy = 1 - decay },
+                        logs.CreateLogger("policy-mismatch"), checkpoint: saved.Checkpoint); }
+                    catch (ArgumentException) { mismatchRejected = true; }
+                    Check(mismatchRejected, "Room accepted checkpoint policies different from its specification");
+                }
+                await using var restoredStore = new RoomCheckpointStore(directory);
+                await using var restored = new RoomRegistry(logs, restoredStore);
+                Check(restored.Find(spec.RoomId)?.Spec.InteractionSchedule == interactions &&
+                    restored.Find(spec.RoomId)?.Spec.DecayPolicy == decay, "Restart did not restore the frozen room policies");
+            }
+            finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+        }
+    }
+
     public static async Task Run()
     {
         CheckSceneEquivalenceAndAtomicRejection();
@@ -40,11 +139,11 @@ public static class OwnedPackingIntegrationChecks
     {
         public readonly MatchSimulation Simulation;
         public readonly RoomSpec Spec;
-        public Model()
+        public Model(InteractionSchedule interactions = InteractionSchedule.LegacyGlobal, DecayPolicy decay = DecayPolicy.Legacy)
         {
             const int seed = 4477;
             Simulation = new MatchSimulation(new MatchConfig(GameMode.Free, seed: seed, duration: 120,
-                players: 1, foodCount: 0, playerStartMass: 1000, uniformStartMass: true));
+                players: 1, foodCount: 0, playerStartMass: 1000, uniformStartMass: true, interactions: interactions, decay: decay));
             Simulation.SetHumanControlled(0, true);
             var cp = Simulation.CaptureCheckpoint(); cp.Tick = 100; Array.Clear(cp.VirusActive);
             cp.Bodies[0].Position = cp.Bodies[0].Previous = new V2(125, 125);
@@ -182,7 +281,7 @@ public static class OwnedPackingIntegrationChecks
         Check(client.UsesUdp == udp && client.IndependentControlsEnabled && client.OwnedPredictionEnabled && client.ActionBirthsEnabled &&
             client.PackedOwnedPhysicsEnabled == enabled && client.Scene.PackedOwnedPhysicsEnabled == enabled, "Actual connection capability mismatch");
         uint initialSession = client.Scene.SessionGeneration;
-        await f.Exercise(client, enabled);
+        await f.Exercise(client, enabled, staggeredActions: udp && !requestPacking);
         if (!udp && enabled) Check(f.Observer.ChunkedBaselines > 0, "WS fixture did not exercise actual chunked packed baseline assembly");
         client.Dispose();
         using var replacement = await f.Connect(requestPacking);
@@ -234,6 +333,8 @@ public static class OwnedPackingIntegrationChecks
         private readonly string key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         private readonly ConcurrentQueue<Exception> errors = new();
         private readonly bool udp, serverPacking;
+        private readonly InteractionSchedule interactions;
+        private readonly DecayPolicy decay;
         private RoomCheckpointStore store = null!;
         private RoomRegistry registry = null!;
         private UdpRoomHost? udpHost;
@@ -242,10 +343,12 @@ public static class OwnedPackingIntegrationChecks
         private string endpoint = "";
         public readonly WireObserver Observer = new();
         public readonly string Room = "PACKED-" + Guid.NewGuid().ToString("N");
-        private ConnectionFixture(bool udp, bool serverPacking) { this.udp = udp; this.serverPacking = serverPacking; }
-        public static async Task<ConnectionFixture> Create(bool udp, bool serverPacking)
+        private ConnectionFixture(bool udp, bool serverPacking, InteractionSchedule interactions, DecayPolicy decay)
+        { this.udp = udp; this.serverPacking = serverPacking; this.interactions = interactions; this.decay = decay; }
+        public static async Task<ConnectionFixture> Create(bool udp, bool serverPacking,
+            InteractionSchedule interactions = InteractionSchedule.LegacyGlobal, DecayPolicy decay = DecayPolicy.Legacy)
         {
-            var f = new ConnectionFixture(udp, serverPacking);
+            var f = new ConnectionFixture(udp, serverPacking, interactions, decay);
             try
             {
                 f.store = new RoomCheckpointStore(f.directory); f.registry = new RoomRegistry(f.logs, f.store);
@@ -256,7 +359,7 @@ public static class OwnedPackingIntegrationChecks
                 var members = Enumerable.Range(0, seats).Select(i => new MemberSpec(
                     i == 0 ? "packing-player" : "packing-seat-" + i, i, new string((char)('A' + i), 32))).ToArray();
                 f.registry.Provision(new RoomSpec(f.Room, f.Room, 1, "free", seats, 0, 1000,
-                    members, false, 4364));
+                    members, false, 4364, InteractionSchedule: (int)interactions, DecayPolicy: (int)decay));
                 if (udp)
                 {
                     Check(serverPacking, "UDP fixture uses actual host capability negotiation, not a server override");
@@ -276,14 +379,19 @@ public static class OwnedPackingIntegrationChecks
             }
             catch { await f.DisposeAsync(); throw; }
         }
-        public async Task<RoomConnection> Connect(bool packing)
+        public async Task<RoomConnection> Connect(bool packing, bool physicsPolicies = true)
         {
-            var client = new RoomConnection { IndependentControls = true, OwnedPrediction = true, ActionBirths = true, PackedOwnedPhysics = packing };
+            var client = new RoomConnection { IndependentControls = true, OwnedPrediction = true, ActionBirths = true,
+                PackedOwnedPhysics = packing, PhysicsPolicies = physicsPolicies };
             try
             {
                 await client.ConnectAsync(endpoint, Ticket(), Room, 1, stop.Token);
                 await Until(client, () => client.Scene.Ready && client.BaselineCommits > 0, "initial scene commit");
-                VerifyCurrentWire(client, packing && serverPacking); return client;
+                if (physicsPolicies || interactions == InteractionSchedule.LegacyGlobal && decay == DecayPolicy.Legacy)
+                    VerifyCurrentWire(client, packing && serverPacking);
+                else Check(client.Scene.OwnedState is null && !client.ActionBirthsEnabled && !client.PackedOwnedPhysicsEnabled &&
+                    !client.EnemyBodyIngestionsEnabled, "Old peer received new-policy owned extensions");
+                return client;
             }
             catch { client.Dispose(); throw; }
         }
@@ -307,6 +415,8 @@ public static class OwnedPackingIntegrationChecks
                 Check(hello.Hello is not null && hello.RoomId == Room && hello.RoomGeneration == 1, "Invalid actual WS hello");
                 peer.SupportsCompactDeltas = hello.Hello!.CompactDeltas; peer.SupportsIndependentControls = hello.Hello.IndependentControls;
                 peer.SupportsOwnedPrediction = hello.Hello.OwnedPrediction; peer.SupportsActionBirths = hello.Hello.ActionBirths;
+                peer.SupportsPhysicsPolicies = hello.Hello.PhysicsPolicies;
+                peer.SupportsEnemyBodyIngestions = hello.Hello.EnemyBodyIngestions && hello.Hello.OwnedPrediction && hello.Hello.IndependentControls;
                 peer.SupportsPackedOwnedPhysics = serverPacking && hello.Hello.PackedOwnedPhysics && hello.Hello.OwnedPrediction && hello.Hello.IndependentControls;
                 var observed = new ObservedPeer(peer, Observer);
                 Check(await actor.AttachAsync(observed, new Admission(key).Verify(hello.Hello.Ticket), stop.Token), "Actual WS actor rejected admission");
@@ -320,7 +430,7 @@ public static class OwnedPackingIntegrationChecks
             catch (Exception error) { errors.Enqueue(error); }
             finally { actor.Leave(peer.Id); peer.Stop("fixture_complete"); await send; peer.Lifetime.Dispose(); }
         }
-        public async Task Exercise(RoomConnection client, bool packed)
+        public async Task Exercise(RoomConnection client, bool packed, bool staggeredActions = false)
         {
             uint before = client.Scene.ServerTick;
             client.Submit(new PlayerCommand { Direction = new V2(1, 0) });
@@ -328,15 +438,37 @@ public static class OwnedPackingIntegrationChecks
                 client.Scene.Bodies.Any(body => body.Active && body.Owner == 0 && body.Velocity.LengthSquared >= 1),
                 "real movement before velocity-gated actions");
             before = client.Scene.ServerTick;
-            client.Submit(new PlayerCommand { Direction = new V2(1, 0), Split = true, Feed = true });
-            await Until(client, () => client.Scene.ServerTick > before && client.Scene.ProcessedOwnedControlSequence > 0 &&
-                client.Scene.ProcessedOwnedSplitSequence > 0 && client.Scene.ActionBirthReceiptCount >= 2, "real control/split/feed receipts in post-step state");
-            Check(client.Scene.OwnedState.FragmentCount > 1, "Real network split did not create fragments");
             bool splitBorn = false, feedBorn = false;
-            for (int i = 0; i < client.Scene.ActionBirthReceiptCount; i++)
-                if (client.Scene.TryGetActionBirthReceipt(i, out var value))
-                { splitBorn |= value.Kind == ActionBirthKind.Split && value.BirthCount > 0; feedBorn |= value.Kind == ActionBirthKind.Feed && value.BirthCount > 0; }
+            int maxRetainedReceipts = 0;
+            void CaptureBirths(ReplicatedScene scene, double arrival)
+            {
+                maxRetainedReceipts = Math.Max(maxRetainedReceipts, scene.ActionBirthReceiptCount);
+                for (int i = 0; i < scene.ActionBirthReceiptCount; i++)
+                    if (scene.TryGetActionBirthReceipt(i, out var value))
+                    { splitBorn |= value.Kind == ActionBirthKind.Split && value.BirthCount > 0; feedBorn |= value.Kind == ActionBirthKind.Feed && value.BirthCount > 0; }
+            }
+            // Independent lanes can execute on different ticks. A committed
+            // receipt is then retired before the other birth reaches a scene.
+            client.SceneCommitted += CaptureBirths;
+            try
+            {
+                if (staggeredActions)
+                {
+                    client.Submit(new PlayerCommand { Direction = new V2(1, 0), Split = true });
+                    await Until(client, () => splitBorn && client.Scene.ActionBirthReceiptCount == 0,
+                        "committed split receipt retired before later feed");
+                    client.Submit(new PlayerCommand { Direction = new V2(1, 0), Feed = true });
+                }
+                else client.Submit(new PlayerCommand { Direction = new V2(1, 0), Split = true, Feed = true });
+                await Until(client, () => client.Scene.ServerTick > before && client.Scene.ProcessedOwnedControlSequence > 0 &&
+                    client.Scene.ProcessedOwnedSplitSequence > 0 && splitBorn && feedBorn, "real control/split/feed receipts in post-step state");
+            }
+            finally { client.SceneCommitted -= CaptureBirths; }
+            Check(client.Scene.OwnedState.FragmentCount > 1, "Real network split did not create fragments");
             Check(splitBorn && feedBorn, "Actual actor did not report real split and feed births");
+            Check(!staggeredActions || maxRetainedReceipts == 1, "Staggered actions did not exercise separate receipt lifetimes");
+            Console.WriteLine($"OWNED_PACKING_ACTIONS transport={(udp ? "udp" : "ws")} split_born={splitBorn} feed_born={feedBorn} " +
+                $"max_retained_receipts={maxRetainedReceipts} staggered={staggeredActions}");
             VerifyCurrentWire(client, packed);
             var messages = Observer.Scenes.Where(e => e.SessionGeneration == client.Scene.SessionGeneration).ToArray();
             Check(messages.Any(e => e.Baseline is not null && e.Baseline.PackedOwnedPhysics == packed), "Actual baseline flag missing");
@@ -363,7 +495,16 @@ public static class OwnedPackingIntegrationChecks
                 client.Pump(); Check(client.Failure is null, label + ": " + client.Failure);
                 if (errors.TryDequeue(out var error)) throw error;
                 relay?.ThrowIfFaulted();
-                if (watch.Elapsed > TimeSpan.FromSeconds(6)) throw new TimeoutException("Owned packing: " + label);
+                if (watch.Elapsed > TimeSpan.FromSeconds(6))
+                {
+                    var receipts = Observer.Scenes.Where(e => e.SessionGeneration == client.Scene.SessionGeneration)
+                        .SelectMany(e => Owned(e)?.ActionBirths?.Receipts ?? Enumerable.Empty<ActionBirthReceipt>())
+                        .GroupBy(r => r.ReceiptSeq).Select(g => g.First());
+                    throw new TimeoutException("Owned packing: " + label +
+                        $" transport={(udp ? "udp" : "ws")} tick={client.Scene.ServerTick} control={client.Scene.ProcessedOwnedControlSequence}" +
+                        $" split={client.Scene.ProcessedOwnedSplitSequence} current_receipts={client.Scene.ActionBirthReceiptCount} observed=" +
+                        string.Join(",", receipts.Select(r => $"{r.ReceiptSeq}:{r.Kind}:{r.Disposition}:{r.Births.Count}@{r.AppliedTick}")));
+                }
                 await Task.Delay(2, stop.Token);
             }
             Check(client.Failure is null, label + ": " + client.Failure);
@@ -396,6 +537,8 @@ public static class OwnedPackingIntegrationChecks
         public bool SupportsCompactDeltas => peer.SupportsCompactDeltas;
         public bool SupportsIndependentControls => peer.SupportsIndependentControls;
         public bool SupportsOwnedPrediction => peer.SupportsOwnedPrediction;
+        public bool SupportsPhysicsPolicies => peer.SupportsPhysicsPolicies;
+        public bool SupportsEnemyBodyIngestions => peer.SupportsEnemyBodyIngestions;
         public bool SupportsActionBirths => peer.SupportsActionBirths;
         public bool SupportsPackedOwnedPhysics => peer.SupportsPackedOwnedPhysics;
         public RuntimePeerMetrics? RuntimeMetrics => peer.RuntimeMetrics;
@@ -427,7 +570,12 @@ public static class OwnedPackingIntegrationChecks
         { this.observer = observer; back.Connect(IPAddress.Loopback, serverPort); upstream = Up(); downstream = Down(); }
         private async Task Up()
         {
-            try { while (!stop.IsCancellationRequested) { var p = await front.ReceiveAsync(stop.Token);
+            try { while (!stop.IsCancellationRequested) {
+                UdpReceiveResult p;
+                try { p = await front.ReceiveAsync(stop.Token); }
+                // Windows reports ICMP from the disposed client's endpoint on
+                // the relay's next receive, including during reconnect tests.
+                catch (SocketException e) when (e.SocketErrorCode == SocketError.ConnectionReset) { continue; }
                 Volatile.Write(ref client, p.RemoteEndPoint); await back.SendAsync(p.Buffer, stop.Token); } }
             catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) { }
         }

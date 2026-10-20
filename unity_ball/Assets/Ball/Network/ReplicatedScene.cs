@@ -66,6 +66,10 @@ namespace Ball.Network
         public bool HasEnemyBodyIngestions { get; private set; }
         public uint EnemyBodyIngestions { get; private set; }
         public bool AllowPackedOwnedPhysics { get; set; }
+        public bool AllowPhysicsPolicies { get; set; }
+        public bool AllowNativeSteering { get; set; }
+        public bool AllowVirusCapacityV1 { get; set; }
+        public bool NativeSteeringEnabled { get; private set; }
         public bool PackedOwnedPhysicsEnabled { get; private set; }
         public bool AllowFriendLocations { get; set; }
         public bool AllowSpectatorCamera { get; set; }
@@ -125,7 +129,7 @@ namespace Ball.Network
         private Dictionary<uint, PlayerView> players = new Dictionary<uint, PlayerView>();
         private Dictionary<ulong, Entity> stagingEntities = new Dictionary<ulong, Entity>();
         private Dictionary<uint, PlayerView> stagingPlayers = new Dictionary<uint, PlayerView>();
-        private const int MaxEntityRecords = 64 * 16 + 10000 + MatchSimulation.MaxNetworkDynamicFeedSlots + 64;
+        private const int MaxEntityRecords = 64 * 16 + 10000 + MatchSimulation.MaxNetworkDynamicFeedSlots + MatchSimulation.MaxNetworkVirusSlots;
         private readonly Stack<Entity> entityPool = new Stack<Entity>();
         private readonly Stack<PlayerView> playerPool = new Stack<PlayerView>();
         private readonly HashSet<ulong> changedEntities = new HashSet<ulong>();
@@ -157,8 +161,8 @@ namespace Ball.Network
         }
         private readonly Dictionary<Entity, int> retainedEntities = new Dictionary<Entity, int>(new ReferenceComparer<Entity>());
         private readonly Dictionary<PlayerView, int> retainedPlayers = new Dictionary<PlayerView, int>(new ReferenceComparer<PlayerView>());
-        private readonly bool[] virusKnown = new bool[64];
-        private readonly uint[] virusGenerations = new uint[64];
+        private bool[] virusKnown = new bool[MatchSimulation.LegacyVirusCapacity];
+        private uint[] virusGenerations = new uint[MatchSimulation.LegacyVirusCapacity];
         public uint VirusLifeGeneration(int index) { return virusGenerations[index]; }
         private struct PresentationPoint { public V2 Position; public bool Active; }
         private PresentationPoint[] bodyPresentation, feedPresentation, virusPresentation;
@@ -173,7 +177,8 @@ namespace Ball.Network
                 bodyPresentation = new PresentationPoint[Bodies.Length];
             int dynamicFeedCount = Math.Max(0, Pellets.Length - Config.FoodCount);
             if (feedPresentation == null || feedPresentation.Length != dynamicFeedCount) feedPresentation = new PresentationPoint[dynamicFeedCount];
-            if (virusPresentation == null) virusPresentation = new PresentationPoint[64];
+            if (virusPresentation == null || virusPresentation.Length != Viruses.Length)
+                virusPresentation = new PresentationPoint[Viruses.Length];
             for (int i = 0; i < Bodies.Length; i++)
                 bodyPresentation[i] = new PresentationPoint { Active = Bodies[i].Active,
                     Position = NetworkPrediction.PresentationPosition(Bodies[i], alpha,
@@ -238,7 +243,25 @@ namespace Ball.Network
             ByteString candidateHash;
             OwnedPredictionState candidateOwned;
             bool baseline = message.PayloadCase == Envelope.PayloadOneofCase.Baseline;
+            if (baseline && (message.Baseline.VirusCapacityPolicy > 1 ||
+                message.Baseline.VirusCapacityPolicy == 1 && !AllowVirusCapacityV1))
+                throw new InvalidOperationException("Unsupported or unnegotiated virus capacity policy");
+            if (Ready && baseline && (uint)Config.VirusCapacity != message.Baseline.VirusCapacityPolicy)
+                throw new InvalidOperationException("Virus capacity policy changed inside a session");
+            if (baseline && (message.Baseline.InteractionSchedule > 1 || message.Baseline.DecayPolicy > 1))
+                throw new InvalidOperationException("Unsupported physics policies");
+            if (Ready && baseline && ((uint)Config.Interactions != message.Baseline.InteractionSchedule ||
+                (uint)Config.Decay != message.Baseline.DecayPolicy))
+                throw new InvalidOperationException("Physics policies changed inside a session");
+            if (baseline && message.Baseline.OwnedPrediction != null && !AllowPhysicsPolicies &&
+                (message.Baseline.InteractionSchedule != 0 || message.Baseline.DecayPolicy != 0))
+                throw new InvalidOperationException("Unnegotiated physics policies");
             bool candidatePacking = baseline ? message.Baseline.PackedOwnedPhysics : PackedOwnedPhysicsEnabled;
+            bool candidateNative = baseline ? message.Baseline.NativeSteering : NativeSteeringEnabled;
+            if(candidateNative&&(!AllowNativeSteering||baseline&&!message.Baseline.IndependentControls))
+                throw new InvalidOperationException("Unnegotiated native steering");
+            if(Ready&&candidateNative!=NativeSteeringEnabled)
+                throw new InvalidOperationException("Native steering capability changed inside a session");
             bool candidateTeamLocations = baseline ? message.Baseline.TeamLocations : TeamLocationsEnabled;
             bool candidateFriends = baseline ? message.Baseline.FriendLocations : FriendLocationsEnabled;
             bool candidateSpectatorCamera = baseline ? message.Baseline.SpectatorCamera : SpectatorCameraEnabled;
@@ -268,7 +291,10 @@ namespace Ball.Network
                 candidateConfig = new MatchConfig(source.Mode == "teams" ? GameMode.Teams : GameMode.Free,
                     players: (int)source.PlayersCount, foodCount: (int)source.FoodCapacity, duration: source.DurationTicks * MatchConfig.Step,
                     allowLegacyTeamCapacity: source.Mode=="teams" && source.PlayersCount>TeamRules.TeamCount*TeamRules.MaxMembersPerTeam,
-                    feedStopsAtBoundary:source.SimulationVersion==MatchSimulation.FeedStopSimulationVersion);
+                    feedStopsAtBoundary:source.SimulationVersion==MatchSimulation.FeedStopSimulationVersion,
+                    interactions: (InteractionSchedule)source.InteractionSchedule,
+                    decay: (DecayPolicy)source.DecayPolicy,
+                    virusCapacity: (VirusCapacityPolicy)source.VirusCapacityPolicy);
                 candidateEntities = stagingEntities; candidatePlayers = stagingPlayers;
                 ResetStaging();
                 foreach (var entity in source.Entities)
@@ -393,7 +419,11 @@ namespace Ball.Network
                 }
                 candidateOwned = known;
                 decodedOwned = OwnedSimulationStateCodec.Decode(physicsBytes);
+                if(decodedOwned.NativePowerRaw>=0&&!candidateNative)
+                    throw new InvalidOperationException("Unnegotiated native owned physics");
                 if (decodedOwned.FeedStopsAtBoundary!=candidateConfig.FeedStopsAtBoundary ||
+                    decodedOwned.Interactions != candidateConfig.Interactions ||
+                    decodedOwned.Decay != candidateConfig.Decay ||
                     decodedOwned.Tick != message.ServerTick || decodedOwned.AuthoritativeTick != message.ServerTick ||
                     decodedOwned.Owner != candidateControlled || decodedOwned.PlayerCount != candidateConfig.Players ||
                     decodedOwned.Mode != candidateConfig.Mode || decodedOwned.PredictedFeedCount != 0 ||
@@ -461,6 +491,7 @@ namespace Ball.Network
             HasEnemyBodyIngestions = candidateOwned != null && candidateOwned.HasEnemyBodyIngestions;
             EnemyBodyIngestions = HasEnemyBodyIngestions ? candidateOwned.EnemyBodyIngestions : 0;
             PackedOwnedPhysicsEnabled = candidatePacking;
+            NativeSteeringEnabled = candidateNative;
             TeamLocationsEnabled = candidateTeamLocations;
             FriendLocationsEnabled = candidateFriends; SpectatorCameraEnabled = candidateSpectatorCamera;
             friendLocations = candidateFriendsBySlot;
@@ -650,7 +681,8 @@ namespace Ball.Network
         {
             uint type = (uint)(entity.EntityId >> 32), slot = (uint)entity.EntityId;
             uint capacity = entity.Kind == EntityKind.Body ? (uint)(config.Players * 16) :
-                entity.Kind == EntityKind.Virus ? 64u : checked((uint)(config.FoodCount + MatchSimulation.MaxNetworkDynamicFeedSlots));
+                entity.Kind == EntityKind.Virus ? (uint)VirusCapacityRules.GetCapacityLimit(config.VirusCapacity) :
+                checked((uint)(config.FoodCount + MatchSimulation.MaxNetworkDynamicFeedSlots));
             uint expectedType = entity.Kind == EntityKind.Body ? 1u : entity.Kind == EntityKind.Virus ? 3u : 2u;
             if (entity.Kind < EntityKind.Body || entity.Kind > EntityKind.Virus || type != expectedType || slot < 1 || slot > capacity ||
                 entity.LifeGeneration < 1 || entity.LifeGeneration > int.MaxValue || entity.Mass < 1 || entity.Mass > 30000 * 1024u ||
@@ -672,11 +704,32 @@ namespace Ball.Network
             presentationCaptured = false;
             Bodies = new Body[config.Players * 16]; Pellets = new Pellet[config.FoodCount + MatchSimulation.InitialDynamicFeedCapacity];
             FeedProducerSlots=new int[MatchSimulation.InitialDynamicFeedCapacity];for(int i=0;i<FeedProducerSlots.Length;i++)FeedProducerSlots[i]=-1;
-            Viruses = new V2[64]; VirusPrevious = new V2[64]; VirusVelocity = new V2[64]; VirusMass = new float[64]; VirusActive = new bool[64];
+            int capacity = MatchSimulation.LegacyVirusCapacity;
+            Viruses = new V2[capacity]; VirusPrevious = new V2[capacity]; VirusVelocity = new V2[capacity];
+            VirusMass = new float[capacity]; VirusActive = new bool[capacity];
+            virusKnown = new bool[capacity]; virusGenerations = new uint[capacity]; virusPresentation = null;
             SpawnVersions = new int[config.Players]; PlayerMass = new float[config.Players]; Names = new string[config.Players];
             RespawnSeconds = new float[config.Players]; TeamMass = new float[config.TeamCount]; TeamCenters = new V2[config.TeamCount];
-            Array.Clear(virusKnown, 0, virusKnown.Length);
             StaticFoodVersion++;
+        }
+
+        private void EnsureVirusCapacity(int requested)
+        {
+            if (requested <= Viruses.Length) return;
+            int limit = VirusCapacityRules.GetCapacityLimit(Config.VirusCapacity);
+            if (requested > limit) throw new InvalidOperationException("Virus capacity exceeded");
+            int capacity = Math.Min(limit, checked((requested + MatchSimulation.VirusCapacityBlockSize - 1) /
+                MatchSimulation.VirusCapacityBlockSize * MatchSimulation.VirusCapacityBlockSize));
+            // Publish the synchronized arrays only after every allocation succeeds.
+            var positions = Viruses; var previous = VirusPrevious; var velocity = VirusVelocity;
+            var mass = VirusMass; var active = VirusActive; var known = virusKnown; var generations = virusGenerations;
+            var presentation = virusPresentation;
+            Array.Resize(ref positions, capacity); Array.Resize(ref previous, capacity); Array.Resize(ref velocity, capacity);
+            Array.Resize(ref mass, capacity); Array.Resize(ref active, capacity); Array.Resize(ref known, capacity);
+            Array.Resize(ref generations, capacity);
+            if (presentation != null) Array.Resize(ref presentation, capacity);
+            Viruses = positions; VirusPrevious = previous; VirusVelocity = velocity; VirusMass = mass; VirusActive = active;
+            virusKnown = known; virusGenerations = generations; virusPresentation = presentation;
         }
 
         private void EnsurePelletCapacity(int slot)
@@ -717,6 +770,7 @@ namespace Ball.Network
             {
                 int slot = (int)(uint)entity.EntityId - 1;
                 if (entity.Kind == EntityKind.Food || entity.Kind == EntityKind.Feed) EnsurePelletCapacity(slot);
+                if (entity.Kind == EntityKind.Virus) EnsureVirusCapacity(slot + 1);
                 var position = new V2(entity.X / (float)coordinateScale, entity.Y / (float)coordinateScale);
                 var velocity = new V2(entity.VelocityX / (float)coordinateScale, entity.VelocityY / (float)coordinateScale);
                 float mass = entity.Mass / (float)massScale;

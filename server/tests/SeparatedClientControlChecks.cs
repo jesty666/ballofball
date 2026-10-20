@@ -151,7 +151,10 @@ internal static class SeparatedClientControlChecks
             {
                 while(!lifetime.IsCancellationRequested)
                 {
-                    var packet=await front.ReceiveAsync(lifetime.Token); Volatile.Write(ref client,packet.RemoteEndPoint);
+                    UdpReceiveResult packet;
+                    try { packet=await front.ReceiveAsync(lifetime.Token); }
+                    catch(SocketException error) when(error.SocketErrorCode==SocketError.ConnectionReset) { continue; }
+                    Volatile.Write(ref client,packet.RemoteEndPoint);
                     bool drop=false;
                     if(DatagramProtocol.TryDecode(packet.Buffer,out var application)&&application.Payload.Length>0&&
                         (application.Flags&(DatagramProtocol.FlagFragment|DatagramProtocol.FlagAckOnly|DatagramProtocol.FlagHandshake))==0)
@@ -200,7 +203,9 @@ internal static class SeparatedClientControlChecks
             {
                 while(!lifetime.IsCancellationRequested)
                 {
-                    var packet=await back.ReceiveAsync(lifetime.Token);
+                    UdpReceiveResult packet;
+                    try { packet=await back.ReceiveAsync(lifetime.Token); }
+                    catch(SocketException error) when(error.SocketErrorCode==SocketError.ConnectionReset) { continue; }
                     var destination=Volatile.Read(ref client);
                     if(destination is not null) await front.SendAsync(packet.Buffer,destination,lifetime.Token);
                 }

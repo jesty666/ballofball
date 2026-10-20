@@ -55,14 +55,13 @@ namespace Ball.Network
         {
             if (frame == null || frame.ControlSeq == 0 || !Finite(localSeconds) || frame.ControlSeq <= controlWatermark) return;
             if (controls.Count != 0 && frame.ControlSeq <= controls[controls.Count - 1].Sequence) return;
-            V2 direction = frame.Steering == SteeringIntent.SetDirection
-                ? new V2(frame.DirectionX / 32767f, frame.DirectionY / 32767f) : new V2();
-            if (direction.LengthSquared > 1) direction = direction.Normalized;
+            if(!NativeInputCodec.TryDecodeControl(frame,out PlayerCommand command)) return;
+            if(!command.HasNativeSteering&&command.Direction.LengthSquared>1)command.Direction=command.Direction.Normalized;
+            command.FastHeldFeed=frame.FeedHeld&&HeldFeed80;
             // A queued latest-value control is an intent, not evidence that
             // the server ran one simulation step for every Submit callback.
             controls.Add(new ControlSample { Sequence = frame.ControlSeq, FeedStream = frame.FeedStreamSeq, Time = localSeconds,
-                Command = new PlayerCommand { Direction = direction, Feed = frame.FeedHeld,FastHeldFeed=frame.FeedHeld&&HeldFeed80,
-                    CenteredFeed = frame.CenteredFeed, TargetRelativeFeed = frame.TargetRelativeFeed } });
+                Command = command });
             if (controls.Count > 128) controls.RemoveAt(0);
         }
 
@@ -157,8 +156,13 @@ namespace Ball.Network
                 }
                 PlayerCommand stepCommand = command;
                 SimulationActionSource source = PrepareReplayAction(ref stepCommand, commandTime);
+                if(!actionsEnabled)
+                {
+                    stepCommand.Feed=false;stepCommand.FastHeldFeed=false;stepCommand.Split=false;
+                    stepCommand.FeedClick=false;stepCommand.HasSplitDirection=false;
+                }
                 if (!(actionsEnabled ? simulation.Step(stepCommand, authority.Tick + step, source) :
-                    simulation.Step(new PlayerCommand { Direction=command.Direction }, authority.Tick + step)))
+                    simulation.Step(stepCommand, authority.Tick + step)))
                 { steps = completedSteps; alpha = 1; break; }
                 if (actionsEnabled) CaptureReplayBirths();
                 completedSteps = step;
