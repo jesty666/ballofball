@@ -14,6 +14,7 @@ namespace Ball.Runtime
         private ScrollRect settingsScroll;
         private Action exitGame;
         private bool closing;
+        private const float SettingsViewportHalfHeight=216f;
         public void Close() { if(closing) return; closing=true; closed?.Invoke(); Destroy(gameObject); }
         private static readonly Color Ink=new Color(.43f,.51f,.34f);
         private static readonly Color Wash=new Color(.96f,.99f,.87f);
@@ -102,22 +103,21 @@ namespace Ball.Runtime
             scroll.horizontal=false; scroll.vertical=true; scroll.movementType=ScrollRect.MovementType.Clamped;
             scroll.scrollSensitivity=42; scroll.inertia=true; scroll.decelerationRate=.12f;
             content=new GameObject("SettingsScrollContent",typeof(RectTransform)).GetComponent<RectTransform>();
-            content.SetParent(viewport,false); content.anchorMin=content.anchorMax=new Vector2(.5f,.5f);
-            content.pivot=new Vector2(.5f,.5f); content.sizeDelta=new Vector2(1080,760); content.anchoredPosition=Vector2.zero;
+            content.SetParent(viewport,false); content.anchorMin=content.anchorMax=new Vector2(.5f,1);
+            content.pivot=new Vector2(.5f,1); content.sizeDelta=new Vector2(1080,760); content.anchoredPosition=Vector2.zero;
             scroll.viewport=viewport; scroll.content=content; scroll.verticalNormalizedPosition=1;
-            content.anchoredPosition=new Vector2(0,-150);
             ShowGraphics();
         }
         private RectTransform Panel(Transform parent,Vector2 position,Vector2 dimensions,Color color)
         {
             var go=new GameObject("Panel",typeof(RectTransform),typeof(Image)); go.transform.SetParent(parent,false);
-            var rect=(RectTransform)go.transform; rect.sizeDelta=dimensions; rect.anchoredPosition=position;
+            var rect=(RectTransform)go.transform; rect.sizeDelta=dimensions; rect.anchoredPosition=ContentPosition(parent,position);
             var image=go.GetComponent<Image>(); image.color=color; Round(image); return rect;
         }
         private Text TextAt(Transform parent,string caption,Vector2 position,Vector2 dimensions,int fontSize=22)
         {
             var go=new GameObject("Text",typeof(RectTransform),typeof(Text)); go.transform.SetParent(parent,false);
-            var rect=(RectTransform)go.transform; rect.sizeDelta=dimensions; rect.anchoredPosition=position;
+            var rect=(RectTransform)go.transform; rect.sizeDelta=dimensions; rect.anchoredPosition=ContentPosition(parent,position);
             var text=go.GetComponent<Text>(); text.font=font; text.fontSize=fontSize; text.text=caption; text.color=Ink;
             text.alignment=TextAnchor.MiddleLeft; text.raycastTarget=false; return text;
         }
@@ -129,6 +129,8 @@ namespace Ball.Runtime
             ColorBlock colors=button.colors; colors.highlightedColor=new Color(.91f,.96f,.84f); colors.pressedColor=new Color(.80f,.90f,.69f); button.colors=colors;
             button.onClick.AddListener(()=>action()); return button;
         }
+        private Vector2 ContentPosition(Transform parent,Vector2 position)
+        { return parent==content?new Vector2(position.x,position.y-SettingsViewportHalfHeight):position; }
         private void ClearContent()
         { for(int i=content.childCount-1;i>=0;i--) { var child=content.GetChild(i).gameObject; child.SetActive(false); Destroy(child); } }
         private Button[] Options(string title,float row,string[] names,int chosen,Action<int> select,float rowHeight=99,float optionSpacing=0)
@@ -192,7 +194,6 @@ namespace Ball.Runtime
             if(settingsScroll!=null)
             {
                 settingsScroll.StopMovement(); settingsScroll.verticalNormalizedPosition=1;
-                content.anchoredPosition=new Vector2(0,-150);
             }
         }
         private void ShowExit()
