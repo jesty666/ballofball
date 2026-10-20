@@ -91,8 +91,19 @@ namespace Ball.Runtime
             audioTab=Command(tabStrip,"音效",new Vector2(90,0),new Vector2(178,56),ShowAudio);
             otherTab=Command(tabStrip,"其他",new Vector2(270,0),new Vector2(178,56),ShowOther);
             if(exitGame!=null) exitTab=Command(tabStrip,"退出游戏",new Vector2(450,0),new Vector2(178,56),ShowExit);
-            content=Panel(transform,new Vector2(0,-67),new Vector2(1080,432),Color.clear);
-            content.GetComponent<Image>().raycastTarget=false;
+            // Keep a fixed viewport below the tabs and put all tab content in
+            // a taller scrollable rect. This prevents the expanded control
+            // settings from falling outside the card on short screens.
+            var viewport=Panel(transform,new Vector2(0,-67),new Vector2(1080,432),Color.clear);
+            viewport.GetComponent<Image>().raycastTarget=true;
+            viewport.gameObject.AddComponent<RectMask2D>();
+            var scroll=viewport.gameObject.AddComponent<ScrollRect>();
+            scroll.horizontal=false; scroll.vertical=true; scroll.movementType=ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity=42; scroll.inertia=true; scroll.decelerationRate=.12f;
+            content=new GameObject("SettingsScrollContent",typeof(RectTransform)).GetComponent<RectTransform>();
+            content.SetParent(viewport,false); content.anchorMin=content.anchorMax=new Vector2(.5f,.5f);
+            content.pivot=new Vector2(.5f,.5f); content.sizeDelta=new Vector2(1080,760); content.anchoredPosition=Vector2.zero;
+            scroll.viewport=viewport; scroll.content=content; scroll.verticalNormalizedPosition=1;
             ShowGraphics();
         }
         private RectTransform Panel(Transform parent,Vector2 position,Vector2 dimensions,Color color)
