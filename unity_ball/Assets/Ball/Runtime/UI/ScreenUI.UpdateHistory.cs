@@ -14,8 +14,8 @@ namespace Ball.Runtime
         // Player-facing release notes, newest first. Keep experimental models
         // and development-only validation details out of the shipped history.
         private static readonly UpdateHistoryEntry[] UpdateHistory={
-            new UpdateHistoryEntry("1.0.53","分身箭头与小窗保活",
-                "· 大球放大时，球上方向箭头同步按比例放大，不再被固定像素上限限制。\n· 安卓可见小窗失去输入焦点时继续维持对局和网络，不再误暂停；真正切到后台仍走原有保活与恢复流程。"),
+            new UpdateHistoryEntry("1.0.53","控制设置与退出确认",
+                "· 控制设置页支持上下滚动，摇杆延迟、灵敏度、透明度和全屏触控范围立即保存。\n· 昵称支持 [#RRGGBB]颜色标记，局内球上名称和排行榜同步显示颜色。\n· 主页和对局内按返回键弹出退出确认，避免误触退出。"),
             new UpdateHistoryEntry("1.0.52","吐球视野防抖",
                 "· 优化吐球、吃回孢子时因积分与体积反复变化引起的轻微视野抖动。\n· 平滑小幅体积变化对取景的影响，保留正常移动的直接跟随；分身、合球与复活仍及时更新视野。"),
             new UpdateHistoryEntry("1.0.51","方向箭头与训练营优化",
