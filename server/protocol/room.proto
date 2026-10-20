@@ -31,9 +31,14 @@ message Envelope {
     VoiceSession voice_session = 27;
     VoiceNotice voice_notice = 28;
     VoiceFloor voice_floor = 29;
+    FriendLocationGrant friend_location_grant = 30;
   }
 }
-message RoomHello { string ticket = 1; bool latest_state = 2; bool compact_deltas = 3; bool timed_datagrams = 4; bool gap_reports = 5; bool independent_controls = 6; bool owned_prediction = 7; bool action_births = 8; bool packed_owned_physics = 9; bool enemy_body_ingestions = 10; bool match_feedback = 11; bool team_locations = 12; bool social_notices = 13; bool room_voice = 14; bool voice_floor_control = 15; bool spectator_counts = 16; bool feed_clicks = 17; bool held_feed_80 = 18; }
+message RoomHello { string ticket = 1; bool latest_state = 2; bool compact_deltas = 3; bool timed_datagrams = 4; bool gap_reports = 5; bool independent_controls = 6; bool owned_prediction = 7; bool action_births = 8; bool packed_owned_physics = 9; bool enemy_body_ingestions = 10; bool match_feedback = 11; bool team_locations = 12; bool social_notices = 13; bool room_voice = 14; bool voice_floor_control = 15; bool spectator_counts = 16; bool feed_clicks = 17; bool held_feed_80 = 18; bool friend_locations = 19; bool spectator_camera = 20; }
+// Business-signed, short-lived mutual-follow authorization, bound to this room/account.
+message FriendLocationGrant { string authorization = 1; }
+// Absolute cosmetic metadata on every state; never creates a physics body.
+message PlayerLocation { uint32 slot = 1; sint32 x = 2; sint32 y = 3; uint32 spawn_version = 4; }
 // Negotiated, reliable, cosmetic stream; independent of AOI/canonical physics.
 // First message initializes current protection without replaying old notices.
 // Subsequent messages have a strictly increasing per-session sequence and a
@@ -267,6 +272,12 @@ message SceneBaseline {
   bool team_locations = 20;
   bool feed_clicks = 21;
   bool held_feed_80 = 22;
+  // Absolute camera metadata, outside the canonical physics hash. Matches
+  // official ViewCoe: zero means 1x; otherwise hundredths (100 means 1x).
+  uint32 view_coe = 23;
+  bool spectator_camera = 24;
+  bool friend_locations = 25;
+  repeated PlayerLocation friends = 26;
 }
 message SceneDelta {
   uint32 base_state_id = 1;
@@ -278,6 +289,10 @@ message SceneDelta {
   bytes state_sha256 = 7;
   repeated EntityMotion motions = 8;
   OwnedPredictionState owned_prediction = 9;
+  // Absolute on every state, so latest-state skips need no metadata history.
+  // Missing/zero from an older server restores the default 1x camera scale.
+  uint32 view_coe = 10;
+  repeated PlayerLocation friends = 11;
 }
 message BaselineBegin {
   uint32 state_id = 1;

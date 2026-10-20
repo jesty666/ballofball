@@ -53,6 +53,8 @@ public sealed partial class RoomActor : IAsyncDisposable
         public bool HasControl;
         public ReceivedControl? PendingControl;
         public ViewRect? CameraView;
+        public string[] FriendAccounts = [];
+        public long FriendGrantIssuedAt, FriendGrantExpiresAt, LastBaselineLog;
         public uint LastHeartbeatTick;
         public uint FeedbackSequence;
         public uint? FeedbackSpectators;
@@ -134,8 +136,9 @@ public sealed partial class RoomActor : IAsyncDisposable
 
     public RoomActor(RoomSpec spec, ILogger logger, RoomCheckpointStore? checkpointStore = null,
         MatchSimulationCheckpoint? checkpoint = null, RoomAdmissionCheckpoint? admission = null, TimeProvider? timeProvider = null,
-        RoomReplayAudit? replayAudit = null)
+        RoomReplayAudit? replayAudit = null, Admission? locationAdmission = null)
     {
+        this.locationAdmission = locationAdmission;
         Spec = spec; this.logger = logger; this.checkpointStore = checkpointStore; this.timeProvider = timeProvider ?? TimeProvider.System;
         if(checkpoint is not null&&(checkpoint.AIDifficulty??0)!=spec.AiDifficulty)
             throw new ArgumentException("Checkpoint AI difficulty differs from room specification");
@@ -206,6 +209,9 @@ public sealed partial class RoomActor : IAsyncDisposable
         // A restarted actor gets a fresh replay epoch even when its durable
         // room generation is unchanged and its checkpoint rolls back a tick.
         replayAudit?.Attach(simulation, (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue));
+        diagnosticFirstTick = simulation.Tick;
+        logger.LogInformation("room_started room={RoomId} generation={Generation} mode={Mode} capacity={Capacity} restored={Restored} tick={Tick}",
+            Spec.RoomId, Spec.RoomGeneration, Spec.Mode, Spec.Players, checkpoint is not null, simulation.Tick);
         loop = RunAsync();
     }
 
@@ -334,8 +340,10 @@ public sealed partial class RoomActor : IAsyncDisposable
                     checkpointStore.Enqueue(Spec, CaptureCheckpointForPersistence(), CaptureAdmission());
                     lastCheckpointTick = simulation.Tick;
                 }
+                long publishStarted = Stopwatch.GetTimestamp();
                 using (new RuntimeMetricScope(runtimeMetrics.Publish))
                     foreach (var session in sessions.Values.ToArray()) Publish(session);
+                ObserveDiagnosticPublish(Stopwatch.GetElapsedTime(publishStarted).TotalMilliseconds);
                 if (simulation.Phase == MatchPhase.Finished && !ended)
                 {
                     ended = true;ClearVoice();
@@ -346,6 +354,7 @@ public sealed partial class RoomActor : IAsyncDisposable
                 var now = timeProvider.GetUtcNow().ToUnixTimeSeconds();
                 foreach (var ticket in usedTickets.Where(pair => pair.Value <= now).Select(pair => pair.Key).ToArray()) usedTickets.Remove(ticket);
                 runtimeMetrics.CompleteLoop(loopStarted, beforeTick != simulation.Tick);
+                LogRuntimeLoop(loopStarted);
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -528,9 +537,13 @@ public sealed partial class RoomActor : IAsyncDisposable
                 owned.EnemyBodyIngestions = (uint)simulation.GetEnemyBodyIngestions(session.Claims.PlayerSlot);
             if (ActionBirthsEnabled(session)) owned.ActionBirths = CaptureActionBirthState(session);
         }
+        var camera = session.CameraView;
+        if (camera is null && session.Claims.Role == "watch")
+            camera = sessions.Values.FirstOrDefault(s => s.Claims.Role == "player" &&
+                s.Claims.AccountId == session.Claims.WatchAccountId)?.CameraView;
         ViewSnapshot view;
         using (new RuntimeMetricScope(runtimeMetrics.ViewProjectionHash))
-            view = SceneReplication.CapturePreparedWithTeamLocations(world, session.Observed, priorView, owned, session.CameraView,
+            view = SceneReplication.CapturePreparedWithTeamLocations(world, session.Observed, priorView, owned, camera,
                 sceneCaptureWorkspace, sceneCanonicalEncoding, session.Peer.SupportsTeamLocations);
         session.Peer.RuntimeMetrics?.View(view.Tick, view.OrderedEntities);
         return view;
@@ -771,6 +784,8 @@ public sealed partial class RoomActor : IAsyncDisposable
         request.Peer.RuntimeMetrics?.SetIdentity(Spec.RoomId, Spec.RoomGeneration, attached.Generation, claims.Role, claims.PlayerSlot);
         controls.Register(request.Peer, Spec.RoomId, Spec.RoomGeneration, attached.Generation, claims.Role == "player", simulation.Config.WorldSize);
         request.Peer.MarkAdmitted();
+        logger.LogInformation("room_peer_attached room={RoomId} generation={Generation} peer={Peer} session={Session} role={Role} slot={Slot}",
+            Spec.RoomId, Spec.RoomGeneration, attached.Peer.Id, attached.Generation, claims.Role, attached.Observed);
         BeginBaseline(attached); SendInitialFeedback(attached); InitializeVoice(attached); PublishSocialArrival(attached); request.Result.TrySetResult(true);
     }
 
@@ -786,6 +801,9 @@ public sealed partial class RoomActor : IAsyncDisposable
                 pending.OriginalDetachedAt = stamp;
             admissionDirty = true;
         }
+        logger.LogInformation("room_peer_left room={RoomId} generation={Generation} peer={Peer} session={Session} role={Role} slot={Slot} reason={Reason} ack_tick={AckTick} authority_tick={Tick} pending_scene_bytes={PendingBytes}",
+            Spec.RoomId, Spec.RoomGeneration, peerId, session.Generation, session.Claims.Role, session.Observed,
+            session.Peer.CloseReason ?? "disconnected", session.Acknowledged?.Tick, simulation.Tick, session.PendingBytes);
         session.Peer.Stop("disconnected");
     }
 
@@ -803,7 +821,7 @@ public sealed partial class RoomActor : IAsyncDisposable
         if (bytes.Length > session.Peer.MaxPayloadBytes)
         {
             if (envelope.PayloadCase is Envelope.PayloadOneofCase.Delta or Envelope.PayloadOneofCase.Baseline)
-            { BeginBaseline(session); return false; }
+            { BeginBaselineWithReason(session, "scene_too_large"); return false; }
             session.Peer.Stop("output_limit"); return false;
         }
         bool accepted = priority ? session.Peer.SendPriority(bytes, AppClass(envelope)) : session.Peer.Send(bytes, AppClass(envelope));
@@ -846,7 +864,7 @@ public sealed partial class RoomActor : IAsyncDisposable
                     Error(session, "unknown_state_ack");
                     return;
                 }
-                if (!envelope.Committed.StateSha256.Equals(pending.Snapshot.Hash)) { Error(session, "hash_mismatch"); BeginBaseline(session); return; }
+                if (!envelope.Committed.StateSha256.Equals(pending.Snapshot.Hash)) { Error(session, "hash_mismatch"); BeginBaselineWithReason(session, "hash_mismatch"); return; }
                 while (session.Pending.TryPeek(out var covered) && covered.StateId <= pending.StateId)
                 { session.Pending.Dequeue(); session.PendingBytes -= covered.Bytes; }
                 session.Acknowledged = pending.Snapshot;
@@ -865,14 +883,16 @@ public sealed partial class RoomActor : IAsyncDisposable
                 ReceiveSplit(session, envelope.Split, enqueuedAt); break;
             case Envelope.PayloadOneofCase.Resync:
                 if (Age(session.LastBaseline) < .2) { Error(session, "resync_rate"); return; }
-                BeginBaseline(session); break;
+                BeginBaselineWithReason(session, "client_resync"); break;
             case Envelope.PayloadOneofCase.Watch:
                 if (session.Claims.Role != "watch") { Error(session, "watch_only"); return; }
                 if (!WatchTarget(session.Claims, out int pinned) || envelope.Watch.PlayerSlot != pinned)
                 { Error(session, "watch_target_locked"); return; }
                 if (Age(session.LastBaseline) < .2) { Error(session, "watch_rate"); return; }
                 session.Observed = (int)envelope.Watch.PlayerSlot; session.Subscription++;
-                BeginBaseline(session); break;
+                BeginBaselineWithReason(session, "watch_subscription"); break;
+            case Envelope.PayloadOneofCase.FriendLocationGrant:
+                AcceptFriendLocationGrant(session, envelope.FriendLocationGrant.Authorization); break;
             case Envelope.PayloadOneofCase.Heartbeat:
                 if (!envelope.Heartbeat.Reply) Send(session, Make(session, reply => reply.Heartbeat = new Heartbeat
                     { ProbeId = envelope.Heartbeat.ProbeId, Reply = true }));
@@ -930,6 +950,11 @@ public sealed partial class RoomActor : IAsyncDisposable
                 SendControlResult(session, new ControlResult { ControlSeq = received.Frame.ControlSeq, Result = "resync_rejected",
                     MailboxMicros = InputTickScheduler.ElapsedMicros(received.EnqueuedAt, received.AcceptedAt) });
                 continue;
+            }
+            if (session.Claims.Role == "watch")
+            {
+                session.CameraView = received.Frame.CameraView?.Clone();
+                continue; // Camera metadata never becomes player input or changes the pinned target.
             }
             session.LastControlActivity = received.EnqueuedAt;
             session.HasControl = true;
@@ -1094,6 +1119,7 @@ public sealed partial class RoomActor : IAsyncDisposable
         long simulationStarted = Stopwatch.GetTimestamp();
         simulation.Step(commands, actionSources);
         uint simulationMicros = InputTickScheduler.ElapsedMicros(simulationStarted, Stopwatch.GetTimestamp());
+        ObserveDiagnosticSimulation(simulationMicros / 1000d);
         replayAudit?.Complete();
         if (simulation.Tick != beforeTick)
         {
@@ -1144,8 +1170,17 @@ public sealed partial class RoomActor : IAsyncDisposable
         runtimeMetrics.InputResults.Observe(Stopwatch.GetElapsedTime(resultsStarted).TotalMicroseconds);
     }
 
-    private void BeginBaseline(Session session)
+    private void BeginBaseline(Session session) => BeginBaselineWithReason(session, "initial");
+
+    private void BeginBaselineWithReason(Session session, string reason)
     {
+        diagnosticBaselines++;
+        if (session.LastBaselineLog == 0 || Age(session.LastBaselineLog) >= 5)
+        {
+            session.LastBaselineLog = Stopwatch.GetTimestamp();
+            logger.LogInformation("room_baseline room={RoomId} peer={Peer} reason={Reason} tick={Tick} ack_tick={AckTick} pending_states={PendingStates} pending_bytes={PendingBytes}",
+                Spec.RoomId, session.Peer.Id, reason, simulation.Tick, session.Acknowledged?.Tick, session.Pending.Count, session.PendingBytes);
+        }
         if (!CheckActionBirthWindow(session)) return;
         if (!session.HasCommittedBaseline)
         {
@@ -1163,8 +1198,11 @@ public sealed partial class RoomActor : IAsyncDisposable
         SceneBaseline baseline;
         using (new RuntimeMetricScope(runtimeMetrics.BaselineBuild))
             baseline = SceneReplication.Baseline(snapshot, simulation,
-                session.Claims.Role == "player" ? session.Claims.PlayerSlot : -1, stateId);
+                session.Claims.Role == "player" ? session.Claims.PlayerSlot : -1, stateId, Spec.ViewCoe);
         baseline.IndependentControls = session.Peer.SupportsIndependentControls;
+        baseline.SpectatorCamera = session.Peer.SupportsSpectatorCamera && session.Peer.SupportsIndependentControls;
+        baseline.FriendLocations = session.Peer.SupportsFriendLocations;
+        baseline.Friends.Add(CaptureFriendLocations(session));
         baseline.FeedClicks=session.Peer.SupportsFeedClicks&&session.Peer.SupportsIndependentControls;
         baseline.HeldFeed80=session.Peer.SupportsHeldFeed80&&session.Peer.SupportsIndependentControls;
         baseline.PackedOwnedPhysics = baseline.OwnedPrediction is not null && session.Peer.SupportsPackedOwnedPhysics;
@@ -1292,7 +1330,7 @@ public sealed partial class RoomActor : IAsyncDisposable
             (session.Peer.SupportsLatestState ? simulation.Tick - session.Acknowledged.Tick > 50 :
                 session.Pending.TryPeek(out var oldest) && Age(oldest.SentAt) > 1))
         {
-            BeginBaseline(session);
+            BeginBaselineWithReason(session, "state_ack_lag");
             return;
         }
         if (session.Peer.SupportsLatestState)
@@ -1309,14 +1347,15 @@ public sealed partial class RoomActor : IAsyncDisposable
         Ball.Network.V1.SceneDelta delta;
         using (new RuntimeMetricScope(runtimeMetrics.DeltaBuild))
             delta = SceneReplication.Delta(session.Sent, current, simulation,
-                session.SentStateId, nextStateId, session.Peer.SupportsCompactDeltas);
+                session.SentStateId, nextStateId, session.Peer.SupportsCompactDeltas, Spec.ViewCoe);
+        delta.Friends.Add(CaptureFriendLocations(session));
         PrepareOwnedPhysics(session, delta.OwnedPrediction);
         var deltaEnvelope = Make(session, envelope => envelope.Delta = delta);
         // A large AOI change must recover through the bounded baseline path instead of
         // reaching Peer.Send and being mistaken for a broken connection.
         if (DeltaRequiresBaseline(deltaEnvelope))
         {
-            BeginBaseline(session);
+            BeginBaselineWithReason(session, "large_aoi_delta");
             return;
         }
         int bytes = deltaEnvelope.CalculateSize();
@@ -1334,12 +1373,13 @@ public sealed partial class RoomActor : IAsyncDisposable
         Ball.Network.V1.SceneDelta delta;
         using (new RuntimeMetricScope(runtimeMetrics.DeltaBuild))
             delta = SceneReplication.Delta(session.Acknowledged, current, simulation,
-                session.AcknowledgedStateId, nextStateId, session.Peer.SupportsCompactDeltas);
+                session.AcknowledgedStateId, nextStateId, session.Peer.SupportsCompactDeltas, Spec.ViewCoe);
+        delta.Friends.Add(CaptureFriendLocations(session));
         PrepareOwnedPhysics(session, delta.OwnedPrediction);
         var envelope = Make(session, message => message.Delta = delta);
         int bytes = envelope.CalculateSize();
         if (bytes > session.Peer.MaxLatestPayloadBytes || bytes > MaxUncommittedDeltaBytes)
-        { BeginBaseline(session); return; }
+        { BeginBaselineWithReason(session, "large_latest_delta"); return; }
         // Only confirmed snapshots become delta bases. Missing intermediate
         // states never prevent a later packet from reconstructing the scene.
         while (session.Pending.TryPeek(out var oldest) && (session.Pending.Count >= MaxLatestUncommittedStates ||

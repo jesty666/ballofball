@@ -25,6 +25,7 @@ namespace Ball.Runtime
         // The native scene uses one NGUI UILabel/UIFont draw path. Keep one
         // bounded shared mesh here as the equivalent UIDrawCall batch.
         private const int MaxVisibleNames = 16;
+        private const float VirusDisplayRadius = 2.06f*1.17f;
         private readonly int[] visibleNameSlots=new int[MaxVisibleNames],visibleNamePrefixes=new int[MaxVisibleNames];
         // The supplied official yuehei asset records m_FontSize=16 and
         // line spacing 18.4375. Requesting a larger atlas raster keeps the
@@ -71,6 +72,8 @@ namespace Ball.Runtime
         private readonly ulong[] previousOwnedStableIdentities=new ulong[16];
         private int[] order;
         private bool cameraInitialized;
+        private CameraViewRadiusState[] cameraViewRadii;
+        private int cameraBoundsOwner=-1,cameraBoundsBodyCount;
         private bool playerWasAlive;
         private int spawnVersion;
         private float respawnTransition;
@@ -394,7 +397,6 @@ namespace Ball.Runtime
         private int observedOwner;
         private int[] renderedGenerations;
         private uint[] renderedPresentationEpochs;
-        private V2 networkCameraVelocity;
         private V2[] renderedFeedPositions;
         private int[] renderedFeedLives;
         private bool[] renderedOwnedFeeds;
@@ -426,9 +428,9 @@ namespace Ball.Runtime
         {
             position=default;
             var scene=model as ReplicatedScene;
-            if(scene!=null&&scene.TeamLocationsEnabled)
+            if(scene!=null&&(scene.TeamLocationsEnabled&&model.Config.Mode==GameMode.Teams||scene.FriendLocationsEnabled&&model.Config.Mode==GameMode.Free))
             {
-                if(!scene.TryGetTeamLocation(owner,out position))return false;
+                if(!scene.TryGetCompassLocation(owner,out position))return false;
                 V2 displayed;
                 if(compassPresentation!=null&&compassPresentation.TryTeamLocation(owner,out displayed))position=displayed;
                 return true;
@@ -484,7 +486,6 @@ namespace Ball.Runtime
             System.Array.Copy(visualStates,owner*16,previousOwnedVisualStates,0,16);
             System.Array.Copy(renderedStableIdentities,owner*16,previousOwnedStableIdentities,0,16);
             bool offlineSpawned=spawnVersion!=simulation.SpawnVersions[owner]||!playerWasAlive;
-            bool networkRelocated=false;
             for(int i=0;i<simulation.Bodies.Length;i++)
             {
                 drawnBodies[i]=false;
@@ -492,7 +493,6 @@ namespace Ball.Runtime
                 Body body=simulation.Bodies[i];
                 uint presentationEpoch=0; int presentedSpawn=body.Active?simulation.SpawnVersions[body.Owner]:0; double bornAt=-1;
                 V2 point;
-                bool bridgedOwnedTransition=false;
                 if(presentation!=null)
                 {
                     NetworkPresentation.BodyPresentationSample sample;
@@ -504,7 +504,7 @@ namespace Ball.Runtime
                         if(renderedPresentationEpochs[i]!=0 && renderedPresentationEpochs[i]!=prediction.Owned.PresentationEpoch &&
                             presentedBodies[i].Active && presentedBodies[i].Generation==ownedBody.Generation &&
                             prediction.Owned.BridgeFromRendered(i,ownedBody.Generation,positions[i]))
-                        { prediction.Owned.TryBodySample(i,out ownedBody); bridgedOwnedTransition=true; }
+                        { prediction.Owned.TryBodySample(i,out ownedBody); }
                         // Local births retain their scoped visual identity
                         // when the receipt assigns a different canonical slot.
                         // Shared physics also predicts same-owner merges.
@@ -516,9 +516,8 @@ namespace Ball.Runtime
                     }
                     else
                     {
-                        if(prediction!=null && i/16==owner && renderedPresentationEpochs[i]==prediction.Owned.PresentationEpoch &&
-                            presentedBodies[i].Active && presentation.BridgeOwnedFromRendered(i,presentedBodies[i].Generation,positions[i]))
-                            bridgedOwnedTransition=true;
+                        if(prediction!=null && i/16==owner && renderedPresentationEpochs[i]==prediction.Owned.PresentationEpoch && presentedBodies[i].Active)
+                            presentation.BridgeOwnedFromRendered(i,presentedBodies[i].Generation,positions[i]);
                         if(!presentation.TryBodySample(i,i/16==owner,out sample))
                         { presentedBodies[i]=new Body(); renderedGenerations[i]=0; renderedPresentationEpochs[i]=0; continue; }
                         if(prediction!=null && i/16==owner)
@@ -534,10 +533,6 @@ namespace Ball.Runtime
                     bool newLife=renderedGenerations[i]!=body.Generation||(body.Owner==owner&&offlineSpawned);
                     point=NetworkPrediction.PresentationPosition(body,alpha,body.Owner==owner?prediction:null,newLife);
                 }
-                // A new life has no position history in the old camera space.
-                if(presentation!=null && !bridgedOwnedTransition && body.Owner==owner && renderedGenerations[i]==body.Generation &&
-                    renderedPresentationEpochs[i]!=0 && renderedPresentationEpochs[i]!=presentationEpoch)
-                    networkRelocated=true;
                 positions[i]=point; presentedBodies[i]=body;
                 presentedSpawnVersions[i]=presentedSpawn; presentedBirthTimes[i]=bornAt;
                 renderedGenerations[i]=body.Generation;
@@ -564,9 +559,19 @@ namespace Ball.Runtime
             float minX=float.PositiveInfinity,minY=float.PositiveInfinity,maxX=float.NegativeInfinity,maxY=float.NegativeInfinity;
             bool hasPlayerBody = false;
             int visibleSpawnVersion=spawnVersion;
+            if(cameraViewRadii==null||cameraViewRadii.Length!=presentedBodies.Length)cameraViewRadii=new CameraViewRadiusState[presentedBodies.Length];
+            int ownedCount=0;for(int i=owner*16;i<(owner+1)*16;i++)if(presentedBodies[i].Active)ownedCount++;
+            bool resetViewShape=cameraBoundsOwner!=owner||cameraBoundsBodyCount!=ownedCount||!playerWasAlive;
+            cameraBoundsOwner=owner;cameraBoundsBodyCount=ownedCount;
             for (int i=owner*16;i<(owner+1)*16;i++) if(presentedBodies[i].Active)
             {
-                Body b = presentedBodies[i]; V2 p=positions[i]; float r=radii[i]; hasPlayerBody=true; center += p * b.Mass; mass += b.Mass;
+                Body b = presentedBodies[i]; V2 p=positions[i];
+                // Small feed/re-ingestion pulses otherwise move the enclosing
+                // midpoint even when all positions are stationary. Stabilize
+                // radius contributions only; never delay camera translation.
+                ulong viewIdentity=renderedStableIdentities[i]!=0?renderedStableIdentities[i]:(ulong)(uint)b.Generation;
+                float r=cameraViewRadii[i].Advance(b.Owner,presentedSpawnVersions[i],viewIdentity,b.Mass,delta,resetViewShape);
+                hasPlayerBody=true; center += p * b.Mass; mass += b.Mass;
                 visibleSpawnVersion=presentedSpawnVersions[i];
                 minX=Mathf.Min(minX,p.X-r); minY=Mathf.Min(minY,p.Y-r);
                 maxX=Mathf.Max(maxX,p.X+r); maxY=Mathf.Max(maxY,p.Y+r);
@@ -579,15 +584,15 @@ namespace Ball.Runtime
                 // rectangle, independent of the mass-weighted steering center.
                 float aspect=Mathf.Max(.1f,Camera.aspect);
                 float extent=Mathf.Max((maxY-minY)*.5f,(maxX-minX)*.5f/aspect);
+                var networkScene=simulation as ReplicatedScene;
+                float scaledExtent=extent*(networkScene==null?1f:networkScene.ViewScale);
                 // CameraFollow.GetOrthAndtarget, ordinary 2D branch. The
-                // normal path has no client-side minimum zoom: small single
-                // balls keep the tighter official view, while the enclosing
-                // rectangle and the 1.5x floor still keep all fragments in it.
-                float size=Mathf.Min(extent*Mathf.Max(8f/Mathf.Sqrt(extent),1.5f),100f);
+                // normal path has no fixed minimum or instant containment
+                // correction. ViewCoe applies before the nonlinear response.
+                float size=Mathf.Min(scaledExtent*Mathf.Max(8f/Mathf.Sqrt(scaledExtent),1.5f),100f);
                 Vector3 target=new Vector3((minX+maxX)*.5f,(minY+maxY)*.5f,-10);
                 if(spawned)
                 {
-                    networkCameraVelocity=new V2();
                     spawnVersion=visibleSpawnVersion;
                     // Re-anchor immediately; only the new spawn's local zoom
                     // eases. Neither position nor size inherits the death view.
@@ -607,10 +612,11 @@ namespace Ball.Runtime
                 { Camera.transform.position=target; Camera.orthographicSize=size; cameraInitialized=true; }
                 else if(respawnTransition>0)
                 {
+                    respawnTargetSize=size;
                     respawnTransition=Mathf.Max(0,respawnTransition-delta);
                     float progress=1-respawnTransition/Mathf.Max(.001f,respawnDuration); progress=Mathf.Clamp01(progress); progress=progress*progress*(3-2*progress);
                     Camera.transform.position=target;
-                    Camera.orthographicSize=Mathf.Max(extent,Mathf.Lerp(respawnSize,respawnTargetSize,progress));
+                    Camera.orthographicSize=Mathf.Lerp(respawnSize,respawnTargetSize,progress);
                 }
                 else
                 {
@@ -619,25 +625,10 @@ namespace Ball.Runtime
                     // threshold or retained maximum from previous snapshots.
                     if(Mathf.Abs(size-Camera.orthographicSize)>.01f)
                         Camera.orthographicSize=Mathf.Lerp(Camera.orthographicSize,size,Mathf.Clamp01(delta*5f));
-                    if(presentation!=null && !networkRelocated)
-                    {
-                        var current=Camera.transform.position;
-                        V2 followed=NetworkPresentation.SmoothCamera(new V2(current.x,current.y),new V2(target.x,target.y),ref networkCameraVelocity,delta);
-                        Camera.transform.position=new Vector3(followed.X,followed.Y,-10);
-                    }
-                    else { networkCameraVelocity=new V2(); Camera.transform.position=target; }
+                    // Ordinary CameraFollow.Update2D assigns the enclosing
+                    // center directly; positions are already presentation samples.
+                    Camera.transform.position=target;
                 }
-                // Only a genuinely out-of-view fragment requires an immediate
-                // containment correction (e.g. a new split), not the padded
-                // target exceeding an arbitrary growth threshold.
-                if(presentation!=null)
-                {
-                    var cameraPosition=Camera.transform.position;
-                    float requiredY=Mathf.Max(maxY-cameraPosition.y,cameraPosition.y-minY);
-                    float requiredX=Mathf.Max(maxX-cameraPosition.x,cameraPosition.x-minX)/aspect;
-                    extent=Mathf.Max(extent,Mathf.Max(requiredY,requiredX));
-                }
-                Camera.orthographicSize=Mathf.Max(Camera.orthographicSize,extent);
             }
             playerWasAlive=hasPlayerBody;
             // No current entity geometry is pending here: all body work
@@ -651,7 +642,11 @@ namespace Ball.Runtime
                 V2 position=presentation==null || replicated==null
                     ? simulation.VirusPrevious[i]+(simulation.Viruses[i]-simulation.VirusPrevious[i])*alpha
                     : presentation.VirusPosition(i,simulation.Viruses[i],replicated.VirusLifeGeneration(i),true);
-                drawZ=virusDepths[i];SpriteQuad(position,BodyVisualState.DisplayRadius(simulation.VirusMass[i])*1.17f,Color.white);
+                drawZ=virusDepths[i];
+                // Wheel score is gameplay state (feed threshold/split mass),
+                // not a normal ball's visual radius. Official wheels retain
+                // their configured type size while being fed.
+                SpriteQuad(position,VirusDisplayRadius,Color.white);
             }
             // Spores stay at the selected authority/prediction sample. The
             // SporeBatch depth already puts them behind ball surfaces; never

@@ -16,6 +16,11 @@ namespace Ball.Runtime
             restoringSavedSession=false;activeRoom=null;networkSpectator=false;
             StartLocalMatch(TrainingCampRules.CreateConfiguration(),true);
         }
+        private void AddTrainingBall()
+        {
+            if(!TrainingCampActive)return;
+            ui.TrainingBallAdded(Match.AddTrainingBall());worldRenderer.Render(Match,1,0);ui.UpdateHud(Match,60,0);
+        }
         private void ResetTrainingScore()
         {
             if(!TrainingCampActive)return;input.Clear();clock.Reset();Match.ResetTrainingScore();

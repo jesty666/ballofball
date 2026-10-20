@@ -62,7 +62,11 @@ food and 14 viruses, replenishing at most 36 food each three ticks and two
 viruses each 25 ticks. Practice remains 2850/eight. Preserve explicit checkpoint/
 replay density rules (missing population metadata means eight viruses).
 
-During a live match, Android background maintenance is best effort and bounded
+During a live match, Android visible multi-window with lost input focus is still live: set
+Application.runInBackground at runtime and do not pause, clear controls or dispose
+the room on OnApplicationFocus(false). Real background uses the existing bounded
+maintenance path; OnApplicationPause remains authoritative for that transition.
+Android background maintenance is best effort and bounded
 to 120 seconds on the normal UDP transport: neutralize controls, suppress presentation/audio/notifications,
 use dedicated synchronous UDP RX/TX/ACK threads and an exclusive protocol worker
 plus a shortService and timed partial wake
@@ -272,9 +276,13 @@ are white, including when a spectator's observed team changes. Local movement
 chevrons follow the stick's shared target using presented owned bodies, in one
 bounded mesh with the same mass depth order. Use the user's broad blue arrow
 silhouette with a smooth concave curved tail, rather than a narrow angular notch.
+Virus/wheel score is gameplay state, not ordinary ball display mass: keep the
+configured wheel visual radius fixed while feeding and splitting; do not call
+BodyVisualState.DisplayRadius(VirusMass) for wheel rendering.
 Reading presentation direction must
 not consume split/feed edges. Hide chevrons on centered input, settings,
-spectating and departure. The ingestion-banner preference is
+spectating and departure. The arrow body length has no fixed pixel ceiling; retain a
+minimum touch-visible length while scaling with the rendered body diameter. The ingestion-banner preference is
 local and persists in settings; disabling it must drain/drop notices, including
 those received while hidden, rather than replaying them on re-enable.
 
@@ -469,11 +477,15 @@ checkpoint/replay behavior; do not change all historical kernels globally.
 Replay format3 records the new command flag, while formats1/2 remain exact.
 This adds no persistent physics/checkpoint fields or speculative click births.
 
-Control settings show draggable sliders for joystick sensitivity (1..5), joystick
-response (1..5), arrow turn speed (1..5) and merge animation (-10..10), with numeric
-values and persisted existing preferences. Do not show low/medium/high checkbox
-choices for these controls. Keep their tracks clear of titles and the custom
-layout button within the settings panel.
+Control settings show draggable sliders for official joystick sensitivity and
+joystick delay (0..100%), arrow turn speed (1..5) and merge animation (-10..10),
+with numeric values and persisted preferences. Sensitivity maps to the official
+40-to-1 screen-pixel drag threshold; delay maps to the official 80-to-10 ms
+movement-send target, quantized by the native FixedUpdate's strict-greater-than
+check. Keep direction changes paced by that cadence and retain a low-rate
+control heartbeat for the server's three-second input lease. Do not show
+low/medium/high checkbox choices for these controls. Keep their tracks clear of
+titles and the custom layout button within the settings panel.
 
 Feed visuals must retain their chosen authoritative/interpolated/predicted sample
 coordinates, including birth frames and overlaps with any body. Do not add radial
@@ -482,14 +494,20 @@ spores. Use the existing depth-tested SporeBatch behind bodies for occlusion;
 consumption follows lifecycle removal. Preserve producer skin identity and the
 same-life authority/prediction handover bridges.
 
-Home has a directly accessible offline Training Camp. Use one local Practice
+Home has a directly accessible offline Training Camp. Use one human-controlled local Practice
 player at1500 initial/respawn points, normal food/viruses and split/feed/merge
 physics, with no effective countdown. Do not require login, ticket acquisition,
 matchmaking or downloaded skins; suppress online polling during this local
 session. Reset Score keeps the fragment count and redistributes1500 total
 points evenly. Clear Fragments retains one existing cell and collects current
-score up to the normal30000 single-cell limit. Guard both mutations to active
-solo Practice worlds, never Free/Teams. Provide compact reset/clear buttons
+score up to the normal30000 single-cell limit. Guard training mutations to active
+local Training Camp or legacy solo Practice worlds, never Free/Teams. The TrainingTargets-only configuration reserves five non-AI owner groups for
+stationary, initially 600-point target balls, initially empty and spawned only
+through Add Ball. Targets use real cross-owner ingestion, do not move, merge,
+decay, eat food/viruses or respawn automatically. They can eat smaller learner
+fragments under the ordinary mass/overlap/protection rules and gain that score. Reset/clear affect only
+the learner. Never enable target behavior in competitive or ordinary Practice
+worlds. Provide compact reset/clear/add buttons
 and direct exit, hide online leaderboard/latency/voice, and never award online
 rank/currency/history for training. Returning home restores normal online entry.
 
@@ -519,3 +537,69 @@ it must not terminate valid physics/transport or hide physics exceptions. Actor
 fault state is explicit: health becomes degraded, new watch/transport admission
 is rejected, and closed-mailbox operations return service unavailable. Business
 must never treat a faulted existing room as absent and discard its durable seats.
+
+The user requested official ordinary 2D camera alignment on 2026-10-20.
+Follow the owned view-bounds center directly, using presented positions and
+ordinary target display radii rather than their animated visible scales.
+For the user's feed/re-ingestion micro-jitter fix, small same-life radius changes
+may use an independent0.10-second exponential framing response; never filter
+presented positions or reuse the long visible-size animation. Reset on owner,
+spawn, generation or fragment-count changes, and snap large radius changes
+(over25% or0.12 world units, whichever is greater). Keep ordinary nonlinear
+zoom, server ViewCoe and the100-unit target cap.
+Keep the official nonlinear zoom and delta*5 Lerp, with no extra camera-position
+damper, immediate containment clamp or override of the100-unit target cap.
+This supersedes the earlier presentation guarantee that abrupt splits are
+always fully on screen. Keep all owned bodies subscribed in server AOI.
+RoomSpec.ViewCoe is absolute server camera metadata on every baseline/delta:
+zero/missing means1x, otherwise hundredths, applied before the nonlinear target.
+Publish only after scene validation; keep legacy canonical physics hashes and
+old-server fallback. Retain the optional local respawn transition with a current
+target. Run the actual Unity renderer camera check, not a standalone camera
+damper test. See docs/2026-10-20_official-camera-alignment.md.
+
+Spectators negotiate spectator_camera with independent_controls. They may send
+only STOP controls with a validated camera rectangle at a bounded 10Hz; reject
+all steering/feed intent. Apply these rectangles in the actor's metadata path,
+never in player command selection, prediction acknowledgments or watch-target
+selection. Bootstrap the watched view from the pinned player's reported camera
+until the viewer provides its own. Old clients retain their original protocol.
+
+Free-mode mutual-friend edge pointers use separately negotiated friend_locations.
+Business signs a 30-second friend_locations grant scoped to account, room,
+generation and request, using server-queried mutual follows; clients never choose
+authority slots. Existing five-second room-social refresh renews/revokes grants.
+Authority resolves each account's current active human seat and sends only alive
+friend bounding centers as absolute cosmetic metadata on every baseline/delta.
+No spectator/private enemy positions or non-AOI physics bodies are added. Validate
+and copy metadata atomically after scene validation, reject duplicate/out-of-range/
+unknown records, clear absent records, and interpolate on the existing remote
+playhead. UI hides pointers for in-view friends/deaths and keeps labels at their
+own green edge arrow; preserve existing team behavior and allow overlap.
+
+Backend diagnostics log room start/attach/leave and rebaseline reasons, bounded
+slow-loop warnings (80ms, at most once per 10 seconds), and 30-second room/UDP
+summaries. Include physics/publish timings, tick rate, queue bytes, retries/RTT,
+process allocation/CPU/GC context; never log tickets, signed grants, credentials,
+voice payloads or chat content. Keep Docker's existing bounded log rotation.
+
+Voice settings persist independent microphone input and received-voice playback
+sliders (0–200%, default 150%). Snapshot input gain before worker encoding;
+output gain changes apply to the active decoded clip without replay. Android
+capture uses a bounded, memory-only VOICE_COMMUNICATION AudioRecord and optional
+AEC/NS attached to its audio session. Never request playback-capture permission.
+During recording mute local gameplay effect sources and restore them on every
+finish/cancel path. Speech filtering attenuates low rumble and quiet noise; do
+not describe it as guaranteed human-only isolation. Keep the existing click-only
+permission, five-second foreground bound, channel floor and cancellation rules.
+Mutual friend edge labels contain only the player's actual nickname; test
+fixtures should use ordinary nicknames, not an added “互关好友” prefix.
+
+Movement arrows derive the unsmoothed shared target through
+MovementTargetRules.FromBounds, the same physical radii, stick magnitude and
+1.1 coefficient as simulation. Apply rotation interpolation and angular speed
+limits separately per fragment after target subtraction; never normalize the
+shared control magnitude during a turning animation. Keep a small hysteresis
+band around a fragment's target point and retain its previous direction there
+instead of hiding or alternating across zero. Scope cached arrow orientation to
+owner, body generation and spawn version, and clear it on explicit reset.

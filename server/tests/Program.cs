@@ -12,7 +12,9 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
+if (args.Contains("--social-compass-camera")) { await SocialCompassCameraChecks.Run(); return; }
 if (args.Contains("--training-camp")) { TrainingCampChecks.Run(); return; }
+if (args.Contains("--view-coefficient")) { ViewCoefficientChecks.Run(args.ElementAtOrDefault(Array.IndexOf(args,"--view-coefficient")+1)??"work/official-camera-20261020"); return; }
 if (args.Contains("--free-beginner-bots")) { FreeBeginnerBotChecks.Run(); return; }
 if (args.Contains("--split-ball-order")) { SplitBallOrderChecks.Run(); return; }
 if (args.Contains("--home-server-latency")) { await HomeServerLatencyChecks.Run(); return; }
@@ -121,6 +123,7 @@ HumanTeammateSupportChecks.Run();
 TeamAIDifficultyChecks.Run();
 TeamWorldPolicyChecks.Run();
 TeamCompassChecks.Run();
+await SocialCompassCameraChecks.Run();
 var datagramPayload = new byte[] { 1, 2, 3, 5, 8, 13 };
 var datagramBytes = DatagramProtocol.Encode(0x10203040, 3, 65535, 42, 0x80000001, datagramPayload);
 Check(DatagramProtocol.TryDecode(datagramBytes, out var datagram) && datagram.ConnectionId == 0x10203040 &&

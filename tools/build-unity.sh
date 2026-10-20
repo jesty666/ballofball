@@ -13,10 +13,12 @@ fi
 case "$ball_target" in
     android) ball_method=Ball.Editor.NetworkVerification.BuildAndroid ;;
     android-debug) ball_method=Ball.Editor.NetworkVerification.BuildAndroidDebug ;;
+    ios-xcode) ball_method=Ball.Editor.NetworkVerification.BuildIOSForSigning ;;
     mac) ball_method=Ball.Editor.NetworkVerification.BuildDesktop ;;
     verify) ball_method=Ball.Editor.BuildEnvironment.VerifyProject ;;
+    camera-verify) ball_method=Ball.Editor.OfficialCameraVerification.Run ;;
     spore-preview) ball_method=Ball.Editor.NetworkVerification.CaptureKingRewardSpore ;;
-    *) echo '用法：tools/build-unity.sh android|android-debug|mac|verify|spore-preview' >&2; exit 2 ;;
+    *) echo '用法：tools/build-unity.sh android|android-debug|ios-xcode|mac|verify|camera-verify|spore-preview' >&2; exit 2 ;;
 esac
 
 # Build from a reusable copy so the main Unity Editor may remain open.
@@ -51,8 +53,12 @@ done
 ball_log="$ball_source/Logs/mac-$ball_target-build.log"
 echo "正在执行 ${ball_target}；日志：$ball_log"
 set +e
-"$ball_editor" -batchmode -nographics -quit -projectPath "$ball_work" \
-    -executeMethod "$ball_method" -logFile "$ball_log"
+ball_arguments=(-batchmode -nographics -quit -projectPath "$ball_work"
+    -executeMethod "$ball_method" -logFile "$ball_log")
+if [ "$ball_target" = camera-verify ]; then
+    ball_arguments+=(-officialCameraFixture "$ball_root/work/official-camera-20261020")
+fi
+"$ball_editor" "${ball_arguments[@]}"
 ball_result=$?
 set -e
 if [ "$ball_result" -ne 0 ]; then
@@ -64,4 +70,8 @@ if [ -d "$ball_work/Builds" ]; then
     mkdir -p "$ball_source/Builds"
     rsync -a "$ball_work/Builds/" "$ball_source/Builds/"
 fi
-echo "完成：$ball_source/Builds"
+if [ "$ball_target" = camera-verify ]; then
+    echo "相机验证通过；日志：$ball_log"
+else
+    echo "完成：$ball_source/Builds"
+fi

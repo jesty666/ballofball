@@ -39,6 +39,44 @@ namespace Ball.Editor
         public static void BuildAndroidDebug()
         { BuildAndroidPlayer(true); }
 
+        [MenuItem("Ball/Build/iOS Xcode Project")]
+        public static void BuildIOSForSigning()
+        {
+            ProjectTools.Prepare(); Verify();
+            if(Ball.Runtime.DevelopmentServer.PackagedEndpoint!="http://ball.714217.xyz:7080")
+                throw new UnityEditor.Build.BuildFailedException("iOS release must use the user's production business endpoint.");
+
+            if(!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS,BuildTarget.iOS))
+                throw new UnityEditor.Build.BuildFailedException("Could not switch Unity to the iOS build target.");
+            PlayerSettings.productName="球";
+            PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.iOS,"com.cellgarden.ball");
+            PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.iOS,ScriptingImplementation.IL2CPP);
+            PlayerSettings.insecureHttpOption=InsecureHttpOption.AlwaysAllowed;
+            PlayerSettings.iOS.applicationDisplayName="球";
+            PlayerSettings.iOS.buildNumber=PlayerSettings.Android.bundleVersionCode.ToString();
+            PlayerSettings.iOS.microphoneUsageDescription="用于在对局中发送语音消息。";
+            PlayerSettings.iOS.appleEnableAutomaticSigning=true;
+            PlayerSettings.iOS.appleDeveloperTeamID=string.Empty;
+            EditorUserBuildSettings.development=false;
+            EditorUserBuildSettings.allowDebugging=false;
+            EditorUserBuildSettings.connectProfiler=false;
+            Directory.CreateDirectory("Builds/iOS");
+            const string path="Builds/iOS/CellGardenXcode";
+            var report=BuildPipeline.BuildPlayer(EditorBuildSettings.scenes,path,BuildTarget.iOS,BuildOptions.None);
+            if(report.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded)
+                throw new Exception("iOS Xcode project build failed");
+
+            File.WriteAllText("Builds/iOS/build.json",JsonUtility.ToJson(new IOSBuildReceipt {
+                packageId=PlayerSettings.GetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.iOS),
+                displayName=PlayerSettings.iOS.applicationDisplayName,version=PlayerSettings.bundleVersion,buildNumber=PlayerSettings.iOS.buildNumber,
+                endpoint=Ball.Runtime.DevelopmentServer.PackagedEndpoint,bytes=(long)report.summary.totalSize
+            },true));
+            Debug.Log("BALL_IOS_XCODE_BUILD PASSED path="+path+" bytes="+report.summary.totalSize);
+        }
+
+        [Serializable] private sealed class IOSBuildReceipt
+        {public string packageId,displayName,version,buildNumber,endpoint;public long bytes;}
+
         private static void BuildAndroidPlayer(bool separateDebugApp)
         {
             ProjectTools.Prepare(); Verify(); BuildEnvironment.ConfigureAndroid();

@@ -33,6 +33,8 @@ public sealed class Peer : IRoomPeer
     public bool SupportsEnemyBodyIngestions { get; set; }
     public bool SupportsMatchFeedback { get; set; }
     public bool SupportsTeamLocations { get; set; }
+    public bool SupportsFriendLocations { get; set; }
+    public bool SupportsSpectatorCamera { get; set; }
     public bool SupportsSocialNotices { get; set; }
     public bool SupportsRoomVoice { get; set; }
     public bool SupportsVoiceFloor { get; set; }

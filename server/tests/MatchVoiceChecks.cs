@@ -23,6 +23,24 @@ internal static partial class MatchVoiceChecks
     }
     private static void Codec()
     {
+        // Actual speech preprocessing and gain: keep speech, reject rumble,
+        // attenuate quiet noise, preserve duration and bound clipping.
+        double Rms(float[] x)=>Math.Sqrt(x.Skip(1600).Select(v=>(double)v*v).Average());
+        var speech=Tone(16000,1,1);
+        var clean=VoiceSignal.PrepareInput(speech,1,16000,1);
+        Check(clean.Length==speech.Length&&Rms(clean)>.9*Rms(speech),"speech cleanup damaged voice");
+        var rumble=Enumerable.Range(0,16000).Select(i=>(float)(.3*Math.Sin(2*Math.PI*20*i/16000))).ToArray();
+        Check(Rms(VoiceSignal.PrepareInput(rumble,1,16000,1))<Rms(rumble)*.3,"rumble not attenuated");
+        var quiet=speech.Select(v=>v*.001f).ToArray();
+        Check(Rms(VoiceSignal.PrepareInput(quiet,1,16000,1))<Rms(quiet)*.3,"quiet noise not attenuated");
+        Check(VoiceSignal.PrepareInput(speech,1,16000,0).All(v=>v==0),"input mute");
+        Check(VoiceSignal.Playback(speech,0).All(v=>v==0),"output mute");
+        Check(Rms(VoiceSignal.Playback(speech,1.5f))>Rms(speech)*1.49,"output gain ineffective");
+        Check(VoiceSignal.Playback(Enumerable.Repeat(1f,16000).ToArray(),2).All(v=>v>=0&&v<=1),"gain clipping");
+        using(var stopped=new CancellationTokenSource())
+        {stopped.Cancel();try{VoiceSignal.PrepareInput(speech,1,16000,1,stopped.Token);throw new Exception("cleanup ignored cancellation");}catch(OperationCanceledException){}}
+        Invalid(()=>VoiceSignal.PrepareInput(new[]{float.NaN},1,16000,1));
+        Console.WriteLine("VOICE_SIGNAL PASS speech rumble quiet_noise input_output_gain silence bounded cancellation");
         int largest=0;
         foreach(int frequency in new[]{8000,16000,44100,48000,96000})foreach(int channels in new[]{1,2})
         {

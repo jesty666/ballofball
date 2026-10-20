@@ -67,6 +67,21 @@ namespace Ball.Network
         public uint EnemyBodyIngestions { get; private set; }
         public bool AllowPackedOwnedPhysics { get; set; }
         public bool PackedOwnedPhysicsEnabled { get; private set; }
+        public bool AllowFriendLocations { get; set; }
+        public bool AllowSpectatorCamera { get; set; }
+        public bool FriendLocationsEnabled { get; private set; }
+        public bool SpectatorCameraEnabled { get; private set; }
+        private Dictionary<uint, PlayerLocation> friendLocations = new Dictionary<uint, PlayerLocation>();
+        public bool TryGetFriendLocation(int owner, out V2 position)
+        {
+            position = default; PlayerLocation value;
+            if (!Ready || !FriendLocationsEnabled || !friendLocations.TryGetValue((uint)owner, out value)) return false;
+            position = new V2(value.X / (float)coordinateScale, value.Y / (float)coordinateScale); return true;
+        }
+        public bool TryGetCompassLocation(int owner, out V2 position)
+        {
+            return Config.Mode == GameMode.Teams ? TryGetTeamLocation(owner, out position) : TryGetFriendLocation(owner, out position);
+        }
         public bool AllowTeamLocations { get; set; }
         public bool TeamLocationsEnabled { get; private set; }
         public bool TryGetTeamLocation(int owner, out V2 position)
@@ -95,6 +110,8 @@ namespace Ball.Network
         // the immutable snapshot; callers outside this assembly receive clones.
         internal ActionBirthState VerifiedActionBirths { get { return actionBirths; } }
         public ViewRect View { get; private set; }
+        public uint ViewCoe { get; private set; }
+        public float ViewScale { get { return ViewCoe==0?1f:ViewCoe*.01f; } }
         public bool Ready { get { return Config != null; } }
         // Count the complete committed roster, including dead/off-screen or
         // disconnected human seats. Bodies and AOI are not participant counts.
@@ -223,6 +240,12 @@ namespace Ball.Network
             bool baseline = message.PayloadCase == Envelope.PayloadOneofCase.Baseline;
             bool candidatePacking = baseline ? message.Baseline.PackedOwnedPhysics : PackedOwnedPhysicsEnabled;
             bool candidateTeamLocations = baseline ? message.Baseline.TeamLocations : TeamLocationsEnabled;
+            bool candidateFriends = baseline ? message.Baseline.FriendLocations : FriendLocationsEnabled;
+            bool candidateSpectatorCamera = baseline ? message.Baseline.SpectatorCamera : SpectatorCameraEnabled;
+            if (candidateFriends && !AllowFriendLocations || candidateSpectatorCamera && !AllowSpectatorCamera)
+                throw new InvalidOperationException("Unnegotiated compass/camera capability");
+            if (Ready && (candidateFriends != FriendLocationsEnabled || candidateSpectatorCamera != SpectatorCameraEnabled))
+                throw new InvalidOperationException("Compass/camera capability changed inside a session");
             if (candidateTeamLocations && !AllowTeamLocations) throw new InvalidOperationException("Unnegotiated team locations");
             if (Ready && baseline && message.SubscriptionGeneration == SubscriptionGeneration && message.BaselineId == BaselineId &&
                 message.Baseline.StateId <= StateId)
@@ -402,6 +425,23 @@ namespace Ball.Network
                 throw new InvalidOperationException("Team location capability changed inside a session");
             if (Ready && (candidateOwned != null && candidateOwned.ActionBirths != null) != ActionBirthsEnabled)
                 throw new InvalidOperationException("Action birth capability changed inside a session");
+            var incomingFriends = baseline ? message.Baseline.Friends : message.Delta.Friends;
+            if (incomingFriends.Count > 63 || incomingFriends.Count != 0 &&
+                (!candidateFriends || candidateConfig.Mode != GameMode.Free || candidateControlled < 0))
+                throw new InvalidOperationException("Invalid friend location scope");
+            var candidateFriendsBySlot = new Dictionary<uint, PlayerLocation>(incomingFriends.Count);
+            foreach (var value in incomingFriends)
+            {
+                PlayerView player;
+                if (value.Slot >= candidateConfig.Players || value.Slot == candidateControlled ||
+                    !candidatePlayers.TryGetValue(value.Slot, out player) || player.Bot || player.RespawnTicks != 0 ||
+                    player.SpawnVersion != value.SpawnVersion || value.X < 0 || value.X > 250 * 1024 ||
+                    value.Y < 0 || value.Y > 250 * 1024 || candidateFriendsBySlot.ContainsKey(value.Slot))
+                    throw new InvalidOperationException("Invalid friend location");
+                var copy = new PlayerLocation { Slot = value.Slot, X = value.X, Y = value.Y, SpawnVersion = value.SpawnVersion };
+                if (copy.CalculateSize() != value.CalculateSize()) throw new InvalidOperationException("Unknown friend location fields");
+                candidateFriendsBySlot.Add(copy.Slot, copy);
+            }
             ByteString actual = Hash(message.ServerTick, (uint)candidateObserved, candidateView, candidateEntities, candidatePlayers, candidateOwned);
             if (!actual.Equals(candidateHash)) throw new InvalidOperationException("Scene hash mismatch");
 
@@ -409,6 +449,8 @@ namespace Ball.Network
             if (baseline){Allocate(candidateConfig);HeldFeed80Enabled=message.Baseline.HeldFeed80;}
             if (AllowLatestState && !baseline && candidateState > StateId + 1) SkippedStates += candidateState - StateId - 1;
             Config = candidateConfig; coordinateScale = candidateCoordinates; massScale = candidateMass;
+            // Publish camera metadata only after the complete state validates.
+            ViewCoe = baseline ? message.Baseline.ViewCoe : message.Delta.ViewCoe;
             stagingEntities = entities; stagingPlayers = players;
             entities = candidateEntities; players = candidatePlayers; StateId = candidateState; ServerTick = message.ServerTick;
             stateHash = actual;
@@ -420,6 +462,8 @@ namespace Ball.Network
             EnemyBodyIngestions = HasEnemyBodyIngestions ? candidateOwned.EnemyBodyIngestions : 0;
             PackedOwnedPhysicsEnabled = candidatePacking;
             TeamLocationsEnabled = candidateTeamLocations;
+            FriendLocationsEnabled = candidateFriends; SpectatorCameraEnabled = candidateSpectatorCamera;
+            friendLocations = candidateFriendsBySlot;
             ControlledSlot = candidateControlled; ObservedSlot = candidateObserved; View = candidateView;
             RoomId = message.RoomId; RoomGeneration = message.RoomGeneration; SessionGeneration = message.SessionGeneration;
             SubscriptionGeneration = message.SubscriptionGeneration; BaselineId = message.BaselineId;

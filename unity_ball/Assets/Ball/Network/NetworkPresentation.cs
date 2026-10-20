@@ -213,7 +213,7 @@ namespace Ball.Network
             for (int owner = 0; owner < bodyCount / 16; owner++)
             {
                 V2 position;
-                bool active = scene.TryGetTeamLocation(owner, out position);
+                bool active = scene.TryGetCompassLocation(owner, out position);
                 CapturePose(snapshot, previousSnapshot, previousTime, bodyCount + feedCount + virusCount + owner,
                     position, default, active, (uint)scene.SpawnVersions[owner], scene.SpawnVersions[owner], serverTime);
             }
@@ -413,20 +413,6 @@ namespace Ball.Network
             return Bound(Sample(index, OwnedRenderServerTimeSeconds) + ownedCorrections[index % 16]);
         }
 
-        // Critically damped camera tracking also absorbs changes to the owned
-        // enclosing rectangle when a fragment is born, consumed or merged.
-        // A render-frame target jump must not move the entire background at once.
-        public static V2 SmoothCamera(V2 current, V2 target, ref V2 velocity, float delta)
-        {
-            float dt = Math.Max(0, Math.Min(.1f, delta));
-            const float omega = 2 / .12f;
-            float x = omega * dt;
-            float decay = 1 / (1 + x + .48f * x * x + .235f * x * x * x);
-            V2 change = current - target;
-            V2 step = (velocity + change * omega) * dt;
-            velocity = (velocity - step * omega) * decay;
-            return target + (change + step) * decay;
-        }
         public uint BodyEpoch(int index)
         {
             return initialized && index >= 0 && index < bodyCount && slots[index].Active ? slots[index].Epoch : 0;

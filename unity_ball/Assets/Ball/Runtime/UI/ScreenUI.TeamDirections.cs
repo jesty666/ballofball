@@ -1,4 +1,5 @@
 using Ball.Domain;
+using Ball.Network;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -20,11 +21,20 @@ namespace Ball.Runtime
 
         public void UpdateTeammateDirections(IMatchReadModel model,WorldRenderer world,int self)
         {
-            if(model==null||world==null||page==null||model.Config.Mode!=GameMode.Teams||
-                self<0||self>=model.Config.Players||model.Config.ExternalTeamId(self)<=0)
+            var scene=model as ReplicatedScene;
+            bool freeFriends=model!=null&&model.Config.Mode==GameMode.Free&&
+                (scene==null||scene.ControlledSlot==self&&scene.ControlledSlot>=0);
+            if(model==null||world==null||page==null||self<0||self>=model.Config.Players||
+                !freeFriends&&(model.Config.Mode!=GameMode.Teams||model.Config.ExternalTeamId(self)<=0))
             {HideTeammateDirections();return;}
-            int team=model.Config.ExternalTeamId(self);
-            EnsureTeammateDirections();
+            int team=freeFriends?0:model.Config.ExternalTeamId(self);
+            int capacity=4;
+            if(freeFriends)
+            {
+                capacity=0;
+                for(int owner=0;owner<model.Config.Players;owner++)if(CompassMember(model,owner,self,team,true))capacity++;
+            }
+            EnsureTeammateDirections(Mathf.Max(1,capacity));
             if(!ReferenceEquals(compassModel,model)||compassSelf!=self||compassTeam!=team)
             {
                 compassModel=model;compassSelf=self;compassTeam=team;
@@ -36,7 +46,7 @@ namespace Ball.Runtime
             for(int id=0;id<model.Bodies.Length;id++)
             {
                 Body body=model.Bodies[id];int owner=body.Owner;
-                if(!body.Active||owner==self||model.Config.ExternalTeamId(owner)!=team)continue;
+                if(!body.Active||owner==self||!CompassMember(model,owner,self,team,freeFriends))continue;
                 V2 position;float radius;
                 if(!world.TryGetCompassBody(id,out position,out radius))continue;
                 Vector3 view=camera.WorldToViewportPoint(new Vector3(position.X,position.Y,0));
@@ -52,9 +62,9 @@ namespace Ball.Runtime
             // Camera center and safe-area center differ on notched phones.
             RectTransformUtility.ScreenPointToLocalPointInRectangle(page,camera.pixelRect.center,null,out origin);
             int member=0;
-            for(int owner=0;owner<model.Config.Players&&member<4;owner++)
+            for(int owner=0;owner<model.Config.Players&&member<teamDirections.Length;owner++)
             {
-                if(owner==self||model.Config.ExternalTeamId(owner)!=team)continue;
+                if(owner==self||!CompassMember(model,owner,self,team,freeFriends))continue;
                 int index=member++;TeamDirection indicator=teamDirections[index];
                 indicator.Owner=owner;
                 V2 position=default;
@@ -83,8 +93,10 @@ namespace Ball.Runtime
                 // teammates or HUD is intentional; never stack or rearrange it.
                 indicator.NamePlate.anchoredPosition=CompassNamePoint(point,half,nameWidth)-point;
             }
-            for(int index=member;index<4;index++)teamDirections[index].Root.gameObject.SetActive(false);
+            for(int index=member;index<teamDirections.Length;index++)teamDirections[index].Root.gameObject.SetActive(false);
         }
+        private static bool CompassMember(IMatchReadModel model,int owner,int self,int team,bool freeFriends)
+        { return owner!=self&&(freeFriends?PlayerIdentity.IsMutual(owner):model.Config.ExternalTeamId(owner)==team); }
         internal static Vector2 CompassEdge(Vector2 target,Vector2 extent)
         {return CompassRayPoint(Vector2.zero,target,Rect.MinMaxRect(-extent.x,-extent.y,extent.x,extent.y));}
         internal static Vector2 CompassRayPoint(Vector2 origin,Vector2 bearing,Rect edges)
@@ -99,10 +111,12 @@ namespace Ball.Runtime
         {return ClampCompassName(point+new Vector2(0,point.y< -half.y+80?32:-32),half,width);}
         private void HideTeammateDirections()
         {if(teamDirections!=null)foreach(var direction in teamDirections)direction.Root.gameObject.SetActive(false);}
-        private void EnsureTeammateDirections()
+        private void EnsureTeammateDirections(int capacity)
         {
-            if(teamDirections!=null)return;teamDirections=new TeamDirection[4];
-            for(int index=0;index<teamDirections.Length;index++)
+            int previous=teamDirections==null?0:teamDirections.Length;
+            if(previous>=capacity)return;
+            System.Array.Resize(ref teamDirections,Mathf.Min(64,capacity));
+            for(int index=previous;index<teamDirections.Length;index++)
             {
                 var root=new GameObject("TeammateDirection"+index,typeof(RectTransform)).GetComponent<RectTransform>();
                 root.SetParent(page,false);root.sizeDelta=new Vector2(32,32);

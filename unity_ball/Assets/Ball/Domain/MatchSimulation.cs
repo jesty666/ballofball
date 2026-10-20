@@ -131,7 +131,11 @@ namespace Ball.Domain
             bodyGrid = new SpatialGrid(Bodies.Length, config.WorldSize);
             InitializeAI();
             for (int i = 0; i < config.FoodCount; i++) SpawnFood(i);
-            for (int i = 0; i < config.Players; i++) SpawnPlayer(i);
+            for (int i = 0; i < config.Players; i++)
+            {
+                if(IsTrainingTarget(i)){humanControlled[i]=true;continue;}
+                SpawnPlayer(i);
+            }
             if (config.SceneRoster != null) ApplySceneRoster(config.SceneRoster);
             for (int i = 0; i < config.MinimumViruses; i++) SpawnVirus(i);
             RebuildFoodGrid(); UpdateMass(); peak = PlayerMass[0];
@@ -446,6 +450,7 @@ namespace Ball.Domain
             UpdateMass();
             for (int i = 0; i < Config.Players; i++)
             {
+                if(IsTrainingTarget(i))continue;
                 if (fragmentCounts[i] > 0) { respawnAt[i] = -1; continue; }
                 if (respawnAt[i] < 0) respawnAt[i] = Elapsed + 3;
                 if (Elapsed >= respawnAt[i]) SpawnPlayer(i, true);
@@ -824,11 +829,7 @@ namespace Ball.Domain
                 left=Math.Min(left,b.Position.X-r); right=Math.Max(right,b.Position.X+r);
                 bottom=Math.Min(bottom,b.Position.Y-r); top=Math.Max(top,b.Position.Y+r);
             }
-            if(left==float.MaxValue) return new V2(125,125);
-            float extent=Math.Max((right-left)*.375f,(top-bottom)*.5f);
-            float factor=Math.Max(8/(float)Math.Sqrt(extent),1.5f);
-            float view=Math.Max(10,Math.Min(100,extent*factor))*1.1f;
-            return new V2((left+right)*.5f,(bottom+top)*.5f)+direction*view;
+            return MovementTargetRules.FromBounds(left,right,bottom,top,direction);
         }
         private V2 OwnSeparation(int id)
         {
@@ -874,6 +875,7 @@ namespace Ball.Domain
         {
             for (int i = 0; i < Bodies.Length; i++) if (Bodies[i].Active)
             {
+                if(IsTrainingTarget(Bodies[i].Owner))continue;
                 Body b = Bodies[i];
                 // Native movement integrates steering twice per 40 ms tick.
                 for(int half=0;half<2;half++)
@@ -941,6 +943,7 @@ namespace Ball.Domain
             bool changed = false, staticChanged = false;
             for (int i = 0; i < Bodies.Length; i++) if (Bodies[i].Active)
             {
+                if(IsTrainingTarget(Bodies[i].Owner))continue;
                 Body b = Bodies[i]; float r = b.Radius;
                 int x0 = foodGrid.Cell(b.Position.X - r), x1 = foodGrid.Cell(b.Position.X + r);
                 int y0 = foodGrid.Cell(b.Position.Y - r), y1 = foodGrid.Cell(b.Position.Y + r);
@@ -1064,7 +1067,7 @@ namespace Ball.Domain
         private void HitViruses()
         {
             for (int v = 0; v < Viruses.Length; v++) if(VirusActive[v])
-                for (int i = 0; i < Bodies.Length; i++) if(Bodies[i].Active)
+                for (int i = 0; i < Bodies.Length; i++) if(Bodies[i].Active&&!IsTrainingTarget(Bodies[i].Owner))
                     if (IngestionRules.CanEat(Bodies[i].Mass,Bodies[i].Position,VirusMass[v],Viruses[v]))
                     {
                         Bodies[i].Mass=Math.Min(30000,Bodies[i].Mass+VirusMass[v]); VirusActive[v]=false;

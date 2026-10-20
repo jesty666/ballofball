@@ -76,8 +76,9 @@ namespace Ball.Runtime
                 }
                 var text=item.GetComponentInChildren<Text>();Require(text!=null&&!string.IsNullOrEmpty(text.text)&&!text.raycastTarget,"missing_or_intercepting_name");
                 var arrow=item.GetComponentInChildren<TeamDirectionGraphic>();Require(!arrow.raycastTarget&&arrow.color.g>.95f,"arrow_not_green_or_intercepting_input");
-                int owner=-1;for(int candidate=1;candidate<=4;candidate++)if(Direction(candidate)==item)owner=candidate;
-                var read=displayModel??model;V2 position;
+                var read=displayModel??model;
+                int owner=-1;for(int candidate=1;candidate<read.Config.Players;candidate++)if(Direction(candidate)==item)owner=candidate;
+                V2 position;
                 Require(owner>=1&&renderer.TryGetCompassPlayer(read,owner,out position),"missing_stable_owner_binding");
                 renderer.TryGetCompassPlayer(read,owner,out position);
                 Vector2 origin,target;
@@ -285,7 +286,41 @@ namespace Ball.Runtime
                 Place(model,0,new V2(125,125));for(int frame=0;frame<30;frame++)Draw();checks.Add("camera_motion_updates_arrow_bearing");
                 Place(model,1,new V2(130,125),1,25);Draw();Validate(3);checks.Add("any_visible_fragment_hides_owners_arrow");
                 model.Bodies[16].Active=model.Bodies[17].Active=false;Draw();Validate(3);checks.Add("dead_owner_hidden_enemy_self_excluded");
-                var free=new MatchSimulation(new MatchConfig(GameMode.Free,players:6,foodCount:0));ui.UpdateTeammateDirections(free,renderer,0);Validate(0);checks.Add("free_mode_clears_arrows");
+                var free=new MatchSimulation(new MatchConfig(GameMode.Free,players:6,foodCount:0));
+                Array.Clear(free.Bodies,0,free.Bodies.Length);Array.Clear(free.Pellets,0,free.Pellets.Length);Array.Clear(free.VirusActive,0,free.VirusActive.Length);
+                Place(free,0,new V2(125,125));Place(free,1,new V2(2,125));Place(free,2,new V2(248,125));Place(free,5,new V2(248,248));
+                displayModel=free;PlayerIdentity.SetMutualSlots(new[]{1,2,5});
+                PlayerIdentity.SetNetworkNames(new[]{"我自己","月亮","草莓","路人","路人","哈塔"});
+                for(int frame=0;frame<30;frame++)Draw();Validate(3);checks.Add("free_mutual_friends_edge_directions");
+                await Capture(folder,"free-mutual-friends");
+                Place(free,1,new V2(130,125));Draw();Validate(2);checks.Add("visible_free_friend_hides_indicator");
+                PlayerIdentity.SetMutualSlots(null);Draw();Validate(0);checks.Add("free_nonmutual_clears_arrows");
+                int socialWireArg=Array.IndexOf(args,"-ballSocialCameraFixtures");
+                if(socialWireArg>=0)
+                {
+                    string fixtures=args[socialWireArg+1];
+                    var friendScene=new ReplicatedScene{AllowFriendLocations=true};
+                    friendScene.Apply(Envelope.Parser.ParseFrom(File.ReadAllBytes(Path.Combine(fixtures,"friend.bin"))));
+                    displayModel=friendScene;presentation=new NetworkPresentation();presentation.Capture(friendScene,0);presentation.Advance(.1);
+                    PlayerIdentity.SetMutualSlots(new[]{1});PlayerIdentity.SetNetworkNames(friendScene.Names);
+                    for(int frame=0;frame<30;frame++)Draw();Validate(1);await Capture(folder,"free-mutual-network");
+                    Require(!friendScene.Bodies[16].Active,"friend_location_created_physics_body");checks.Add("actual_server_friend_wire_shared_playhead_hud_no_fake_body");
+                    var watchScene=new ReplicatedScene{AllowSpectatorCamera=true};
+                    watchScene.Apply(Envelope.Parser.ParseFrom(File.ReadAllBytes(Path.Combine(fixtures,"watch.bin"))));
+                    // Match entry constructs a fresh renderer; independent fixture
+                    // worlds cannot share a static-food version/cache identity.
+                    renderer.Dispose();renderer=new WorldRenderer();
+                    displayModel=watchScene;presentation=null;PlayerIdentity.SetMutualSlots(null);PlayerIdentity.SetNetworkNames(watchScene.Names);
+                    ui.NetworkGameplay(new GameInput(),()=>{},()=>{},true,null);
+                    for(int frame=0;frame<180;frame++)Draw();Validate(0);
+                    var food=watchScene.Pellets[0];var pixel=renderer.Camera.WorldToViewportPoint(new Vector3(food.Position.X,food.Position.Y,0));
+                    await Capture(folder,"watch-wide-camera");
+                    Require(food.Active&&pixel.x>0&&pixel.x<1&&pixel.y>0&&pixel.y<1&&Field<Mesh>(renderer,"foodMesh").vertexCount>0,
+                        "watched_wide_camera_edge_food_clipped active="+food.Active+" viewport="+pixel+" camera="+renderer.Camera.orthographicSize+" vertices="+Field<Mesh>(renderer,"foodMesh").vertexCount);
+                    checks.Add("actual_watched_large_ball_renderer_edge_food_subscribed_and_visible");
+                }
+                renderer.Dispose();renderer=new WorldRenderer();
+                displayModel=null;presentation=null;PlayerIdentity.SetNetworkNames(standardNames);
                 ui.NetworkGameplay(new GameInput(),()=>{},()=>{},false,null);Draw();Validate(3);checks.Add("page_recreation_rebuilds_without_old_arrows");
                 int wireArg=Array.IndexOf(args,"-ballTeamCompassWire");await NetworkMotion(folder,wireArg>=0?args[wireArg+1]:null);
                 Require(errors.Count==0,"runtime_errors");report.passed=true;

@@ -24,7 +24,7 @@ namespace Ball.Runtime
                 if(button.name==name&&button.gameObject.activeInHierarchy)return button;
             throw new InvalidOperationException("missing_button_"+name);
         }
-        private static int Fragments(MatchSimulation sim){int count=0;foreach(var body in sim.Bodies)if(body.Active)count++;return count;}
+        private static int Fragments(MatchSimulation sim){int count=0;foreach(var body in sim.Bodies)if(body.Active&&body.Owner==0)count++;return count;}
         private async Task Capture(string name)
         {
             ui.UpdateSafeArea();Canvas.ForceUpdateCanvases();await Task.Delay(100);
@@ -46,7 +46,7 @@ namespace Ball.Runtime
                 {
                     Screen.SetResolution(size.x,size.y,FullScreenMode.Windowed);await Task.Delay(250);app.ShowHome();await Capture(size.x+"-home");
                     var entry=Button("训练营");Check(entry.interactable,"offline_training_requires_login");entry.onClick.Invoke();
-                    Check(app.TrainingCampActive&&app.Route==AppRoute.Gameplay&&app.Match.Config.Players==1&&app.Match.PlayerMass[0]==1500,"offline_entry_did_not_create_solo1500");
+                    Check(app.TrainingCampActive&&app.Route==AppRoute.Gameplay&&app.Match.Config.TrainingTargets&&app.Match.PlayerMass[0]==1500,"offline_entry_did_not_create_solo1500");
                     Check(Field<BusinessClient>("business")==null&&Field<Ball.Network.RoomConnection>("roomConnection")==null,"training_created_a_network_client");
                     Check(GameObject.Find("WorldPresentation")!=null,"training_world_not_rendered");await Capture(size.x+"-training");
                     app.Match.Bodies[0].Velocity=app.Match.Bodies[0].LastVelocity=new V2(1,0);
@@ -56,8 +56,18 @@ namespace Ball.Runtime
                     Button("重置体重").onClick.Invoke();Check(app.Match.PlayerMass[0]==1500&&Fragments(app.Match)==count,"reset_button_did_not_preserve_fragments_and_restore1500");
                     await Capture(size.x+"-training-split");float total=app.Match.PlayerMass[0];
                     Button("清空分身").onClick.Invoke();Check(Fragments(app.Match)==1&&Mathf.Abs(app.Match.PlayerMass[0]-total)<.01f,"clear_button_lost_total_score");
+                    Button("添加球球").onClick.Invoke();
+                    Check(app.Match.Bodies[16].Active&&app.Match.Bodies[16].Owner!=0&&app.Match.Bodies[16].Mass==600,"add_ball_button_did_not_create_enemy600");
+                    Field<WorldRenderer>("worldRenderer").Render(app.Match,1,0);await Capture(size.x+"-training-target600");
+                    app.Match.Bodies[0].Position=app.Match.Bodies[0].Previous=app.Match.Bodies[16].Position;
+                    for(int step=0;step<55;step++)app.Match.Step(new PlayerCommand());
+                    Check(!app.Match.Bodies[16].Active&&app.Match.PlayerMass[0]>2000,"added_training_target_not_edible");
+                    Button("添加球球").onClick.Invoke();
+                    app.Match.Bodies[0].Mass=100;app.Match.Bodies[0].Position=app.Match.Bodies[0].Previous=app.Match.Bodies[16].Position;
+                    app.Match.Step(new PlayerCommand());
+                    Check(!app.Match.Bodies[0].Active&&app.Match.Bodies[16].Active&&app.Match.Bodies[16].Mass>=700,"training_target_cannot_eat_smaller_learner");
                     int tick=app.Match.Tick;app.enabled=true;await Task.Delay(600);app.enabled=false;
-                    Check(app.Match.Tick>tick&&app.Match.Config.Players==1&&Field<Ball.Network.RoomConnection>("roomConnection")==null,"offline_training_clock_or_transport_invalid");
+                    Check(app.Match.Tick>tick&&app.Match.Config.TrainingTargets&&Field<Ball.Network.RoomConnection>("roomConnection")==null,"offline_training_clock_or_transport_invalid");
                     Button("退出训练").onClick.Invoke();Check(app.Route==AppRoute.Home&&app.Match==null&&!app.TrainingCampActive,"training_exit_did_not_release_local_world");
                 }
                 Check(errors==0,"runtime_errors");report.passed=true;

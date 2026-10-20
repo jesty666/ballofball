@@ -1,4 +1,5 @@
 import Fastify, { FastifyRequest } from 'fastify';
+import { createHmac } from 'node:crypto';
 import { Account, ApiError, AuthService } from './auth.js';
 import type { Database } from './database.js';
 import { Lobby, Mode, RoomHost, TEAM_COUNT } from './lobby.js';
@@ -308,7 +309,15 @@ export async function createApp(config: Config) {
       WHERE a.actor_id=$1 AND a.kind='follow' AND a.target_id=ANY($2)`, [self.id, ids]) : { rows: [] };
     const mutual = new Set(rows.rows.map(row => row.account_id));
     const loadouts=await spores.loadouts(room.members.map(member=>member.accountId));
-    return { roomGeneration: room.generation, mutualSlots: room.members.filter(member => mutual.has(member.accountId)).map(member => member.playerSlot),
+    let friendLocationGrant: string | undefined;
+    if (room.mode === 'free' && room.state === 'running' && room.members.some(member => member.accountId === self.id)) {
+      const issuedAt = Date.now();
+      const payload = Buffer.from(JSON.stringify({scope:'friend_locations',roomId:room.id,roomGeneration:room.generation,
+        requestId:room.requestId,accountId:self.id,issuedAt,expiresAt:Math.floor(issuedAt/1000)+30,
+        accounts:[...mutual].sort()})).toString('base64url');
+      friendLocationGrant = payload+'.'+createHmac('sha256',config.ticketKey).update(payload).digest('base64url');
+    }
+    return { roomGeneration: room.generation, friendLocationGrant, mutualSlots: room.members.filter(member => mutual.has(member.accountId)).map(member => member.playerSlot),
       sporeSlots:room.members.map(member=>({slot:member.playerSlot,id:loadouts.get(member.accountId)??0})) };
   });
   app.get('/v1/wallet',{preHandler:authorize},request=>economy.wallet(account(request).id));

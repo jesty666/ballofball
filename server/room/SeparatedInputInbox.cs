@@ -40,7 +40,7 @@ internal sealed class SeparatedInputInbox
         {
             var frame = message.Control;
             if (!slot.Peer.SupportsIndependentControls) error = "input_mode_mismatch";
-            else if (!slot.Player) error = "spectator_input";
+            else if (!slot.Player && !slot.Peer.SupportsSpectatorCamera) error = "spectator_input";
             else if (message.ProtocolVersion != 1 || message.RoomId != slot.RoomId || message.RoomGeneration != slot.RoomGeneration ||
                 message.SessionGeneration != slot.SessionGeneration) error = "wrong_session";
             else if (message.SubscriptionGeneration != slot.Subscription || message.BaselineId == 0 || message.BaselineId > slot.Baseline) return;
@@ -49,6 +49,8 @@ internal sealed class SeparatedInputInbox
                 frame.DirectionX < -32767 || frame.DirectionX > 32767 || frame.DirectionY < -32767 || frame.DirectionY > 32767 ||
                 (frame.Steering == SteeringIntent.Stop && (frame.DirectionX != 0 || frame.DirectionY != 0)) ||
                 !SceneReplication.IsValidCameraView(frame.CameraView, slot.WorldSize)) error = "invalid_control";
+            else if (!slot.Player && (frame.Steering != SteeringIntent.Stop || frame.FeedHeld || frame.CenteredFeed ||
+                frame.TargetRelativeFeed || frame.FeedStreamSeq != 0 || frame.CameraView is null)) error = "spectator_input";
             else if (frame.ControlSeq > slot.HighestSequence)
             {
                 slot.HighestSequence = frame.ControlSeq;

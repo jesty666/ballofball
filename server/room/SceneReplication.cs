@@ -483,24 +483,24 @@ public static class SceneReplication
         new() { EntityId = ((ulong)type << 32) | (uint)(slot + 1), LifeGeneration = (uint)generation,
             Kind = kind, X = Q(position.X), Y = Q(position.Y), VelocityX = Q(velocity.X), VelocityY = Q(velocity.Y), Mass = Mass(mass) };
 
-    public static SceneBaseline Baseline(ViewSnapshot view, MatchSimulation sim, int controlled, uint stateId)
+    public static SceneBaseline Baseline(ViewSnapshot view, MatchSimulation sim, int controlled, uint stateId, uint viewCoe = 0)
     {
         var result = new SceneBaseline { StateId = stateId, ObservedSlot = view.ObservedSlot, ControlledSlot = controlled,
             PlayersCount = (uint)sim.Config.Players, Mode = sim.Config.Mode == GameMode.Teams ? "teams" : "free",
             DurationTicks = (uint)Math.Ceiling(sim.Config.Duration / MatchConfig.Step), WorldSize = (uint)Q(sim.Config.WorldSize),
             FoodCapacity = (uint)sim.Config.FoodCount, StepMillis = 40, CoordinateScale = Scale, MassScale = Scale,
             SimulationVersion = MatchSimulation.WireSimulationVersion(sim.Config), View = view.View, StateSha256 = view.Hash,
-            TeamLocations = view.TeamLocations };
+            TeamLocations = view.TeamLocations, ViewCoe = viewCoe };
         result.OwnedPrediction = view.OwnedPrediction?.Clone();
         result.Entities.Add(view.OrderedEntities); result.Players.Add(view.Players);
         return result;
     }
 
     public static Network.V1.SceneDelta Delta(ViewSnapshot previous, ViewSnapshot current,
-        MatchSimulation sim, uint baseStateId, uint stateId, bool compact = false)
+        MatchSimulation sim, uint baseStateId, uint stateId, bool compact = false, uint viewCoe = 0)
     {
         var result = new Network.V1.SceneDelta { BaseStateId = baseStateId, StateId = stateId, View = current.View, StateSha256 = current.Hash,
-            OwnedPrediction = current.OwnedPrediction?.Clone() };
+            OwnedPrediction = current.OwnedPrediction?.Clone(), ViewCoe = viewCoe };
         // Both snapshots keep immutable entity records in canonical EntityId
         // order. Merge the two arrays once instead of sorting and probing two
         // dictionaries for every subscription on every simulation tick.

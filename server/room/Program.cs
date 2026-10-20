@@ -139,6 +139,8 @@ app.MapGet("/rooms/{id}", async (string id, HttpContext context, RoomRegistry re
         peer.SupportsCompactDeltas = hello.Hello.CompactDeltas;
         peer.SupportsMatchFeedback = hello.Hello.MatchFeedback;
         peer.SupportsTeamLocations = hello.Hello.TeamLocations;
+        peer.SupportsFriendLocations = hello.Hello.FriendLocations;
+        peer.SupportsSpectatorCamera = hello.Hello.SpectatorCamera && hello.Hello.IndependentControls;
         peer.SupportsSocialNotices = hello.Hello.MatchFeedback && hello.Hello.SocialNotices;
         peer.SupportsRoomVoice = hello.Hello.RoomVoice;
         peer.SupportsVoiceFloor = hello.Hello.RoomVoice && hello.Hello.VoiceFloorControl;

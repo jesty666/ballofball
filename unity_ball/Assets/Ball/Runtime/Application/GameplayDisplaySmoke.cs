@@ -104,6 +104,19 @@ namespace Ball.Runtime
                 Check(green==(ally?prefix*4:0)&&white==(displayed[slot].Length-(ally?prefix:0))*4,"team_prefix_color_not_relative_to_viewer");
             }
         }
+        private void VirusVisualSize()
+        {
+            model=World(GameMode.Practice,1);Array.Clear(model.Bodies,0,model.Bodies.Length);Array.Clear(model.Pellets,0,model.Pellets.Length);Array.Clear(model.VirusActive,0,model.VirusActive.Length);
+            model.VirusActive[0]=true;model.Viruses[0]=model.VirusPrevious[0]=new V2(125,125);
+            float baseline=0;
+            foreach(float score in new[]{100f,114f,198f,30000f})
+            {
+                model.VirusMass[0]=score;world.Render(model,1,0,0);
+                Mesh mesh=Mesh("VirusBatch");Check(mesh.vertexCount==4,"virus_visual_missing");
+                float diameter=mesh.bounds.size.x;
+                if(baseline==0)baseline=diameter;else Check(Mathf.Abs(diameter-baseline)<.0001f,"virus_visual_radius_grows_with_score");
+            }
+        }
         private async Task Directions(string prefix)
         {
             model=World(GameMode.Free,2);observed=0;
@@ -117,14 +130,49 @@ namespace Ball.Runtime
                 {V2 p;Check(world.TryGetBodyPosition(i,out p),"missing_owned_visual");Vector3 tip=vertices[i*(vertices.Length/2)];Check((tip.x-p.X)*axis.X+(tip.y-p.Y)*axis.Y>0,"direction_marker_points_opposite_input");}
             }
             world.SetMovementIndicator(0,new V2(.65f,.75f));world.Render(model,1,0,0);
-            V2 turning=Field<V2>(world,"controlDirection");
-            Check((turning-new V2(.65f,.75f)).Length>.01f,"arrow_snapped_instead_of_turning");
+            var turning=Field<V2[]>(world,"movementAxes")[0];
+            Check(turning.Y<.95f,"arrow_snapped_instead_of_turning");
             await Task.Delay(1400);await Capture(prefix+"-movement-direction");
             world.SetMovementIndicator(0,new V2());world.Render(model,1,0,0);
             Check(world.VisibleMovementIndicators==0&&Mesh("MovementDirectionBatch").vertexCount==0,"explicit_marker_clear_failed");
             world.SetMovementIndicator(0,new V2(1,0));observed=1;world.Render(model,1,0,1);
             Check(world.VisibleMovementIndicators==0,"own_marker_leaked_into_spectated_owner");
             world.SetMovementIndicator(-1,new V2(1,0));observed=0;world.Render(model,1,0,0);Check(world.VisibleMovementIndicators==0,"spectator_marker_visible");
+            // Two equal fragments reproduce target crossovers during gentle
+            // crossed feeding. Check actual arrow mesh and its stable axes.
+            model=World(GameMode.Free,1);model.Bodies[0]=Cell(0,51,600,115,125);model.Bodies[1]=Cell(0,52,600,135,125);
+            world.SetMovementIndicator(-1,new V2());world.SetMovementIndicator(0,new V2(.37f,0));world.Render(model,1,0,0);
+            Check(world.VisibleMovementIndicators==2&&Field<V2[]>(world,"movementAxes")[1].X>.99f,"cross_feed_arrow_disagrees_with_actual_target");
+            for(int n=0;n<16;n++)
+            {
+                float angle=(n%2==0?1:-1)*Mathf.Deg2Rad;
+                world.SetMovementIndicator(0,new V2(Mathf.Cos(angle)*.37f,Mathf.Sin(angle)*.37f));world.Render(model,1,0,0);
+                Check(Mathf.Abs(Field<V2>(world,"controlDirection").Length-.37f)<.0001f,"turning_inflates_stick_magnitude");
+                Check(world.VisibleMovementIndicators==2&&Field<V2[]>(world,"movementAxes")[1].X>0,"gentle_cross_feed_arrow_flickers_or_reverses");
+                await Task.Delay(16);
+            }
+            float physicalRadius=IngestionRules.Radius(600);
+            float reach=MovementTargetRules.FromBounds(115-physicalRadius,135+physicalRadius,125-physicalRadius,125+physicalRadius,new V2(1,0)).X-125;
+            world.SetMovementIndicator(-1,new V2());
+            for(int n=0;n<20;n++)
+            {
+                // The shared point moves +/-0.02 around the right cell. Keep
+                // its arrow visible instead of alternately hiding/flipping.
+                world.SetMovementIndicator(0,new V2((10+(n%2==0?.02f:-.02f))/reach,0));world.Render(model,1,0,0);
+                Check(world.VisibleMovementIndicators==2&&Field<V2[]>(world,"movementAxes")[1].X>.99f,"near_target_arrow_blinks_or_flips");
+                await Task.Delay(16);
+            }
+            var beforeAxis=Field<V2[]>(world,"movementAxes")[1];
+            world.SetMovementIndicator(0,new V2(.1f,0));world.Render(model,1,0,0);
+            var afterAxis=Field<V2[]>(world,"movementAxes")[1];
+            float rotation=Vector2.Angle(new Vector2(beforeAxis.X,beforeAxis.Y),new Vector2(afterAxis.X,afterAxis.Y));
+            Check(rotation<=540*ControlSettings.ArrowRotateRatio/10*Time.unscaledDeltaTime+.05f,"fragment_arrow_exceeds_rotation_limit");
+            // Slot reuse must initialize a fresh life immediately, not inherit
+            // the older cell's near-target flag or turning animation.
+            model.Bodies[1].Generation++;world.Render(model,1,0,0);
+            Check(Field<V2[]>(world,"movementAxes")[1].X<-.99f,"reused_fragment_inherits_old_arrow");
+            await Capture(prefix+"-cross-feed-direction-stability");
+            world.SetMovementIndicator(-1,new V2());
             var input=new GameInput();input.BeginTouch();input.SetTouchDirection(new V2(.6f,.8f),false);input.ReleaseTouch();
             V2 held=input.PresentationDirection;
             Check(held.LengthSquared>0&&(held.Normalized-new V2(.6f,.8f)).Length<.0001f,"release_lost_direction_marker");
@@ -258,7 +306,7 @@ namespace Ball.Runtime
                 {
                     Screen.SetResolution(size.x,size.y,FullScreenMode.Windowed);await Task.Delay(300);Check(Screen.width==size.x&&Screen.height==size.y,"resolution_not_applied");
                     ui.NetworkGameplay(new GameInput(),()=>{},()=>{},false,null);ui.UpdateSafeArea();
-                    string prefix=size.x+"x"+size.y;await Names(prefix);TeamColors();await Capture(prefix+"-ally-only-green-prefix");
+                    string prefix=size.x+"x"+size.y;await Names(prefix);VirusVisualSize();TeamColors();await Capture(prefix+"-ally-only-green-prefix");
                     await Directions(prefix);FeedPositions();await MovementThroughUI(app);await Voice(prefix);
                     ui.OpenNetworkSettings(()=>{});await Task.Delay(100);
                     var settings=FindFirstObjectByType<SettingsPanel>();
@@ -281,7 +329,43 @@ namespace Ball.Runtime
                         ControlSettings.JoystickResponseSpeed==Mathf.RoundToInt(sliders[1].value)&&
                         ControlSettings.ArrowTurnSpeed==Mathf.RoundToInt(sliders[2].value)&&
                         AppearanceSettings.MergeAnimationOffset==Mathf.RoundToInt(sliders[3].value),"slider_preferences_not_saved");
-                    await Capture(prefix+"-control-settings");settings.Close();await Task.Delay(80);
+                    await Capture(prefix+"-control-settings");
+                    typeof(SettingsPanel).GetMethod("ShowAudio",Private).Invoke(settings,null);await Task.Delay(80);
+                    var audioSliders=settings.GetComponentsInChildren<Slider>();
+                    Check(audioSliders.Length==2,"voice_input_output_sliders_missing");
+                    int savedInput=MatchVoiceSettings.InputPercent,savedOutput=MatchVoiceSettings.OutputPercent;
+                    try
+                    {
+                        audioSliders[0].value=175;audioSliders[1].value=190;
+                        Check(MatchVoiceSettings.InputPercent==175&&MatchVoiceSettings.OutputPercent==190,"voice_gain_preferences_not_saved");
+                        using(var voice=new MatchVoice(ui))
+                        {
+                            var samples=new float[3200];for(int n=0;n<samples.Length;n++)samples[n]=.1f;
+                            var clip=AudioClip.Create("Voice gain test",samples.Length,1,16000,false);
+                            typeof(MatchVoice).GetField("playing",Private).SetValue(voice,clip);
+                            typeof(MatchVoice).GetField("playingSamples",Private).SetValue(voice,samples);
+                            typeof(MatchVoice).GetMethod("ApplyPlaybackVolume",Private).Invoke(voice,null);
+                            var read=new float[samples.Length];clip.GetData(read,0);
+                            Check(Mathf.Abs(read[100]-.19f)<.001f,"voice_output_gain_not_applied_to_clip");
+                            audioSliders[1].value=0;
+                            typeof(MatchVoice).GetMethod("ApplyPlaybackVolume",Private).Invoke(voice,null);clip.GetData(read,0);
+                            Check(read[100]==0,"voice_live_output_mute_failed");
+                        }
+                        using(var effects=new GameplayAudio())
+                        {
+                            GameplayAudio.SuppressForVoice(true);
+                            Check(Field<AudioSource>(effects,"feedSource").mute,"recording_does_not_suppress_game_speaker");
+                            GameplayAudio.SuppressForVoice(false);
+                            Check(!Field<AudioSource>(effects,"feedSource").mute,"game_speaker_not_restored");
+                        }
+                    }
+                    finally
+                    {
+                        GameplayAudio.SuppressForVoice(false);
+                        MatchVoiceSettings.InputPercent=savedInput;MatchVoiceSettings.OutputPercent=savedOutput;
+                        audioSliders[0].value=savedInput;audioSliders[1].value=savedOutput;
+                    }
+                    await Capture(prefix+"-voice-audio-settings");settings.Close();await Task.Delay(80);
                     ui.NetworkGameplay(new GameInput(),()=>{},()=>{},true,null,()=>{},true);
                     await Capture(prefix+"-spectator-with-join");
                     ui.NetworkGameplay(new GameInput(),()=>{},()=>{},true,null);

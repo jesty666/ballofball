@@ -10,6 +10,14 @@ namespace Ball.Runtime
     // deliberately not sound sources: rejected actions must stay silent.
     public sealed class GameplayAudio : IDisposable
     {
+        private static readonly System.Collections.Generic.List<GameplayAudio> live=new System.Collections.Generic.List<GameplayAudio>();
+        public static void SuppressForVoice(bool suppress)
+        {
+            foreach(var audio in live)
+            {
+                audio.absorptionSource.mute=suppress;audio.feedSource.mute=suppress;audio.splitSource.mute=suppress;
+            }
+        }
         private readonly GameObject root;
         private readonly AudioSource absorptionSource,feedSource,splitSource;
         private readonly AudioClip absorptionClip,feedClip;
@@ -41,6 +49,7 @@ namespace Ball.Runtime
             feedSource=CreateSource(feedClip,.27f);
             // Keep a split audible even while a feed voice is playing.
             splitSource=CreateSource(feedClip,.27f);
+            live.Add(this);if(VoiceCapture.Active)SuppressForVoice(true);
         }
 
         private AudioSource CreateSource(AudioClip clip,float volume)
@@ -190,7 +199,7 @@ namespace Ball.Runtime
         public void Dispose()
         {
             if(disposed) return;
-            Reset(); disposed=true;
+            Reset(); disposed=true;live.Remove(this);
             if(root!=null) { if(Application.isPlaying) UnityEngine.Object.Destroy(root); else UnityEngine.Object.DestroyImmediate(root); }
         }
     }

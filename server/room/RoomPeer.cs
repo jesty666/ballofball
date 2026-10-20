@@ -16,6 +16,8 @@ public interface IRoomPeer
     bool SupportsEnemyBodyIngestions => false;
     bool SupportsMatchFeedback => false;
     bool SupportsTeamLocations => false;
+    bool SupportsFriendLocations => false;
+    bool SupportsSpectatorCamera => false;
     bool SupportsSocialNotices => false;
     bool SupportsRoomVoice => false;
     bool SupportsVoiceFloor => false;

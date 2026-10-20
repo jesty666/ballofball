@@ -90,6 +90,10 @@ namespace Ball.Network
         public bool MatchFeedback { get; set; } = true;
         public bool SpectatorCounts { get; set; } = true;
         public bool TeamLocations { get; set; } = true;
+        public bool FriendLocations { get; set; } = true;
+        public bool SpectatorCamera { get; set; } = true;
+        private long nextSpectatorCameraAt;
+
         public bool SocialNotices { get; set; } = true;
         public bool RoomVoice { get; set; } = true;
         public bool VoiceFloorControl { get; set; } = true;
@@ -240,6 +244,8 @@ namespace Ball.Network
             Scene.AllowPackedOwnedPhysics = PackedOwnedPhysics && OwnedPrediction && IndependentControls;
             Scene.AllowEnemyBodyIngestions = EnemyBodyIngestions && OwnedPrediction && IndependentControls;
             Scene.AllowTeamLocations = TeamLocations;
+            Scene.AllowFriendLocations = FriendLocations;
+            Scene.AllowSpectatorCamera = SpectatorCamera && IndependentControls;
             var endpointUri = new Uri(endpoint);
             if (endpointUri.Scheme == "udp")
             {
@@ -255,7 +261,7 @@ namespace Ball.Network
                     socket.Options.SetRequestHeader("Host", endpointUri.Authority);
                 await socket.ConnectAsync(endpointUri, linked.Token).ConfigureAwait(false);
                 await SendAsync(new Envelope { ProtocolVersion = 1, RoomId = roomId, RoomGeneration = roomGeneration,
-                    Hello = new RoomHello { Ticket = ticket, CompactDeltas = CompactDeltas, IndependentControls = IndependentControls, FeedClicks=FeedClicks&&IndependentControls,HeldFeed80=HeldFeed80&&IndependentControls, MatchFeedback = MatchFeedback, TeamLocations = TeamLocations, SocialNotices = MatchFeedback && SocialNotices, SpectatorCounts = MatchFeedback && SpectatorCounts, RoomVoice = RoomVoice, VoiceFloorControl=RoomVoice&&VoiceFloorControl,
+                    Hello = new RoomHello { Ticket = ticket, CompactDeltas = CompactDeltas, IndependentControls = IndependentControls, FeedClicks=FeedClicks&&IndependentControls,HeldFeed80=HeldFeed80&&IndependentControls, MatchFeedback = MatchFeedback, TeamLocations = TeamLocations, FriendLocations = FriendLocations, SpectatorCamera = SpectatorCamera && IndependentControls, SocialNotices = MatchFeedback && SocialNotices, SpectatorCounts = MatchFeedback && SpectatorCounts, RoomVoice = RoomVoice, VoiceFloorControl=RoomVoice&&VoiceFloorControl,
                         OwnedPrediction = OwnedPrediction && IndependentControls,
                         ActionBirths = ActionBirths && OwnedPrediction && IndependentControls,
                         EnemyBodyIngestions = EnemyBodyIngestions && OwnedPrediction && IndependentControls,
@@ -307,7 +313,7 @@ namespace Ball.Network
                 receiver = ReceiveLoopAsync();
                 udpRetry = RetryUdpLoopAsync();
                 var hello = new Envelope { ProtocolVersion = 1, RoomId = roomId, RoomGeneration = roomGeneration,
-                    Hello = new RoomHello { Ticket = ticket, LatestState = true, CompactDeltas = CompactDeltas, TimedDatagrams = TimedDatagrams, GapReports = GapReports, IndependentControls = IndependentControls, FeedClicks=FeedClicks&&IndependentControls,HeldFeed80=HeldFeed80&&IndependentControls, MatchFeedback = MatchFeedback, TeamLocations = TeamLocations, SocialNotices = MatchFeedback && SocialNotices, SpectatorCounts = MatchFeedback && SpectatorCounts, RoomVoice = RoomVoice, VoiceFloorControl=RoomVoice&&VoiceFloorControl,
+                    Hello = new RoomHello { Ticket = ticket, LatestState = true, CompactDeltas = CompactDeltas, TimedDatagrams = TimedDatagrams, GapReports = GapReports, IndependentControls = IndependentControls, FeedClicks=FeedClicks&&IndependentControls,HeldFeed80=HeldFeed80&&IndependentControls, MatchFeedback = MatchFeedback, TeamLocations = TeamLocations, FriendLocations = FriendLocations, SpectatorCamera = SpectatorCamera && IndependentControls, SocialNotices = MatchFeedback && SocialNotices, SpectatorCounts = MatchFeedback && SpectatorCounts, RoomVoice = RoomVoice, VoiceFloorControl=RoomVoice&&VoiceFloorControl,
                         OwnedPrediction = OwnedPrediction && IndependentControls,
                         ActionBirths = ActionBirths && OwnedPrediction && IndependentControls,
                         EnemyBodyIngestions = EnemyBodyIngestions && OwnedPrediction && IndependentControls,
@@ -1161,8 +1167,32 @@ namespace Ball.Network
                 MinX = cameraMinX, MinY = cameraMinY, MaxX = cameraMaxX, MaxY = cameraMaxY };
         }
 
+        public void SetFriendLocationGrant(string authorization)
+        {
+            lock (stateGate)
+            {
+                if (backgroundWorker != null || disposed != 0 || !Scene.Ready || !Scene.FriendLocationsEnabled ||
+                    Scene.ControlledSlot < 0 || !IsConnected || string.IsNullOrEmpty(authorization) || authorization.Length > 8192) return;
+                QueueSend(Wrap(e => e.FriendLocationGrant = new FriendLocationGrant { Authorization = authorization }));
+            }
+        }
+
+        private void FlushSpectatorCamera()
+        {
+            if (!Scene.Ready || !Scene.SpectatorCameraEnabled || !IndependentControlsEnabled || !IsConnected ||
+                Resynchronizing || Volatile.Read(ref initialCommitSent) == 0) return;
+            long now = Stopwatch.GetTimestamp();
+            if (now < nextSpectatorCameraAt) return;
+            var view = CopyCameraView();
+            if (view == null) return;
+            if (controlSequence >= uint.MaxValue - 1) { failure = "control_sequence_limit"; Dispose(); return; }
+            nextSpectatorCameraAt = now + Stopwatch.Frequency / 10;
+            QueueControl(new ControlFrame { ControlSeq = ++controlSequence, CameraView = view }, null);
+        }
+
         private void FlushInputs()
         {
+            if (Scene.ControlledSlot < 0) { FlushSpectatorCamera(); return; }
             if (!Scene.Ready || (Resynchronizing && !IndependentControlsEnabled) || Scene.ControlledSlot < 0 || !IsConnected) return;
             if (IndependentControlsEnabled)
             {

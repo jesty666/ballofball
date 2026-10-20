@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace Ball.Runtime
 {
@@ -19,56 +20,94 @@ namespace Ball.Runtime
             get { return PlayerPrefs.GetInt("controls.splitOnRelease",0)==1; }
             set { PlayerPrefs.SetInt("controls.splitOnRelease",value?1:0); PlayerPrefs.Save(); }
         }
-        // Official LocalDataManager stores these as small integer preferences.
-        // TouchDragThreshold is the single official drag/dead-zone threshold.
-        // JostickOffset controls the response/send cadence; it is not an
-        // interpolation factor for the movement vector.
+        // Official LocalDataManager stores both input sliders as percentages.
         private const string PercentageSettingsVersionKey="controls.percentageSettingsVersion";
         private static bool percentageSettingsMigrated;
         private static void EnsurePercentageSettingsMigrated()
         {
             if(percentageSettingsMigrated)return;
-            if(PlayerPrefs.GetInt(PercentageSettingsVersionKey,0)==0)
+            int version=PlayerPrefs.GetInt(PercentageSettingsVersionKey,0);
+            if(version<1)
             {
-                MigratePercentage("controls.joystickSensitivity");
-                MigratePercentage("controls.joystickResponseSpeed");
-                PlayerPrefs.SetInt(PercentageSettingsVersionKey,1); PlayerPrefs.Save();
+                MigrateLegacyPercentage("controls.joystickSensitivity");
+                MigrateLegacyPercentage("controls.joystickResponseSpeed");
+                version=1;
+            }
+            if(version<2)
+            {
+                MigrateSensitivityToOfficialRange();
+                MigrateResponseToOfficialRange();
+                PlayerPrefs.SetInt(PercentageSettingsVersionKey,2); PlayerPrefs.Save();
             }
             percentageSettingsMigrated=true;
         }
-        private static void MigratePercentage(string key)
+        private static void MigrateLegacyPercentage(string key)
         {
             if(!PlayerPrefs.HasKey(key))return;
             int oldValue=PlayerPrefs.GetInt(key,50);
             if(oldValue>=1&&oldValue<=5)PlayerPrefs.SetInt(key,(oldValue-1)*25);
             else PlayerPrefs.SetInt(key,Mathf.Clamp(oldValue,0,100));
         }
+        private static void MigrateSensitivityToOfficialRange()
+        {
+            const string key="controls.joystickSensitivity";
+            if(!PlayerPrefs.HasKey(key))return;
+            float oldPercent=Mathf.Clamp(PlayerPrefs.GetInt(key,50),0,100)*.01f;
+            float oldThresholdPixels=Mathf.Lerp(80f,0f,oldPercent);
+            int officialPercent=Mathf.Clamp(Mathf.RoundToInt(Mathf.InverseLerp(40f,1f,oldThresholdPixels)*100f),0,100);
+            PlayerPrefs.SetInt(key,officialPercent);
+        }
+        private static void MigrateResponseToOfficialRange()
+        {
+            const string key="controls.joystickResponseSpeed";
+            if(!PlayerPrefs.HasKey(key))return;
+            float oldPercent=Mathf.Clamp(PlayerPrefs.GetInt(key,50),0,100)*.01f;
+            float oldInterval=Mathf.Lerp(.06f,.02f,oldPercent);
+            int officialPercent=Mathf.Clamp(Mathf.RoundToInt(Mathf.InverseLerp(.08f,.01f,oldInterval)*100f),0,100);
+            PlayerPrefs.SetInt(key,officialPercent);
+        }
         public static int JoystickSensitivity
         {
-            get { EnsurePercentageSettingsMigrated(); return Mathf.Clamp(PlayerPrefs.GetInt("controls.joystickSensitivity",50),0,100); }
-            set { EnsurePercentageSettingsMigrated(); PlayerPrefs.SetInt("controls.joystickSensitivity",Mathf.Clamp(value,0,100)); PlayerPrefs.Save(); }
+            get { EnsurePercentageSettingsMigrated(); return Mathf.Clamp(PlayerPrefs.GetInt("controls.joystickSensitivity",0),0,100); }
+            set { EnsurePercentageSettingsMigrated(); PlayerPrefs.SetInt("controls.joystickSensitivity",Mathf.Clamp(value,0,100)); PlayerPrefs.Save(); ApplyJoystickDragThreshold(); }
         }
         public static int JoystickResponseSpeed
         {
-            get { EnsurePercentageSettingsMigrated(); return Mathf.Clamp(PlayerPrefs.GetInt("controls.joystickResponseSpeed",50),0,100); }
+            get { EnsurePercentageSettingsMigrated(); return Mathf.Clamp(PlayerPrefs.GetInt("controls.joystickResponseSpeed",0),0,100); }
             set { EnsurePercentageSettingsMigrated(); PlayerPrefs.SetInt("controls.joystickResponseSpeed",Mathf.Clamp(value,0,100)); PlayerPrefs.Save(); }
         }
-        // Official JostickOffset changes the movement command send cadence.
-        // Keep the middle setting at the native 40 ms baseline.
+        // Official GameCoreCenter.RefreshSendOffset maps 0..100% onto
+        // 80ms..GameConfig.JostickOffset (10ms in the recovered config).
         public static float JoystickResponseInterval
         {
-            get { return Mathf.Lerp(.06f,.02f,JoystickResponseSpeed/100f); }
+            get { return Mathf.Lerp(.08f,.01f,JoystickResponseSpeed/100f); }
+        }
+        // SendMove checks `timeoffset > SendOffset` once per FixedUpdate and
+        // increments timeoffset after the check, so the observable cadence is
+        // rounded up to the next fixed step (strictly past the target).
+        public static float JoystickResponseCadence
+        {
+            get
+            {
+                float fixedStep=Mathf.Max(.0001f,Time.fixedDeltaTime);
+                return (Mathf.Floor(JoystickResponseInterval/fixedStep)+1f)*fixedStep;
+            }
         }
         public static int ArrowTurnSpeed
         {
             get { return Mathf.Clamp(PlayerPrefs.GetInt("controls.arrowTurnSpeed",3),1,5); }
             set { PlayerPrefs.SetInt("controls.arrowTurnSpeed",Mathf.Clamp(value,1,5)); PlayerPrefs.Save(); }
         }
-        public static float TouchDragThreshold
+        // Official GameSettingSystemPanel maps its slider to UICamera's global
+        // touchDragThreshold in screen pixels, not to a normalized stick radius.
+        public static float JoystickDragThresholdPixels
         {
-            // The official default is 40 px. With a 90 px full travel, the
-            // percentage control maps 0%..100% to 80 px..0 px.
-            get { return Mathf.Lerp(80f/90f,0f,JoystickSensitivity/100f); }
+            get { return Mathf.Lerp(40f,1f,JoystickSensitivity/100f); }
+        }
+        public static void ApplyJoystickDragThreshold()
+        {
+            EventSystem events=EventSystem.current;
+            if(events!=null)events.pixelDragThreshold=Mathf.RoundToInt(JoystickDragThresholdPixels);
         }
         public static float ArrowRotateRatio
         {
@@ -94,6 +133,6 @@ namespace Ball.Runtime
             PlayerPrefs.SetFloat("controls.y."+control,Mathf.Clamp(position.y,.08f,MaximumY(control))); PlayerPrefs.Save();
         }
         public static void Reset()
-        { for(int i=0;i<3;i++) Set(i,Sizes[i],Positions[i]); FixedStick=false; SplitOnRelease=false; JoystickSensitivity=50; JoystickResponseSpeed=50; ArrowTurnSpeed=3; AppearanceSettings.MergeAnimationOffset=-10; }
+        { for(int i=0;i<3;i++) Set(i,Sizes[i],Positions[i]); FixedStick=false; SplitOnRelease=false; JoystickSensitivity=0; JoystickResponseSpeed=0; ArrowTurnSpeed=3; AppearanceSettings.MergeAnimationOffset=-10; }
     }
 }

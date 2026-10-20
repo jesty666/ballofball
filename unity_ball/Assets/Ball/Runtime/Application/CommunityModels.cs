@@ -59,7 +59,7 @@ namespace Ball.Runtime
     [Serializable] public sealed class WalletDto {public string currency;public long balance;public RankDto rank;public SeasonDto season;public SeasonRewardDto[] seasonRewards;}
     [Serializable] public sealed class FollowerAckDto { public int acknowledged,unreadFollowers; }
     [Serializable] public sealed class CommunityOverviewDto { public int avatarSkinId; public int following,followers,likes,unreadFollowers; public RankDto rank;public WalletDto wallet; }
-    [Serializable] public sealed class RoomSocialDto { public uint roomGeneration; public int[] mutualSlots; public SporeSlotDto[] sporeSlots; }
+    [Serializable] public sealed class RoomSocialDto { public uint roomGeneration; public string friendLocationGrant; public int[] mutualSlots; public SporeSlotDto[] sporeSlots; }
     [Serializable] public sealed class GlobalRankingPlayerDto
     { public int avatarSkinId;
         public int position;public long rankPoints;

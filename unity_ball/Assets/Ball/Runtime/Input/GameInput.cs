@@ -31,14 +31,15 @@ namespace Ball.Runtime
             feedPressed=pressed;FeedHeld=false;
         }
         public bool KeepLastDirection;
+        public bool ImmediateStopRequested { get; private set; }
         public System.Action Stopped;
         private bool split;
         private V2 persistedDirection;
         private V2 presentationDirection;
         private int polledStickFinger = int.MinValue;
         private int traceBudget = 96;
-        // Read-only render sampling must not consume split edges or advance
-        // the 25 Hz command stream. Released drags retain TouchDirection.
+        // Read-only render sampling must not consume action edges or change
+        // command submission. Released drags retain TouchDirection.
         public V2 PresentationDirection
         {
             get
@@ -70,12 +71,15 @@ namespace Ball.Runtime
         public void QueueSplit() { split = true; }
         public void CancelActions() { FeedHeld=false;feedPressed=false;feedClicks.Clear();split=false; }
         public void Clear() {
-            ResetTouch(); FeedHeld = false;feedPressed=false;feedClicks.Clear(); split = false; polledStickFinger=int.MinValue;
+            ResetTouch(); ImmediateStopRequested=false;FeedHeld = false;feedPressed=false;feedClicks.Clear(); split = false; polledStickFinger=int.MinValue;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             profileCommand=new PlayerCommand(); profileSplit=false;
 #endif
             if(Stopped!=null) Stopped();
         }
+        public bool ConsumeImmediateStopRequest()
+        { bool requested=ImmediateStopRequested;ImmediateStopRequested=false;return requested; }
+        public void RequestImmediateStop() { ImmediateStopRequested=true; }
         public void BeginTouch()
         {
             // UITouchControl keeps the previous movement/arrow target while a
@@ -216,6 +220,7 @@ namespace Ball.Runtime
         public RectTransform Knob;
         public RectTransform Ring;
         private Vector2 center;
+        private Vector2 pressScreenPosition;
         private int pointer = int.MinValue;
         private int blockedPressTouchID = int.MinValue;
         private bool dragging;
@@ -228,6 +233,7 @@ namespace Ball.Runtime
         public bool isTouching { get { return IsTouching; } }
         public bool isDraging { get { return IsDragging; } }
         public int touchID { get { return pointer; } }
+        private void OnEnable() { ControlSettings.ApplyJoystickDragThreshold(); }
         private void Update()
         {
             // Android can drop UI drag callbacks while the floating ring is
@@ -346,6 +352,7 @@ namespace Ball.Runtime
             pointer = pointerId;
             dragging = false;
             tapCandidate = true;
+            pressScreenPosition=position;
             RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform,position,eventCamera,out center);
             if(Ring!=null)
             {
@@ -353,10 +360,18 @@ namespace Ball.Runtime
                 else Ring.anchorMin=Ring.anchorMax=new Vector2(.5f,.5f);
             }
             if(Ring!=null) { Ring.gameObject.SetActive(true); if(!ControlSettings.FixedStick) Ring.anchoredPosition=center; }
+            if(Knob!=null)Knob.anchoredPosition=Vector2.zero;
             UpdateFromScreen(position, eventCamera);
         }
         private void UpdateFromScreen(Vector2 position, Camera eventCamera = null)
         {
+            if(!dragging)
+            {
+                float dragThreshold=ControlSettings.JoystickDragThresholdPixels;
+                if((position-pressScreenPosition).sqrMagnitude<dragThreshold*dragThreshold)return;
+                dragging=true;
+                if(InputSource!=null)InputSource.BeginTouch();
+            }
             Vector2 local;
             RectTransform rect = (RectTransform)transform;
             RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, position, eventCamera, out local);
@@ -370,24 +385,9 @@ namespace Ball.Runtime
             if (Knob != null) Knob.anchoredPosition = local-center;
             Vector2 direction = (local-center) / travel;
             float magnitude = direction.magnitude;
-            // Keep a small, sensitivity-independent tap zone so a light tap
-            // can always issue the centered stop command, including when the
-            // configured sensitivity is very high or the finger jitters.
+            // Keep the native tap/drag phase separate from the normalized
+            // movement vector. Sensitivity changes only screen-space drag start.
             if (magnitude > .12f) tapCandidate = false;
-            // Sensitivity is only the activation dead zone. Once a drag has
-            // crossed it, keep reporting the analog direction all the way
-            // back toward the center; applying the threshold again would
-            // make the live joystick lose control during the return stroke.
-            bool insideActivationDeadZone = magnitude < ControlSettings.TouchDragThreshold;
-            if(!dragging && !insideActivationDeadZone)
-            {
-                dragging=true;
-                if (InputSource != null) InputSource.BeginTouch();
-            }
-            // A fresh press inside the drag threshold is only a pending
-            // gesture. Keep the old movement and arrow until it becomes an
-            // intentional drag; a pending tap is handled on release.
-            if(!dragging) return;
             bool centered = false;
             // qcore exposes no analog 0.56/0.72 cutoff. Touch feeds always
             // use its nullable/target-relative path. As the target moves
@@ -421,9 +421,17 @@ namespace Ball.Runtime
         }
         public void OnClick()
         {
-            if (InputSource != null) InputSource.SetTouchDirection(new V2(),true,true);
+            if (InputSource != null)
+            {
+                InputSource.SetTouchDirection(new V2(),true,true);
+                InputSource.RequestImmediateStop();
+            }
         }
-        public void OnInitializePotentialDrag(PointerEventData data) { data.useDragThreshold=false; }
+        public void OnInitializePotentialDrag(PointerEventData data)
+        {
+            ControlSettings.ApplyJoystickDragThreshold();
+            data.useDragThreshold=true;
+        }
         private void OnDisable() { ResetJoystick(); }
         public void ResetJoystick()
         {

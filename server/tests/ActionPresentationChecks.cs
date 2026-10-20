@@ -19,8 +19,8 @@ internal static class ActionPresentationChecks
             foreach (string action in new[] { "center_stop", "turn_90", "turn_180", "feed_held" })
                 MotionAction(fps, action);
         }
-        SplitMergeAndCamera(); OwnedLateRecovery();
-        Console.WriteLine("ACTION_PRESENTATION_CHECKS PASS real_domain no_op_split centered_stop direction_90_180 held_feed split_merge_birth camera late_owned_recovery");
+        SplitMergeLifecycles(); OwnedLateRecovery();
+        Console.WriteLine("ACTION_PRESENTATION_CHECKS PASS real_domain no_op_split centered_stop direction_90_180 held_feed split_merge_birth late_owned_recovery");
     }
 
     private static void NoOpActions(int fps)
@@ -141,11 +141,10 @@ internal static class ActionPresentationChecks
         return result;
     }
 
-    private static void SplitMergeAndCamera()
+    private static void SplitMergeLifecycles()
     {
         var fixture = new Fixture(800); var presentation = new NetworkPresentation(); var prediction = new NetworkPrediction();
-        V2 camera = new(100, 100), cameraVelocity = new(); float previousTargetX = 100;
-        float peakRawJump = 0, peakCameraJump = 0; int peakBodies = 1, priorBodies = 1, births = 0, merges = 0;
+        int peakBodies = 1, priorBodies = 1, births = 0, merges = 0;
         int[] generations = new int[16];
         // Native main protection for the mass-400 children lasts about
         // 57.6 seconds after this split. The old 45-second fixture could
@@ -166,7 +165,6 @@ internal static class ActionPresentationChecks
             }
             if (!fixture.Scene.Ready) continue;
             presentation.Advance(now);
-            float minX = float.MaxValue, maxX = float.MinValue;
             for (int n = 0; n < 16; n++)
             {
                 var body = fixture.Scene.Bodies[n];
@@ -175,22 +173,11 @@ internal static class ActionPresentationChecks
                 if (generations[n] != body.Generation && presentation.OwnedRenderServerTimeSeconds <= fixture.Scene.ServerTick * .04)
                     Check((point - body.Position).Length < .001, "A new split life inherited an old forward lead");
                 generations[n] = body.Generation;
-                minX = Math.Min(minX, point.X - body.Radius); maxX = Math.Max(maxX, point.X + body.Radius);
             }
-            V2 target = new((minX + maxX) / 2, 100);
-            V2 next = NetworkPresentation.SmoothCamera(camera, target, ref cameraVelocity, 1f / 60);
-            if (now > 1.5 && now < 3)
-            {
-                peakRawJump = Math.Max(peakRawJump, Math.Abs(target.X - previousTargetX));
-                peakCameraJump = Math.Max(peakCameraJump, Math.Abs(next.X - camera.X));
-            }
-            camera = next; previousTargetX = target.X;
         }
         Check(peakBodies == 2 && births == 1 && merges >= 1 && priorBodies == 1,
             $"Real split/merge fixture missed a lifecycle: peak={peakBodies} births={births} merges={merges} final={priorBodies}");
-        Check(peakRawJump > .5 && peakCameraJump < peakRawJump * .5,
-            "Camera retained the immediate enclosing-rectangle jump at a real split");
-        Console.WriteLine($"ACTION_CAMERA realSplitBirths={births} realMerges={merges} rawPeakFrameJump={peakRawJump:F5} followedPeakFrameJump={peakCameraJump:F5}");
+        Console.WriteLine($"ACTION_LIFECYCLES realSplitBirths={births} realMerges={merges}");
     }
 
     private static void OwnedLateRecovery()

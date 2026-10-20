@@ -31,6 +31,10 @@ public sealed class UdpRoomHost : IAsyncDisposable
     public const int DefaultRetryPumpMillis = 10;
     public int RetryPumpMillis { get; }
     private long retryPumps, retryPeerVisits, retryPumpTicks, retryPumpOverruns;
+    private long lastRuntimeLog = Stopwatch.GetTimestamp(), loggedPumps, loggedPumpTicks, loggedOverruns;
+    private double loggedCpuMillis = ReadCpuMillis();
+    private long loggedAllocatedBytes = GC.GetTotalAllocatedBytes();
+    private int loggedGen0 = GC.CollectionCount(0), loggedGen1 = GC.CollectionCount(1), loggedGen2 = GC.CollectionCount(2);
     private readonly long startedAt = Stopwatch.GetTimestamp();
     private readonly double startedCpuMillis = ReadCpuMillis();
     private readonly long startedAllocated = GC.GetTotalAllocatedBytes();
@@ -183,7 +187,7 @@ public sealed class UdpRoomHost : IAsyncDisposable
         catch (Exception error) when (error is InvalidDataException or FormatException or System.Text.Json.JsonException) { return; }
         if (claims.RoomId != hello.RoomId || claims.RoomGeneration != hello.RoomGeneration) return;
         var peer = new UdpPeer(this, room, packet.ConnectionId, remote, hello.Hello.LatestState, hello.Hello.CompactDeltas, hello.Hello.TimedDatagrams, hello.Hello.GapReports,
-            hello.Hello.IndependentControls, hello.Hello.OwnedPrediction, hello.Hello.ActionBirths, hello.Hello.PackedOwnedPhysics, hello.Hello.EnemyBodyIngestions, hello.Hello.MatchFeedback, hello.Hello.TeamLocations, hello.Hello.SocialNotices, hello.Hello.RoomVoice,hello.Hello.VoiceFloorControl,hello.Hello.SpectatorCounts,hello.Hello.FeedClicks,hello.Hello.HeldFeed80);
+            hello.Hello.IndependentControls, hello.Hello.OwnedPrediction, hello.Hello.ActionBirths, hello.Hello.PackedOwnedPhysics, hello.Hello.EnemyBodyIngestions, hello.Hello.MatchFeedback, hello.Hello.TeamLocations, hello.Hello.SocialNotices, hello.Hello.RoomVoice,hello.Hello.VoiceFloorControl,hello.Hello.SpectatorCounts,hello.Hello.FeedClicks,hello.Hello.HeldFeed80, hello.Hello.FriendLocations, hello.Hello.SpectatorCamera);
         peer.RuntimeMetrics.ReceivedDatagram(WireLength(packet));
         peer.RuntimeMetrics.AppReceived(packet.Payload.Length);
         peer.ObserveHandshake(packet);
@@ -255,6 +259,19 @@ public sealed class UdpRoomHost : IAsyncDisposable
                 Interlocked.Add(ref retryPeerVisits, visits);
                 Interlocked.Add(ref retryPumpTicks, elapsed);
                 if (elapsed * 1000.0 / Stopwatch.Frequency > RetryPumpMillis) Interlocked.Increment(ref retryPumpOverruns);
+                long stamp = Stopwatch.GetTimestamp();
+                if (Stopwatch.GetElapsedTime(lastRuntimeLog, stamp).TotalSeconds >= 30)
+                {
+                    long pumps = Interlocked.Read(ref retryPumps), ticks = Interlocked.Read(ref retryPumpTicks), overruns = Interlocked.Read(ref retryPumpOverruns);
+                    logger.LogInformation("udp_runtime peers={Peers} pump_count={Pumps} pump_mean_ms={MeanMs:F3} pump_overruns={Overruns} recoverable_socket_errors_total={SocketErrors} process_cpu_ms={CpuMs:F1} process_alloc_mb={AllocatedMb:F1} gc0={Gc0} gc1={Gc1} gc2={Gc2}",
+                        peers.Count, pumps - loggedPumps, (ticks - loggedPumpTicks) * 1000.0 / Stopwatch.Frequency / Math.Max(1, pumps - loggedPumps),
+                        overruns - loggedOverruns, Interlocked.Read(ref recoverableSocketErrors), ReadCpuMillis() - loggedCpuMillis,
+                        (GC.GetTotalAllocatedBytes() - loggedAllocatedBytes) / (1024d * 1024), GC.CollectionCount(0) - loggedGen0,
+                        GC.CollectionCount(1) - loggedGen1, GC.CollectionCount(2) - loggedGen2);
+                    loggedCpuMillis = ReadCpuMillis(); loggedAllocatedBytes = GC.GetTotalAllocatedBytes();
+                    loggedGen0 = GC.CollectionCount(0); loggedGen1 = GC.CollectionCount(1); loggedGen2 = GC.CollectionCount(2);
+                    lastRuntimeLog = stamp; loggedPumps = pumps; loggedPumpTicks = ticks; loggedOverruns = overruns;
+                }
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -301,7 +318,7 @@ public sealed class UdpRoomHost : IAsyncDisposable
         private int admitted;
         private int peakPendingDatagrams, peakBufferedDatagrams, peakPendingPayloadBytes, peakBufferedPayloadBytes;
         public UdpPeer(UdpRoomHost host, RoomActor room, uint connectionId, IPEndPoint remote, bool latestState = false, bool compactDeltas = false, bool timedDatagrams = false, bool gapReports = false,
-            bool independentControls = false, bool ownedPrediction = false, bool actionBirths = false, bool packedOwnedPhysics = false, bool enemyBodyIngestions = false, bool matchFeedback = false, bool teamLocations = false, bool socialNotices = false, bool roomVoice = false,bool voiceFloor=false,bool spectatorCounts=false,bool feedClicks=false,bool heldFeed80=false)
+            bool independentControls = false, bool ownedPrediction = false, bool actionBirths = false, bool packedOwnedPhysics = false, bool enemyBodyIngestions = false, bool matchFeedback = false, bool teamLocations = false, bool socialNotices = false, bool roomVoice = false,bool voiceFloor=false,bool spectatorCounts=false,bool feedClicks=false,bool heldFeed80=false, bool friendLocations=false, bool spectatorCamera=false)
         { this.host = host; Room = room; ConnectionId = connectionId; Remote = remote;
             SupportsLatestState = latestState;
             SupportsCompactDeltas = compactDeltas;
@@ -314,6 +331,8 @@ public sealed class UdpRoomHost : IAsyncDisposable
             SupportsEnemyBodyIngestions = enemyBodyIngestions && ownedPrediction && independentControls;
             SupportsMatchFeedback = matchFeedback;
             SupportsTeamLocations = teamLocations;
+            SupportsFriendLocations = friendLocations;
+            SupportsSpectatorCamera = spectatorCamera && independentControls;
             SupportsSocialNotices = matchFeedback && socialNotices;
             SupportsRoomVoice = roomVoice;
             SupportsVoiceFloor = roomVoice&&voiceFloor;
@@ -344,6 +363,8 @@ public sealed class UdpRoomHost : IAsyncDisposable
         public bool SupportsEnemyBodyIngestions { get; }
         public bool SupportsMatchFeedback { get; }
         public bool SupportsTeamLocations { get; }
+        public bool SupportsFriendLocations { get; }
+        public bool SupportsSpectatorCamera { get; }
         public bool SupportsSocialNotices { get; }
         public bool SupportsRoomVoice { get; }
         public bool SupportsVoiceFloor { get; }
@@ -561,7 +582,13 @@ public sealed class UdpRoomHost : IAsyncDisposable
             if (Interlocked.Exchange(ref stopped, 1) != 0) return;
             if (reason != "disconnected" && reason != "udp_host_stopped" && reason != "replaced_session" &&
                 reason != "admission_rejected" && reason != "connection_id_collision")
-                host.logger.LogWarning("UDP peer closed: {ConnectionId} {Reason} pending={Pending}", ConnectionId, reason, channel.PendingCount);
+            {
+                int pending, buffered, rtt, rto; long retries;
+                lock (gate) { pending=channel.PendingCount; buffered=channel.BufferedCount;
+                    rtt=channel.SmoothedRttMillis; rto=channel.RetryTimeoutMillis; retries=channel.Retransmissions; }
+                host.logger.LogWarning("udp_peer_closed room={RoomId} peer={Peer} connection={ConnectionId} reason={Reason} pending={Pending} buffered={Buffered} rtt_ms={Rtt} rto_ms={Rto} retries={Retries}",
+                    Room.Spec.RoomId, Id, ConnectionId, reason, pending, buffered, rtt, rto, retries);
+            }
             CloseReason ??= reason; Lifetime.Cancel(); outbound.Writer.TryComplete(); host.Remove(this);
         }
     }

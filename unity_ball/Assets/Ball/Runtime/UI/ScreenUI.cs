@@ -64,6 +64,7 @@ namespace Ball.Runtime
             if(font==null) font=Resources.Load<Font>("Fonts/NotoSansSC-Regular");
             if(font==null) font=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if(EventSystem.current==null) new GameObject("EventSystem",typeof(EventSystem),typeof(StandaloneInputModule));
+            ControlSettings.ApplyJoystickDragThreshold();
         }
         private void Clear(bool background=true)
         {
@@ -334,7 +335,7 @@ namespace Ball.Runtime
         {
             TeamPresentation.Bind(simulation);
             string population="真人 "+humans+(spectators>0?"\n观战人数: "+spectators:"");
-            if(trainingCampHud)clock.text="训练营 · 单机";
+            if(trainingCampHud){clock.text="训练营 · 单机";UpdateTrainingTools();}
             else {int seconds=Mathf.CeilToInt(remaining);clock.text=(seconds/60).ToString("00")+":"+(seconds%60).ToString("00");}
             mass.text="积分: "+Mathf.RoundToInt(playerMass[self]);
             bool dead=playerMass[self]<=0;
@@ -356,9 +357,7 @@ namespace Ball.Runtime
                     bool shown=i<teamCount;
                     SetRankVisible(i,shown); if(!shown) continue;
                     int team=rankingOrder[i];
-                    int members=0;
-                    for(int owner=0;owner<simulation.Config.Players;owner++) if(simulation.Team(owner)==team) members++;
-                    SetRank(i,i+1,TeamPresentation.Name(team)+"("+members+")",team==selfTeam);
+                    SetRank(i,i+1,TeamPresentation.Name(team)+"("+Mathf.RoundToInt(simulation.TeamMass[team])+")",team==selfTeam);
                 }
                 LayoutRanking(teamCount,population);
                 performance.text=Debug.isDebugBuild||AppearanceSettings.ShowPerformance?"FPS: "+Mathf.RoundToInt(fps):"";
@@ -379,7 +378,7 @@ namespace Ball.Runtime
                 bool shown=i<Mathf.Min(10,count)||(i==10&&selfRank>=10);
                 SetRankVisible(i,shown); if(!shown) continue;
                 int owner=rankingOrder[place];
-                SetRank(i,place+1,PlayerIdentity.Name(owner),owner==self);
+                SetRank(i,place+1,PlayerIdentity.Name(owner)+"("+Mathf.RoundToInt(playerMass[owner])+")",owner==self);
             }
             LayoutRanking(Mathf.Min(10,count)+(selfRank>=10?1:0),population);
             performance.text=Debug.isDebugBuild||AppearanceSettings.ShowPerformance?"FPS: "+Mathf.RoundToInt(fps):"";

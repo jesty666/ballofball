@@ -157,7 +157,8 @@ namespace Ball.Runtime
             if(activeRoom==null||roomConnection==null) return;var room=activeRoom;int generation=networkPageGeneration;roomSocialRunning=true;
             try {var data=await business.RoomSocial(room.id,networkLifetime.Token);
                 if(NetworkCurrent(generation)&&activeRoom==room&&data.roomGeneration==room.generation) {
-                    PlayerIdentity.SetMutualSlots(data.mutualSlots);SporeAppearance.SetRoom(data.sporeSlots);}}
+                    PlayerIdentity.SetMutualSlots(data.mutualSlots);SporeAppearance.SetRoom(data.sporeSlots);
+                    roomConnection.SetFriendLocationGrant(data.friendLocationGrant);}}
             catch(Exception) { if(NetworkCurrent(generation)) PlayerIdentity.SetMutualSlots(null); }
             finally {roomSocialRunning=false;}
         }

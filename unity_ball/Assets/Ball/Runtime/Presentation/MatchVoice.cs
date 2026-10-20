@@ -14,6 +14,8 @@ namespace Ball.Runtime
 {
     public static class MatchVoiceSettings
     {
+        public static int InputPercent{get=>Mathf.Clamp(PlayerPrefs.GetInt("audio.voice.input",150),0,200);set{PlayerPrefs.SetInt("audio.voice.input",Mathf.Clamp(value,0,200));PlayerPrefs.Save();}}
+        public static int OutputPercent{get=>Mathf.Clamp(PlayerPrefs.GetInt("audio.voice.output",150),0,200);set{PlayerPrefs.SetInt("audio.voice.output",Mathf.Clamp(value,0,200));PlayerPrefs.Save();}}
         public static bool ReceiveEnabled{get{return PlayerPrefs.GetInt("audio.voice",1)!=0;}set{PlayerPrefs.SetInt("audio.voice",value?1:0);PlayerPrefs.Save();}}
     }
     // Microphone access only follows a button click. No audio is recorded to
@@ -31,8 +33,10 @@ namespace Ball.Runtime
         private bool disposed,foreground,uploading,encoding,downloading,permissionPending,permissionGranted,claiming,playbackNotice;
         private string leaseId;
         private double permissionDeadline,recordBegan,messageUntil;
-        private AudioClip microphone,playing;
-        private string microphoneDevice;
+        private VoiceCapture microphone;
+        private AudioClip playing;
+        private float[] playingSamples;
+        private int playbackPercent=-1;
         private readonly Queue<(float[] Samples,string Name,long Arrived)> playback=new Queue<(float[],string,long)>();
         private double receiveAfter;
         public int PlayedClips{get;private set;}
@@ -42,12 +46,13 @@ namespace Ball.Runtime
         public MatchVoice(ScreenUI ui)
         {
             this.ui=ui;root=new GameObject("MatchVoicePlayback");source=root.AddComponent<AudioSource>();source.playOnAwake=false;source.loop=false;
-            source.spatialBlend=0;source.priority=64;source.volume=.85f;source.ignoreListenerPause=false;source.ignoreListenerVolume=false;
+            source.spatialBlend=0;source.priority=64;source.volume=1f;source.ignoreListenerPause=false;source.ignoreListenerVolume=false;
         }
         private bool Current(int stamp)=>!disposed&&stamp==version&&foreground&&connection!=null&&connection.IsConnected&&connection.Failure==null;
         public void Tick(RoomConnection current,bool active)
         {
             if(disposed)return;
+            ApplyPlaybackVolume();
             if(!active){if(foreground)Suspend();return;}
             if(!ReferenceEquals(current,connection)||current!=null&&current.Scene.SessionGeneration!=session)
             {
@@ -74,19 +79,19 @@ namespace Ball.Runtime
                 else if(permissionGranted){permissionPending=false;permissionGranted=false;BeginRecording();}
             }
             if(microphone!=null&&Now-recordBegan>=5)FinishRecording();
-            else if(microphone!=null&&Now-recordBegan>=.5&&Now-recordBegan<4.8&&!Microphone.IsRecording(microphoneDevice))
+            else if(microphone!=null&&Now-recordBegan>=.5&&Now-recordBegan<4.8&&!microphone.IsRunning)
             {StopMicrophone();ReleaseFloor();Message("录音中断，请再试一次");}
             if(!MatchVoiceSettings.ReceiveEnabled||microphone!=null)
             {receiveAfter=Now;current.Voice.DiscardNotices();StopPlayback();}
             else
             {
-                if(playing!=null&&!source.isPlaying){UnityEngine.Object.Destroy(playing);playing=null;ClearPlaybackNotice();}
+                if(playing!=null&&!source.isPlaying){UnityEngine.Object.Destroy(playing);playing=null;playingSamples=null;ClearPlaybackNotice();}
                 if(playing==null&&playback.Count>0)
                 {
                     var next=playback.Dequeue();
                     if((Stopwatch.GetTimestamp()-next.Arrived)/(double)Stopwatch.Frequency<20)
                     {
-                        playing=AudioClip.Create("Room voice",next.Samples.Length,1,VoiceClipFormat.SampleRate,false);playing.SetData(next.Samples,0);
+                        playing=AudioClip.Create("Room voice",next.Samples.Length,1,VoiceClipFormat.SampleRate,false);playingSamples=next.Samples;playbackPercent=-1;ApplyPlaybackVolume();
                         source.clip=playing;source.Play();PlayedClips++;
                         playbackNotice=true;messageUntil=0;ui.MatchVoicePlayback(next.Name);
                     }
@@ -146,9 +151,8 @@ namespace Ball.Runtime
             {
                 await Request("POST",endpoint+"/floor",Array.Empty<byte>(),leaseId,token);
                 if(!Current(stamp))return;
-                if(Microphone.devices.Length==0){Message("没有检测到可用麦克风");return;}
-                StopPlayback();receiveAfter=Now;connection.Voice.DiscardNotices();microphoneDevice=null;
-                microphone=Microphone.Start(microphoneDevice,false,5,VoiceClipFormat.SampleRate);
+                StopPlayback();receiveAfter=Now;connection.Voice.DiscardNotices();
+                microphone=VoiceCapture.Start();
                 if(microphone==null){Message("麦克风暂时无法使用");return;}
                 recordBegan=Now;Message("你正在说话（5）",5,true);UpdateUi();
             }
@@ -159,26 +163,22 @@ namespace Ball.Runtime
         private void FinishRecording()
         {
             if(microphone==null)return;
-            AudioClip clip=microphone;microphone=null;
+            VoiceCapture capture=microphone;microphone=null;
             try
             {
-                int frames=Microphone.GetPosition(microphoneDevice);
-                if(frames<=0&&Now-recordBegan>=4.8)frames=clip.samples;
-                frames=Math.Min(frames,clip.samples);Microphone.End(microphoneDevice);
-                if(frames<clip.frequency/5){Message("录音太短，请再试一次");return;}
-                var samples=new float[frames*clip.channels];
-                if(!clip.GetData(samples,0)){Message("无法读取录音，请再试一次");return;}
-                Send(samples,clip.channels,clip.frequency);
+                var samples=capture.Read(Now-recordBegan>=4.8);
+                if(samples.Length<capture.Frequency*capture.Channels/5){Message("录音太短，请再试一次");return;}
+                Send(samples,capture.Channels,capture.Frequency);
             }
             catch(Exception){Message("录音未发送，请再试一次");}
-            finally{Microphone.End(microphoneDevice);UnityEngine.Object.Destroy(clip);receiveAfter=Now;connection?.Voice.DiscardNotices();if(!encoding&&!uploading)ReleaseFloor();UpdateUi();}
+            finally{capture.Dispose();receiveAfter=Now;connection?.Voice.DiscardNotices();if(!encoding&&!uploading)ReleaseFloor();UpdateUi();}
         }
         private async void Send(float[] samples,int channels,int frequency)
         {
-            int stamp=version;var token=context.Token;encoding=true;UpdateUi();
+            int stamp=version;var token=context.Token;float gain=MatchVoiceSettings.InputPercent/100f;encoding=true;UpdateUi();
             try
             {
-                byte[] encoded=await Task.Run(()=>VoiceCodec.Encode(samples,channels,frequency,token),token);
+                byte[] encoded=await Task.Run(()=>VoiceCodec.Encode(VoiceSignal.PrepareInput(samples,channels,frequency,gain,token),channels,frequency,token),token);
                 if(!Current(stamp))return;encoding=false;uploading=true;UpdateUi();
                 await Request("POST",endpoint,encoded,Guid.NewGuid().ToString("N"),token);
                 if(Current(stamp))
@@ -243,9 +243,15 @@ namespace Ball.Runtime
             try{using(var timeout=new CancellationTokenSource(3000))await Request("DELETE",url,null,id,timeout.Token,access);}
             catch(Exception){/* Bounded server lease/disconnect cleanup is the fallback. */}
         }
-        private void StopMicrophone(){if(microphone!=null){Microphone.End(microphoneDevice);UnityEngine.Object.Destroy(microphone);microphone=null;}}
+        private void StopMicrophone(){if(microphone!=null){try{microphone.Dispose();}finally{microphone=null;}}}
+        private void ApplyPlaybackVolume()
+        {
+            int percent=MatchVoiceSettings.OutputPercent;
+            if(playing==null||playingSamples==null||playbackPercent==percent)return;
+            playing.SetData(VoiceSignal.Playback(playingSamples,percent/100f),0);playbackPercent=percent;
+        }
         private void ClearPlaybackNotice(){if(!playbackNotice)return;playbackNotice=false;ui.MatchVoiceNotice(null);}
-        private void StopPlayback(){if(source!=null){source.Stop();source.clip=null;}if(playing!=null)UnityEngine.Object.Destroy(playing);playing=null;playback.Clear();ClearPlaybackNotice();}
+        private void StopPlayback(){if(source!=null){source.Stop();source.clip=null;}if(playing!=null)UnityEngine.Object.Destroy(playing);playing=null;playingSamples=null;playback.Clear();ClearPlaybackNotice();}
         public void Suspend()
         {
             if(disposed)return;

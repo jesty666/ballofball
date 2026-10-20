@@ -8,35 +8,57 @@ namespace Ball.Runtime
         private Mesh directionMesh;
         private int directionOwner=-1;
         private V2 controlDirection;
-        private V2 targetControlDirection;
-        private bool directionSmoothing;
+        private V2[] movementAxes;
+        private int[] movementGenerations,movementSpawns;
+        private bool[] movementNearTarget;
         public int VisibleMovementIndicators{get;private set;}
 
         public void SetMovementIndicator(int owner,V2 direction)
         {
             if(float.IsNaN(direction.X)||float.IsInfinity(direction.X)||float.IsNaN(direction.Y)||float.IsInfinity(direction.Y))direction=new V2();
             V2 next=direction.LengthSquared>1?direction.Normalized:direction;
-            if(owner<0||next.LengthSquared<=.000001f)
-            {directionMesh?.Clear();VisibleMovementIndicators=0;controlDirection=new V2();targetControlDirection=new V2();directionSmoothing=false;}
-            if(owner!=directionOwner||controlDirection.LengthSquared<=.000001f)
-            {controlDirection=next;directionSmoothing=false;}
-            else directionSmoothing=true;
-            directionOwner=owner;targetControlDirection=next;
+            if(owner!=directionOwner||owner<0||next.LengthSquared<=.000001f)
+            {
+                directionMesh?.Clear();VisibleMovementIndicators=0;
+                if(movementAxes!=null)System.Array.Clear(movementAxes,0,movementAxes.Length);
+            }
+            // Preserve the stick magnitude. Rotation belongs to each rendered
+            // arrow, never to the shared target used to derive its direction.
+            directionOwner=owner;controlDirection=next;
+        }
+        private V2 StableMovementAxis(int slot,V2 toward)
+        {
+            Body body=presentedBodies[slot];
+            bool fresh=movementAxes[slot].LengthSquared<.000001f||movementGenerations[slot]!=body.Generation||movementSpawns[slot]!=presentedSpawnVersions[slot];
+            float distance=toward.Length;
+            float nearThreshold=fresh||!movementNearTarget[slot] ? .05f : .10f;
+            bool near=distance<nearThreshold;
+            V2 desired;
+            if(near)
+                desired=!fresh?movementAxes[slot]:body.LastVelocity.LengthSquared>.000001f?body.LastVelocity.Normalized:controlDirection.Normalized;
+            else desired=toward.Normalized;
+            V2 axis=desired;
+            if(!fresh)
+            {
+                float from=Mathf.Atan2(movementAxes[slot].Y,movementAxes[slot].X)*Mathf.Rad2Deg;
+                float to=Mathf.Atan2(desired.Y,desired.X)*Mathf.Rad2Deg;
+                float dt=Mathf.Max(0,Time.unscaledDeltaTime),ratio=ControlSettings.ArrowRotateRatio;
+                float step=Mathf.DeltaAngle(from,to)*(1-Mathf.Exp(-dt*ratio));
+                // A geometry crossover cannot flip an arrow in one frame.
+                float angle=from+Mathf.Clamp(step,-540*ratio/10*dt,540*ratio/10*dt);
+                float radians=angle*Mathf.Deg2Rad;axis=new V2(Mathf.Cos(radians),Mathf.Sin(radians));
+            }
+            movementAxes[slot]=axis;movementNearTarget[slot]=near;
+            movementGenerations[slot]=body.Generation;movementSpawns[slot]=presentedSpawnVersions[slot];
+            return axis;
         }
         private void RenderMovementIndicators(int observed)
         {
             Clear();VisibleMovementIndicators=0;
-            if(directionSmoothing&&targetControlDirection.LengthSquared>.000001f&&controlDirection.LengthSquared>.000001f)
+            if(movementAxes==null||movementAxes.Length!=presentedBodies.Length)
             {
-                float from=Mathf.Atan2(controlDirection.Y,controlDirection.X)*Mathf.Rad2Deg;
-                float to=Mathf.Atan2(targetControlDirection.Y,targetControlDirection.X)*Mathf.Rad2Deg;
-                // BallArrow uses a per-frame rotate ratio (default 10), not
-                // a fixed degrees-per-second speed.
-                float blend=Mathf.Clamp01(Time.unscaledDeltaTime*ControlSettings.ArrowRotateRatio);
-                float angle=Mathf.LerpAngle(from,to,blend);
-                float radians=angle*Mathf.Deg2Rad;
-                controlDirection=new V2(Mathf.Cos(radians),Mathf.Sin(radians));
-                if(Mathf.Abs(Mathf.DeltaAngle(angle,to))<.1f){controlDirection=targetControlDirection;directionSmoothing=false;}
+                movementAxes=new V2[presentedBodies.Length];movementGenerations=new int[presentedBodies.Length];
+                movementSpawns=new int[presentedBodies.Length];movementNearTarget=new bool[presentedBodies.Length];
             }
             if(observed==directionOwner&&controlDirection.LengthSquared>.000001f)
             {
@@ -44,24 +66,24 @@ namespace Ball.Runtime
                 bool alive=false;
                 for(int i=observed*16;i<(observed+1)*16;i++)if(presentedBodies[i].Active)
                 {
-                    V2 p=positions[i];float r=radii[i];alive=true;
+                    V2 p=positions[i];float r=presentedBodies[i].Radius;alive=true;
                     left=Mathf.Min(left,p.X-r);right=Mathf.Max(right,p.X+r);bottom=Mathf.Min(bottom,p.Y-r);top=Mathf.Max(top,p.Y+r);
                 }
                 if(alive)
                 {
-                    // Match the shared target of the stick, using the same
-                    // presented cells as the camera instead of delayed packets.
-                    float extent=Mathf.Max((right-left)*.375f,(top-bottom)*.5f);
-                    float view=Mathf.Clamp(extent*Mathf.Max(8/Mathf.Sqrt(Mathf.Max(extent,.001f)),1.5f),10,100);
-                    V2 target=new V2((left+right)*.5f,(bottom+top)*.5f)+controlDirection*view;
+                    // Identical formula and physical radii to the simulation;
+                    // animated visible size never shifts the aim target.
+                    V2 target=MovementTargetRules.FromBounds(left,right,bottom,top,controlDirection);
                     float pixelsPerUnit=Mathf.Max(1,Camera.pixelHeight)/Mathf.Max(.001f,2*Camera.orthographicSize);
                     float screenScale=Mathf.Max(1,Camera.pixelHeight)/720f;
                     for(int i=observed*16;i<(observed+1)*16;i++)if(drawnBodies[i])
                     {
                         V2 point=positions[i],toward=target-point;float radius=radii[i],diameter=radius*2*pixelsPerUnit;
-                        if(diameter<10*screenScale||toward.LengthSquared<.01f)continue;
-                        V2 axis=toward.Normalized,side=new V2(-axis.Y,axis.X);
-                        float length=Mathf.Clamp(diameter*.18f,7*screenScale,34*screenScale)/pixelsPerUnit;
+                        if(diameter<10*screenScale)continue;
+                        V2 axis=StableMovementAxis(i,toward),side=new V2(-axis.Y,axis.X);
+                        // Keep arrow length proportional to the rendered body. The old
+                        // 34px ceiling made arrows shrink visually on large balls.
+                        float length=Mathf.Max(diameter*.18f,7*screenScale)/pixelsPerUnit;
                         float gap=3*screenScale/pixelsPerUnit;
                         V2 start=point+axis*(radius+gap),tip=start+axis*length;
                         // A broad curved tail follows the round silhouette;

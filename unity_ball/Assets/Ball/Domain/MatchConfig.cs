@@ -17,6 +17,7 @@ namespace Ball.Domain
         private readonly int[] teamIds;
         public readonly float Duration, WorldSize, PlayerStartMass;
         public readonly bool UniformStartMass;
+        public readonly bool TrainingTargets;
         public readonly bool FeedStopsAtBoundary;
         public readonly bool HumanTeammateSupport;
         public readonly bool HumanSupportGrowthCycle;
@@ -32,7 +33,7 @@ namespace Ball.Domain
         // Old room/checkpoint and diagnostic images used sixty slots. New
         // game admission is capped at MaxFreePlayers by the room registry.
         public const int MaxLegacyFreePlayers = 60;
-        public MatchConfig(GameMode mode, int seed = 1973, float duration = 900, int players = 40, int foodCount = -1, float playerStartMass = 100, int[] teamIds = null, SceneRoster sceneRoster = null, bool uniformStartMass = false, bool allowLegacyTeamCapacity = false, int respawnProtectionSeconds = 3, bool feedStopsAtBoundary = true, bool humanTeammateSupport = true, bool humanSupportGrowthCycle = true, bool independentBotTeams = true, int minimumViruses = -1, BotDifficulty aiDifficulty = BotDifficulty.Legacy, bool dynamicFeedExpansion = true)
+        public MatchConfig(GameMode mode, int seed = 1973, float duration = 900, int players = 40, int foodCount = -1, float playerStartMass = 100, int[] teamIds = null, SceneRoster sceneRoster = null, bool uniformStartMass = false, bool allowLegacyTeamCapacity = false, int respawnProtectionSeconds = 3, bool feedStopsAtBoundary = true, bool humanTeammateSupport = true, bool humanSupportGrowthCycle = true, bool independentBotTeams = true, int minimumViruses = -1, BotDifficulty aiDifficulty = BotDifficulty.Legacy, bool dynamicFeedExpansion = true, bool trainingTargets = false)
         {
             if(foodCount==-1)foodCount=mode==GameMode.Teams?3400:mode==GameMode.Free?3000:2850;
             if(minimumViruses==-1)minimumViruses=mode==GameMode.Teams?18:mode==GameMode.Free?14:8;
@@ -41,6 +42,8 @@ namespace Ball.Domain
             if (aiDifficulty<BotDifficulty.Legacy||aiDifficulty>BotDifficulty.High||(mode!=GameMode.Teams&&aiDifficulty!=BotDifficulty.Legacy)||minimumViruses < 0 || minimumViruses > 64 || (respawnProtectionSeconds != 2 && respawnProtectionSeconds != 3) || duration <= 0 || players < 1 || players > 64 || (mode == GameMode.Free && players > MaxLegacyFreePlayers) ||
                 (mode == GameMode.Teams && (players < 2 || players > teamLimit * TeamRules.MaxMembersPerTeam)) || foodCount < 0 || foodCount > 10000 || playerStartMass < 1 || playerStartMass > 30000)
                 throw new ArgumentOutOfRangeException();
+            if(trainingTargets&&(mode!=GameMode.Practice||players!=6||sceneRoster!=null))throw new ArgumentException("Training targets require a local practice configuration");
+            TrainingTargets=trainingTargets;
             Mode = mode; Seed = seed; Duration = duration;
             Players = mode == GameMode.Practice ? Math.Min(players, 6) : players;
             SceneRoster = sceneRoster;

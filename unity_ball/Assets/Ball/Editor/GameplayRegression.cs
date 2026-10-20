@@ -401,12 +401,16 @@ namespace Ball.Editor
                         {
                             sim.SpawnVersions[0]++;
                             renderer.Render(sim,1,.02f);
+                            float beforeSplit=renderer.Camera.orthographicSize;
                             sim.Bodies[1]=sim.Bodies[0];
                             sim.Bodies[1].Position=sim.Bodies[1].Previous=new V2(220,70);
                             sim.Bodies[1].Generation++;
                             renderer.Render(sim,1,.02f);
+                            Check(Mathf.Abs(renderer.Camera.orthographicSize-beforeSplit)<2,
+                                "An immediate split bypassed the respawn zoom transition");
+                            for(int i=0;i<100;i++)renderer.Render(sim,1,.02f);
                             Check(Mathf.Abs(renderer.Camera.transform.position.y-70)+BodyVisualState.DisplayRadius(sim.Bodies[1].Mass)
-                                <=renderer.Camera.orthographicSize+.001f,"Local respawn easing clipped an immediate split");
+                                <=renderer.Camera.orthographicSize+.001f,"Respawn zoom did not settle on the new split bounds");
                         }
                         Debug.Log("BALL_RESPAWN_CAMERA smooth="+smooth+" food_rebuilds="+(renderer.FoodMeshRebuilds-rebuilds));
                     }

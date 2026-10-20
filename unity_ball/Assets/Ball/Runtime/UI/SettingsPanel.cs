@@ -202,7 +202,7 @@ namespace Ball.Runtime
             const float firstRow=182,step=60;
             Options("轮盘模式",firstRow,new[]{"浮动","固定"},ControlSettings.FixedStick?1:0,i=>ControlSettings.FixedStick=i==1,54);
             SliderOption("摇杆灵敏度",firstRow-step,ControlSettings.JoystickSensitivity,0,100,v=>ControlSettings.JoystickSensitivity=Mathf.RoundToInt(v),true);
-            SliderOption("摇杆响应速度",firstRow-step*2,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
+            SliderOption("摇杆延迟",firstRow-step*2,ControlSettings.JoystickResponseSpeed,0,100,v=>ControlSettings.JoystickResponseSpeed=Mathf.RoundToInt(v),true);
             Options("分身触发方式",firstRow-step*3,new[]{"按下分身","按下后抬起分身"},ControlSettings.SplitOnRelease?1:0,i=>ControlSettings.SplitOnRelease=i==1,54,270);
             SliderOption("箭头转向速度",firstRow-step*4,ControlSettings.ArrowTurnSpeed,1,5,v=>ControlSettings.ArrowTurnSpeed=Mathf.RoundToInt(v));
             SliderOption("合球动画",firstRow-step*5,AppearanceSettings.MergeAnimationOffset,-10,10,v=>AppearanceSettings.MergeAnimationOffset=Mathf.RoundToInt(v));
@@ -250,9 +250,13 @@ namespace Ball.Runtime
         private void ShowAudio()
         {
             SelectTab(audioTab);
-            Options("背景音乐",150,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.music",1),i=>{ PlayerPrefs.SetInt("audio.music",i); PlayerPrefs.Save(); });
-            Options("游戏音效",50,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.effects",1),i=>{ PlayerPrefs.SetInt("audio.effects",i); PlayerPrefs.Save(); });
-            Options("局内语音",-50,new[]{"关闭","开启"},MatchVoiceSettings.ReceiveEnabled?1:0,i=>MatchVoiceSettings.ReceiveEnabled=i==1);
+            Options("背景音乐",180,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.music",1),i=>{ PlayerPrefs.SetInt("audio.music",i); PlayerPrefs.Save(); },62);
+            Options("游戏音效",110,new[]{"关闭","开启"},PlayerPrefs.GetInt("audio.effects",1),i=>{ PlayerPrefs.SetInt("audio.effects",i); PlayerPrefs.Save(); },62);
+            Options("局内语音",40,new[]{"关闭","开启"},MatchVoiceSettings.ReceiveEnabled?1:0,i=>MatchVoiceSettings.ReceiveEnabled=i==1,62);
+            SliderOption("麦克风输入",-30,MatchVoiceSettings.InputPercent,0,200,v=>MatchVoiceSettings.InputPercent=Mathf.RoundToInt(v),true);
+            SliderOption("语音播放音量",-100,MatchVoiceSettings.OutputPercent,0,200,v=>MatchVoiceSettings.OutputPercent=Mathf.RoundToInt(v),true);
+            var note=TextAt(content,"录音时自动静音游戏音效，减少外放串音；建议佩戴耳机",new Vector2(0,-175),new Vector2(970,48),19);
+            note.alignment=TextAnchor.MiddleCenter;
         }
         private void ShowOther()
         {

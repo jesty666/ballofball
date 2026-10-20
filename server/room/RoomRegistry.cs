@@ -7,6 +7,7 @@ namespace Ball.RoomServer;
 public sealed class RoomRegistry : IAsyncDisposable
 {
     private readonly ILoggerFactory logs;
+    private readonly Admission? locationAdmission;
     private readonly ConcurrentDictionary<string, RoomActor> rooms = new();
     private readonly object provisionLock = new();
     private readonly bool ownsStore;
@@ -18,9 +19,9 @@ public sealed class RoomRegistry : IAsyncDisposable
     private readonly Dictionary<string, Closing> closing = new(StringComparer.Ordinal);
 
     public RoomRegistry(ILoggerFactory logs, RoomCheckpointStore? suppliedStore = null,
-        TimeProvider? timeProvider = null, RoomCreationPermitStore? suppliedPermits = null)
+        TimeProvider? timeProvider = null, RoomCreationPermitStore? suppliedPermits = null, Admission? locationAdmission = null)
     {
-        this.logs = logs;
+        this.logs = logs; this.locationAdmission = locationAdmission;
         ownsStore = suppliedStore is null;
         checkpoints = suppliedStore ??
             new RoomCheckpointStore(Path.Combine(Path.GetTempPath(), "ball-room-checkpoints-" + Guid.NewGuid().ToString("N")));
@@ -33,7 +34,7 @@ public sealed class RoomRegistry : IAsyncDisposable
             try
             {
                 var room = new RoomActor(envelope.Spec, logs.CreateLogger<RoomActor>(), checkpoints, envelope.Checkpoint,
-                    envelope.Admission, clock);
+                    envelope.Admission, clock, locationAdmission: locationAdmission);
                 rooms[envelope.Spec.RoomId] = room;
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or JsonException or IOException or UnauthorizedAccessException)
@@ -127,7 +128,7 @@ public sealed class RoomRegistry : IAsyncDisposable
             }
             if (rooms.Count >= 8) throw new InvalidOperationException("Room host is at capacity");
             permits.Consume(spec, request.Permit);
-            var room = new RoomActor(spec, logs.CreateLogger<RoomActor>(), checkpoints, timeProvider: clock);
+            var room = new RoomActor(spec, logs.CreateLogger<RoomActor>(), checkpoints, timeProvider: clock, locationAdmission: locationAdmission);
             rooms[spec.RoomId] = room; return room;
         }
     }
