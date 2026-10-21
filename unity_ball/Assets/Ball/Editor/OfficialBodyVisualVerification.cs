@@ -32,12 +32,13 @@ namespace Ball.Editor
                 Check(AppearanceSettings.MergeAnimationOffset==0,"Fresh animation setting must be zero");
                 VerifyGoldenCurves();
                 VerifyRetargetAndThreshold();
+                VerifyMultiFragmentFeedRadius();
                 VerifyRenderer();
                 VerifyRendererClock();
                 VerifyOwnedClockMigration();
                 VerifyLatestNetworkRenderer();
                 VerifyBatchedNetworkScores();
-                Debug.Log("OFFICIAL_BODY_VISUAL_VERIFICATION PASS fixed_deadline coefficient_offset retarget threshold immediate_removal camera_independence absolute_game_clock low_fps skipped_render owned_clock_migration batched_score_events intermediate_snap score_event_lifecycle");
+                Debug.Log("OFFICIAL_BODY_VISUAL_VERIFICATION PASS fixed_deadline coefficient_offset retarget threshold multi_fragment_feed_radius immediate_removal camera_independence absolute_game_clock low_fps skipped_render owned_clock_migration batched_score_events intermediate_snap score_event_lifecycle");
             }
             catch(Exception error)
             {
@@ -112,6 +113,52 @@ namespace Ball.Editor
             Near(state.Advance(1,1004,0,.025f),6.44f,"Subpixel radius change must be immediate");
             Near(state.Advance(1,1016,0,.025f),6.440016f,"A larger radius change must animate");
             Near(state.Advance(2,50,0,.025f),BodyVisualState.DisplayRadius(50),"A new life must not inherit radius animation");
+        }
+
+        private static void VerifyMultiFragmentFeedRadius()
+        {
+            var single=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,minimumViruses:0,playerStartMass:4000));
+            var singleRenderer=new WorldRenderer();
+            try
+            {
+                singleRenderer.RenderAtGameTime(single,1,1f/60,0);
+                float singleBefore=BodyVisualState.DisplayRadius(single.Bodies[0].Mass);
+                float singleTarget=BodyVisualState.DisplayRadius(single.Bodies[0].Mass-14);
+                float singleThreshold=singleRenderer.Camera.orthographicSize*.00125f;
+                Check(Mathf.Abs(singleBefore-singleTarget)<singleThreshold,
+                    "Single-fragment feed fixture must remain below the ordinary snap threshold");
+                single.Bodies[0].Mass-=14;
+                singleRenderer.RenderAtGameTime(single,1,1f/60,.04f);
+                NetworkPresentation.BodyPresentationSample sample;float radius;
+                Check(singleRenderer.TryGetBodyVisual(0,out sample,out radius),"Single-fragment feed body missing");
+                Near(radius,singleTarget,"Single-fragment subpixel feed must retain the ordinary snap behavior");
+            }
+            finally { singleRenderer.Dispose(); }
+
+            var split=new MatchSimulation(new MatchConfig(GameMode.Practice,players:1,foodCount:0,minimumViruses:0,playerStartMass:8000));
+            split.Step(new PlayerCommand{Direction=new V2(1,0)});
+            split.Step(new PlayerCommand{Direction=new V2(1,0),Split=true});
+            Check(split.Bodies[0].Active&&split.Bodies[1].Active&&
+                Mathf.Abs(split.Bodies[0].Mass-4000)<.001f&&Mathf.Abs(split.Bodies[1].Mass-4000)<.001f,
+                "Double-fragment fixture must use the actual split path");
+            var splitRenderer=new WorldRenderer();
+            try
+            {
+                NetworkPresentation.BodyPresentationSample sample;float radius;
+                splitRenderer.RenderAtGameTime(split,1,1f/60,0);
+                float before=BodyVisualState.DisplayRadius(split.Bodies[0].Mass);
+                float target=BodyVisualState.DisplayRadius(split.Bodies[0].Mass-14);
+                float threshold=splitRenderer.Camera.orthographicSize*.00125f;
+                Check(Mathf.Abs(before-target)<threshold&&Mathf.Abs(before-target)>threshold*.5f,
+                    "Double-fragment feed fixture must cross the aggregate snap budget");
+                split.Bodies[0].Mass-=14;split.Bodies[1].Mass-=14;
+                splitRenderer.RenderAtGameTime(split,1,1f/60,.04f);
+                Check(splitRenderer.TryGetBodyVisual(0,out sample,out radius),"First split feed body missing");
+                Near(radius,before,"First fragment feed must animate when two subpixel changes would otherwise accumulate");
+                Check(splitRenderer.TryGetBodyVisual(1,out sample,out radius),"Second split feed body missing");
+                Near(radius,before,"Second fragment feed must animate when two subpixel changes would otherwise accumulate");
+            }
+            finally { splitRenderer.Dispose(); }
         }
 
         private static void VerifyRenderer()

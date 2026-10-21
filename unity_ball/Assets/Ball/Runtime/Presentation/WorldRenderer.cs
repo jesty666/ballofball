@@ -485,7 +485,6 @@ namespace Ball.Runtime
                 System.Array.Clear(receivedBodyEpochs,0,receivedBodyEpochs.Length);
                 bodyVisualPresentation=presentation;
             }
-            float threshold=Camera.orthographicSize*.00125f;
             for(int i=0;i<scene.Bodies.Length;i++)
             {
                 NetworkPresentation.BodyPresentationSample sample;
@@ -493,11 +492,32 @@ namespace Ball.Runtime
                 { receivedBodyEpochs[i]=0;continue; }
                 if(receivedBodyEpochs[i]!=sample.Epoch)visualStates[i]=new BodyVisualState();
                 receivedBodyEpochs[i]=sample.Epoch;
+                int fragmentCount=sample.Owner==scene.ControlledSlot
+                    ?ActiveFragmentCount(scene,sample.Owner,null):1;
                 // Each verified score is received in order. Interpolation is
                 // deferred until Render, including when a batch returns to its
                 // initial score or an intermediate score snaps immediately.
-                visualStates[i].ReceiveAt((ulong)(uint)sample.LifeGeneration,sample.Mass,gameTime,threshold);
+                visualStates[i].ReceiveAt((ulong)(uint)sample.LifeGeneration,sample.Mass,gameTime,
+                    RadiusAnimationThreshold(Camera.orthographicSize,fragmentCount));
             }
+        }
+
+        private static float RadiusAnimationThreshold(float cameraSize,int fragmentCount)
+        { return cameraSize*.00125f/Mathf.Max(1,fragmentCount); }
+
+        private static int ActiveFragmentCount(IMatchReadModel simulation,int owner,NetworkPrediction prediction)
+        {
+            if(owner<0||owner>=simulation.Config.Players)return 1;
+            int start=owner*MatchConfig.MaxFragments,count=0;
+            for(int i=start;i<start+MatchConfig.MaxFragments;i++)
+            {
+                Body body;
+                bool active=prediction!=null&&prediction.Owned.ControlsSlot(i)
+                    ?prediction.Owned.TryBodySample(i,out body)
+                    :simulation.Bodies[i].Active;
+                if(active)count++;
+            }
+            return count;
         }
 
         private void EnsureBodyStorage(int count)
@@ -529,11 +549,13 @@ namespace Ball.Runtime
             float radiusDelta=threeDimensional?delta:animationDelta;
             if(prediction!=null) prediction.Advance(delta);
             EnsureBodyStorage(simulation.Bodies.Length);
+            var replicatedScene=simulation as ReplicatedScene;
+            bool controlledOwner=replicatedScene==null||owner==replicatedScene.ControlledSlot;
+            int ownedFragmentCount=controlledOwner?ActiveFragmentCount(simulation,owner,prediction):1;
             int bodyCount=0;
             System.Array.Copy(visualStates,owner*16,previousOwnedVisualStates,0,16);
             System.Array.Copy(renderedStableIdentities,owner*16,previousOwnedStableIdentities,0,16);
             bool offlineSpawned=spawnVersion!=simulation.SpawnVersions[owner]||!playerWasAlive;
-            float minimumAnimatedRadiusChange=Camera.orthographicSize*.00125f;
             for(int i=0;i<simulation.Bodies.Length;i++)
             {
                 drawnBodies[i]=false;
@@ -607,6 +629,9 @@ namespace Ball.Runtime
                     for(int old=0;old<16;old++) if(previousOwnedStableIdentities[old]==renderedStableIdentities[i])
                     { visualStates[i]=previousOwnedVisualStates[old]; break; }
                 }
+                float minimumAnimatedRadiusChange=Camera.orthographicSize*.00125f;
+                if(!threeDimensional&&controlledOwner&&body.Owner==owner&&ownedFragmentCount>1)
+                    minimumAnimatedRadiusChange=RadiusAnimationThreshold(Camera.orthographicSize,ownedFragmentCount);
                 ulong visualIdentity=renderedStableIdentities[i]!=0?renderedStableIdentities[i]:(ulong)(uint)body.Generation;
                 radii[i]=useGameTime&&!threeDimensional
                     ?visualStates[i].AdvanceAt(visualIdentity,body.Mass,gameTime,minimumAnimatedRadiusChange)
