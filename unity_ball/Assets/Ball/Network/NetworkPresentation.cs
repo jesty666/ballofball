@@ -55,7 +55,6 @@ namespace Ball.Network
         {
             public V2 NetPosition, Current;
             public uint Epoch;
-            public double Extrapolated;
         }
         private readonly Snapshot[] snapshots = new Snapshot[SnapshotCapacity];
         private Snapshot feedPast, feedFuture;
@@ -98,7 +97,9 @@ namespace Ball.Network
         // initial buffer: owned motion must still absorb packet jitter.
         public double OwnLeadSeconds { get { return MaxOwnedLeadSeconds; } }
         public double OwnedRenderServerTimeSeconds { get { return RenderServerTimeSeconds + OwnLeadSeconds; } }
-        public double ExtrapolationSeconds { get { return Math.Min(MaxExtrapolationSeconds, Math.Max(0, RenderServerTimeSeconds - LatestServerTimeSeconds)); } }
+        public double ExtrapolationSeconds { get { return UseLatestOrdinary2D
+            ? Math.Max(0, RenderServerTimeSeconds - LatestServerTimeSeconds)
+            : Math.Min(MaxExtrapolationSeconds, Math.Max(0, RenderServerTimeSeconds - LatestServerTimeSeconds)); } }
         public double RenderClockRate { get; private set; } = 1;
         public int BufferedSnapshotCount { get { return count; } }
         public long RecoveryCorrections { get; private set; }
@@ -583,10 +584,10 @@ namespace Ball.Network
                 var motion = latestMotions[i];
                 if (!pose.Active || motion.Epoch != pose.Epoch) continue;
                 // Ordinary ControlBase.NetMoveing advances NetPosition, then
-                // follows it once per rendered frame. Keep our existing bounded
-                // disconnected-flight policy; normal verified ticks reset it.
-                double flight = Math.Min(elapsed, Math.Max(0, MaxExtrapolationSeconds - motion.Extrapolated));
-                motion.Extrapolated += flight;
+                // follows it once per rendered frame. The official latest-state
+                // path keeps advancing during a quiet packet interval; the
+                // historical buffered path retains the separate 60ms policy.
+                double flight = elapsed;
                 motion.NetPosition = Bound(motion.NetPosition + pose.Velocity * (float)flight);
                 V2 error = motion.NetPosition - motion.Current;
                 float distanceSquared = error.LengthSquared;
@@ -650,7 +651,7 @@ namespace Ball.Network
                 else
                 {
                     if (motion.Epoch != slot.Epoch) motion.Current = position;
-                    motion.NetPosition = position; motion.Epoch = slot.Epoch; motion.Extrapolated = 0;
+                    motion.NetPosition = position; motion.Epoch = slot.Epoch;
                 }
                 latestMotions[index] = motion;
             }

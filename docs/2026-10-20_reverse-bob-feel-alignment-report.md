@@ -86,7 +86,7 @@ E-035将这套阈值落实到真实`StandaloneInputModule.Process`派发：新�
 
 本项目新增显式 `NetworkPresentation(true)` 模式，并在普通二维运行时启用。远端球、孢子、病毒和队友/好友位置使用同一 latest 呈现队列；质量、生命、出生和移除使用最新已验证快照，位置沿上述递推收敛，不再叠加旧 recovery correction。无速度字段的好友/队友位置不凭空外推。孢子的同生命预测落点桥接直接更新 `Current`，继续由同一递推收敛；生命替换不得继承旧桥接。
 
-默认构造 `NetworkPresentation()` 保留历史行为。controlled owner 的预测、owned fallback 和已有身份桥接保留。新模式仍有本项目原有的 60ms 外推上限、`0..250` 边界及按速度放宽的 teleport/epoch 判断，因此这里是有明确保留策略的适配，不能称为原作所有分支的逐字等价实现。原作普通玩家的 `NetMoveing` 并非只有远端调用；本轮保留本地预测是项目集成选择。
+默认构造 `NetworkPresentation()` 保留历史行为。普通二维远端 latest-motion 与官方路径一样，每帧按最新速度推进 `NetPosition` 并追随；该路径不再在60ms后停住。历史 buffered 路径仍有独立的60ms外推限额；`0..250`边界、按速度放宽的 teleport/epoch 判断和 controlled owner 的预测与 owned fallback 仍按项目策略处理。这里对齐的是普通远端运动递推，不代表原作所有分支逐字等价。原作普通玩家的 `NetMoveing` 并非只有远端调用；本地预测仍是项目集成选择。
 
 对应位置：`NetworkPresentation.cs`、`BallApplication.CaptureNetworkScene`。相机中心、缩放没有因latest呈现增加额外平滑；方向箭头的后续独立修正见第10节。
 
@@ -1450,3 +1450,9 @@ F-027，`severity=n/a_re/category=reverse_algo/status=validated/confidence=high`
 在设备`a402ea77`、PID17968保存100份新样本，时间为`01:57:28.910..01:57:30.971 +08:00`，跨度2061ms，99个间隔20..22ms；全部SelfPlayer空、UdpPtr零、native feed/A/B不可用，采样器和Frida错误均0。约11.767秒后的独立截图仍为首页下载官方客户端弹窗；不是同刻画面，不用于否认用户此前入局。已向用户核对是否同一台小米22081212C及同一独立客户端，仍待回复，不再重复空采样。
 
 100份`.1199999973`仅证明已保存EncryptFloat的XOR/IEEE754自洽，不是普通长按重复间隔。原始JSON SHA256=`8085358D1FCD83F35BD660EAF87E7BC4DEB0D81501BAA28336A8EDF482F652AB`，独立审计SHA256=`4197AD6A5F4117AC51FCAB37DC97ABFA33479F58D6F1025A2F7AE9E0CCE4579E`。普通live held、活球皮肤配置和动态真机对照继续未知，完整目标active。
+
+### 25.4 普通远端球在状态间隔中的推进
+
+静态官方托管路径每个渲染帧推进 `NetPosition += NetVelocity * deltaTime`，没有在普通移动分支把累计无状态时间封顶在60ms；新权威位置到达时更新网络目标并保留当前显示位置，再按误差档位追随。本项目普通二维远端 latest-motion 已去掉此前60ms停走限额，保留同一误差追随递推。普通测试夹具逐帧推进，在超过200ms无新状态后验证位置仍连续移动，并验证新权威状态到达后显示位置不跳变、下一帧继续平滑追随。`--official-latest-presentation` 通过。
+
+这是托管源码/反编译路径的算法对齐和本地夹具结果，不是官方客户端在真实100–200ms RTT下的实测，也不是部署后端的网络体验验证。稳定RTT本身通常会增加输入和状态的往返时延，不必然改变状态包到达间隔；到包成簇、丢包或抖动才会造成状态间隔拉长。后端 FIFO 发送积压与房间tick耗时仍需结合运行时 UDP 队列字节/繁忙时长、tick速率、状态提交间隔和客户端到包间隔采样判断。

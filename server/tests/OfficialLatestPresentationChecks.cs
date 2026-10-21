@@ -36,17 +36,24 @@ internal static class OfficialLatestPresentationChecks
             Near(presentation.BodyPosition(RemoteSlot,f.Scene.Bodies[RemoteSlot]).X,expected[i],"Body APIs disagree");
             Check(sample.Epoch==born.Epoch&&sample.BornAt==born.BornAt&&sample.VisualIdentity==0,"Continuous remote identity changed");
         }
-        // The existing disconnected-flight cap remains a deliberate local rule.
-        presentation.Advance(.3);
-        Check(presentation.TryBodySample(RemoteSlot,false,out var capped),"Capped body missing");
-        Near(capped.Position.X,100.24f,"Latest-mode bounded flight");
-        f.Apply(2,Body(1,100.125f));presentation.Capture(f.Scene,.3);
+        // The official latest-state path keeps NetPosition moving while the
+        // state stream is quiet. Cross a 260ms state gap with normal render
+        // frames to ensure we do not
+        // freeze at the project's former 60ms local cap.
+        for(int frame=4;frame<=30;frame++)presentation.Advance(frame*.01);
+        Check(presentation.TryBodySample(RemoteSlot,false,out var afterGap),"Body missing after a long state gap");
+        Check(afterGap.Position.X>100.8f&&afterGap.Position.X<101.2f,
+            "Latest-mode motion stopped or snapped during a state gap");
+        Check(presentation.ExtrapolationSeconds>.20,
+            "Latest-mode diagnostics still reported the historical 60ms cap");
+        f.Apply(2,Body(1,101.2f,velocity:4));presentation.Capture(f.Scene,.3);
         Check(presentation.TryBodySample(RemoteSlot,false,out var recovered),"Recovered body missing");
-        Near(recovered.Position.X,capped.Position.X,"Packet arrival restarted CurPos");
+        Near(recovered.Position.X,afterGap.Position.X,"Packet arrival snapped CurPos instead of preserving the display point");
         Check(presentation.RecoveryCorrections==0,"Latest motion acquired an additional legacy recovery correction");
         presentation.Advance(.31);
         Check(presentation.TryBodySample(RemoteSlot,false,out recovered),"Recovered next frame missing");
-        Near(recovered.Position.X,100.2285f,"Recovery did not use a single native recurrence");
+        Check(recovered.Position.X>afterGap.Position.X&&recovered.Position.X-afterGap.Position.X<.1f,
+            "Recovery did not use a smooth single-frame native recurrence");
     }
 
     private static void GoldenThresholds()
